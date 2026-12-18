@@ -1,0 +1,137 @@
+import {
+  FileCode2,
+  FolderTree,
+  SquareTerminal,
+  X,
+  Maximize2,
+  Minimize2,
+  type LucideIcon,
+} from 'lucide-react'
+import type { AppKind } from '../../../shared/types'
+import { baseName, isDocumentDirty, paneCount } from '../state/workbench'
+import { useWorkbench } from './WorkbenchContext'
+import { FilesPane } from '../panes/FilesPane'
+import { EditorPane } from '../panes/EditorPane'
+import { TerminalPane } from '../panes/TerminalPane'
+
+const KIND_ICON: Record<AppKind, LucideIcon> = {
+  files: FolderTree,
+  editor: FileCode2,
+  terminal: SquareTerminal,
+}
+
+const KIND_LABEL: Record<AppKind, string> = {
+  files: '文件',
+  editor: '编辑器',
+  terminal: 'Ghostty 终端',
+}
+
+const KIND_ORDER: AppKind[] = ['files', 'editor', 'terminal']
+
+export function PaneView({ paneId, pageId }: { paneId: string; pageId: string }) {
+  const { state, dispatch } = useWorkbench()
+  const page = state.pages.find((candidate) => candidate.id === pageId)
+  const pane = state.panes[paneId]
+  const app = pane ? state.apps[pane.appId] : undefined
+  if (!page || !pane || !app) return null
+
+  const expanded = state.expandedPaneId === paneId
+  const onlyPane = paneCount(page) <= 1
+  const Icon = KIND_ICON[app.kind]
+  const doc = app.kind === 'editor' && app.filePath ? state.documents[app.filePath] : undefined
+
+  let title = KIND_LABEL[app.kind]
+  if (app.kind === 'editor') title = app.filePath ? baseName(app.filePath) : '文本编辑器'
+  if (app.kind === 'files') title = '文件目录'
+
+  const closePane = () => {
+    if (onlyPane) return
+    if (doc && isDocumentDirty(doc)) {
+      if (!window.confirm(`“${doc.name}”有未保存的修改，关闭窗格会丢弃它。确定关闭吗？`)) return
+    }
+    dispatch({ type: 'closePane', paneId })
+  }
+
+  const onAddPane = (value: string) => {
+    if (!value) return
+    const [direction, kind] = value.split(':') as ['row' | 'column', AppKind]
+    if (!KIND_ORDER.includes(kind)) return
+    dispatch({ type: 'splitPane', targetPaneId: paneId, direction, kind })
+  }
+
+  return (
+    <section
+      className={`pane-slot ${expanded ? 'is-expanded' : ''}`}
+      data-testid={`pane-${app.kind}`}
+      data-pane-id={paneId}
+      data-app-kind={app.kind}
+      data-expanded={expanded ? 'true' : undefined}
+      aria-label={`${title} 窗格`}
+    >
+      <header className="pane-header">
+        <div className="pane-title" title={title}>
+          <Icon className={`pane-icon kind-${app.kind}`} size={14} strokeWidth={1.8} aria-hidden="true" />
+          <span className="pane-title-text">{title}</span>
+          {app.kind === 'editor' && doc && isDocumentDirty(doc) && (
+            <span className="pane-dirty-dot" title="有未保存的修改" aria-label="有未保存的修改" />
+          )}
+        </div>
+
+        <div className="pane-actions">
+          <select
+            className="pane-split-select"
+            aria-label="拆分此窗格并添加应用"
+            title="拆分此窗格并添加应用"
+            value=""
+            onChange={(event) => onAddPane(event.target.value)}
+          >
+            <option value="" disabled>
+              ＋ 拆分
+            </option>
+            <optgroup label="向右拆分">
+              {KIND_ORDER.map((kind) => (
+                <option key={`row-${kind}`} value={`row:${kind}`}>
+                  {KIND_LABEL[kind]}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="向下拆分">
+              {KIND_ORDER.map((kind) => (
+                <option key={`column-${kind}`} value={`column:${kind}`}>
+                  {KIND_LABEL[kind]}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+          <button
+            className="icon-button pane-icon-button"
+            type="button"
+            aria-label={expanded ? '收起窗格' : '展开窗格'}
+            title={expanded ? '收起窗格（Esc）' : '展开窗格'}
+            data-testid={`expand-button-${paneId}`}
+            onClick={() => dispatch({ type: 'toggleExpand', paneId })}
+          >
+            {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>
+          <button
+            className="icon-button pane-icon-button pane-close"
+            type="button"
+            aria-label="关闭窗格"
+            title={onlyPane ? '每页至少保留一个窗格' : '关闭窗格'}
+            data-testid={`close-button-${paneId}`}
+            disabled={onlyPane}
+            onClick={closePane}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      </header>
+
+      <div className="pane-body">
+        {app.kind === 'files' && <FilesPane paneId={paneId} />}
+        {app.kind === 'editor' && <EditorPane paneId={paneId} appId={app.id} />}
+        {app.kind === 'terminal' && <TerminalPane appId={app.id} paneId={paneId} />}
+      </div>
+    </section>
+  )
+}
