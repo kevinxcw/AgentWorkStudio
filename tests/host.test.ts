@@ -1,0 +1,75 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { promises as fs } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { StateStore } from '../src/host/stateStore'
+import { WorkbenchHost } from '../src/host/workbenchHost'
+import { createInitialState, toPersistedState } from '../src/client/ui/state/workbench'
+
+const cleanup: string[] = []
+afterEach(async () => {
+  await Promise.all(cleanup.splice(0).map((path) => rm(path, { recursive: true, force: true })))
+})
+
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'agent-work-studio-host-'))
+  cleanup.push(dir)
+  return dir
+}
+
+describe('StateStore', () => {
+  it('atomically saves and reloads validated canvas state', async () => {
+    const dir = await tempDir()
+    const store = new StateStore(dir)
+    expect(await store.load()).toBeNull()
+    const snapshot = toPersistedState(createInitialState(dir))
+    await store.save(snapshot)
+    expect(await store.load()).toEqual(snapshot)
+    expect(await fs.readdir(dir)).toEqual(['workbench-state.json'])
+  })
+
+  it('refuses invalid state and ignores corrupted files', async () => {
+    const dir = await tempDir()
+    const store = new StateStore(dir)
+    await expect(store.save({ schemaVersion: 1, pages: [] })).rejects.toThrow('状态结构无效')
+    await fs.writeFile(store.file, '{bad json', 'utf8')
+    expect(await store.load()).toBeNull()
+  })
+})
+
+describe('WorkbenchHost transport-neutral API', () => {
+  it('serves bootstrap, state save, and file operations from one home root', async () => {
+    const base = await tempDir()
+    const root = join(base, 'home')
+    const stateDir = join(base, 'state')
+    await fs.mkdir(join(root, 'notes'), { recursive: true })
+    await fs.writeFile(join(root, 'notes', 'a.md'), 'alpha', 'utf8')
+    const host = new WorkbenchHost({ root, stateDir, terminal: { shell: '/bin/zsh' } })
+    const snapshot = toPersistedState(createInitialState(root))
+    await host.handle('state/save', { state: snapshot })
+    expect(await host.handle('bootstrap', {})).toEqual({ root, state: snapshot })
+    expect(await host.handle('fs/list-dir', { path: 'notes' })).toEqual([
+      { name: 'a.md', path: 'notes/a.md', kind: 'file', hidden: false },
+    ])
+    expect(await host.handle('fs/read-file', { path: 'notes/a.md' })).toMatchObject({ content: 'alpha', size: 5 })
+    await host.handle('fs/write-file', { path: 'notes/a.md', content: 'beta' })
+    expect(await fs.readFile(join(root, 'notes', 'a.md'), 'utf8')).toBe('beta')
+    await expect(host.handle('fs/read-file', { path: '../escape' })).rejects.toThrow('路径超出')
+    await expect(host.handle('missing-route', {})).rejects.toThrow('未知')
+    host.dispose()
+  })
+
+  it('reloads the same state written by a previous Host instance', async () => {
+    const base = await tempDir()
+    const root = join(base, 'home')
+    await fs.mkdir(root, { recursive: true })
+    const first = new WorkbenchHost({ root, stateDir: join(base, 'state') })
+    const snapshot = toPersistedState(createInitialState(root))
+    await first.handle('state/save', { state: snapshot })
+    first.dispose()
+    const second = new WorkbenchHost({ root, stateDir: join(base, 'state') })
+    expect(await second.handle('bootstrap', {})).toEqual({ root, state: snapshot })
+    second.dispose()
+  })
+})

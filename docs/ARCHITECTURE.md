@@ -1,113 +1,141 @@
-# 架构（用户级多窗口）
+# 架构 — DSH 内的用户级工作台插件
 
-> 更新：2026-12-18。本文描述当前实现；旧版“选择工作区 + 固定 DSH 窗格裁剪”的说明已被取代。
+更新：2026-12-18。目标是让 **DSH 保持唯一壳与共享状态的所有者**，工作台只提供用户级本地画布。
 
 ## 总览
 
-Agent Work Studio 是一个 Electron + React 桌面 App。正常启动以 `os.homedir()` 为默认目录（仅开发/测试可用 `WORKBENCH_WORKSPACE` 覆盖），不把某个项目当作应用边界。工作台负责自己的窗口、布局和本地状态；DSH Host 负责会话、模型上下文、插件、技能目录、工具审批等共享状态。
-
 ```text
-Electron 主进程
-├─ state JSON + 文件系统（根目录为 home 或测试覆盖）
-├─ 受管 dsh web 子进程：探测/启动/就绪 URL/停止
-├─ DshHostClient
-│    ├─ 用 DSH 浏览器 launch-token 换 cookie（仅主进程内存）
-│    └─ /api/* 的 client-request RPC：
-│       session/list、skills/list、pluginInventory/list、
-│       pluginManager/listPlugins、listBundles、setPluginEnabled、setBundleEnabled
-├─ IPC / preload API（WORKBENCH_DSH_URL 等只传给主进程能力）
-└─ Electron webview 安全：受管 partition + 目标会话 preload
-
-Renderer (React)
-├─ TopBar：主页/会话/插件/技能窗口标签 + 活动窗口 + 设置入口
-├─ AppSidebar：从 DSH Host 目录读取真实会话、插件包、技能
-├─ WindowSurface：所有打开窗口保持挂载，只切换可见性
-│   ├─ HomeWorkspace：可切换页面，内含文件树/CodeMirror/终端分屏
-│   ├─ DshSessionWindow：每个会话一个独立 DSH Web 客户端
-│   ├─ DshPluginWindow：实时插件组合包/条目状态与启停
-│   └─ DshSkillWindow：技能元数据与 SKILL.md 来源
-├─ DshDialog：工作台设置模态弹窗（连接与自动准备）
-└─ workbench reducer：文档、布局、窗口及 DSH 连接状态
+DSH Desktop (0.3.0-rc.4)
+├─ 原生左侧栏：工作区、会话、会话操作、设置
+├─ 全局面板图标 (sidebar.panellist)
+│   ├─ 插件
+│   ├─ 工作台 ← 本插件，id = agent-work-studio, order = 1
+│   └─ ...
+├─ 主区域 (main keyed slot)
+│   ├─ conversation ← DSH 原生会话
+│   └─ agent-work-studio ← WorkbenchPanel
+│       ├─ 页面标签 / 新页面
+│       ├─ 文件树(FilesPane) ─ CodeMirror(EditorPane) ─ Ghostty(TerminalPane)
+│       └─ 页面/窗格 reducer + 文档缓冲 + 布局
+└─ Host 进程
+    ├─ @local/agent-work-studio Host 行
+    │   └─ /agent-work-studio/api（同源、已认证、仅 owner）
+    │       ├─ bootstrap / state/save
+    │       ├─ fs/list-dir / fs/read-file / fs/write-file
+    │       └─ pty/start / pty/read / pty/write / pty/resize / pty/kill
+    ├─ ~/.dsh/agent-work-studio/workbench-state.json
+    └─ Python pty_bridge.py ← 真实用户 shell
 ```
 
-## 用户目录与本地状态
+工作台不拥有 DSH 会话、插件、技能数据，不启动第二个 Host，也不保存连接凭据。因此之前的“Desktop 私有 Host 无法作为第二客户端接入”不再出现在工作台数据路径上。
 
-- 正常启动忽略旧的项目 `workspaceRoot` 并从 home 开始；旧状态若根不同或没有 `windows` 则创建一个新的首页状态，同时尽量保留原 DSH 连接配置。
-- 文件 API 仍限制在所选根目录内（正常即 `$HOME`），拒绝越界符号链接；这不再是“项目工作区”，而是用户级 App 的主目录范围。renderer 没有直接 `fs` 权限。
-- 主页内的文件路径以 home 为相对根；编辑器缓冲键为相对路径，默认环境中即用户目录相对路径。文档在主页页面切换、窗口隐藏/恢复之间共享。
-- PTY 初始 cwd 来自根目录；窗口隐藏但未销毁时终端继续运行，应用退出时由主进程清理。
-- 状态 schema 仍为 1（新字段向后兼容）：`WorkbenchState` 新增 `windows: WorkWindow[]`、`activeWindowId`。
-  - `WorkWindow { id, kind: 'home'|'session'|'plugin'|'skill', title, targetId }`。
-  - `targetId` 分别为 `home`、DSH session id、插件 bundle package name、技能 name。
-  - `expandedPaneId` 仍只是临时展示状态，不进持久化。
+## DSH 扩展点
 
-## 窗口模型
+安装时通过 DSH 的插件管理工具将仓库作为本地 bundle 安装到 Desktop profile。根 `package.json` 声明：
 
-- 同一类型+目标的已打开窗口会聚焦而不是重复创建；打开另一个目标总会新增一个窗口且不关闭其他窗口。主页窗口不可关闭。
-- `WindowSurface` 将每个窗口固定挂载在同一个容器，只通过 CSS 显示活动窗口并设置 `inert`/`aria-hidden`。因此切到插件/设置后回到会话，DSH webview 不重载、草稿和滚动状态保留。
-- 关闭会话窗口会销毁对应 webview 客户端并终止该视图的订阅；不会停止 DSH Host 或删除 Host 上的会话。关闭插件/技能窗口不影响其他窗口。
-- 重启后按目标重建窗口：会话目标原 `sessionId` 在新 Host token 下重新选中；插件和技能按名称重新从 Host 目录解析。
+- `dsh.bundle.patch: ./cordis.patch.yml`，patch 插入一个 Host 行 `id: agent-work-studio`、`name: @local/agent-work-studio`；
+- `dsh.client.platform: web`、`immediately: true`、`inject: [dsh-client-ui-layout, dsh-client-ui-sidebar]`；
+- `exports["."] → out/host/index.js`，`exports["./client"] → out/client/client.js`；
+- `engines.dsh: ^0.3.0-rc.4`。
 
-## DSH Host 连接与实时状态
+当前版本实测的 slot：
 
-### 受管 Host
+- **`sidebar.panellist`**（root scope list）：全局 panel 图标列表。注册 `id: agent-work-studio`、`order: 1`、`label: 工作台`，图标组件接收 `{ size, active }`。注册 point 在左侧栏已有 panel 行为列表中新增一行，不修改 DSH 原生工作区/会话列表。
+- **`main`**（root scope keyed）：中央面板。注册 `key: agent-work-studio`，与 sidebar entry 的 id 对应。`ctx.layout.selectPanel('agent-work-studio')` 由 DSH 侧栏按钮完成；插件自身不拥有窗口或布局服务。
 
-主进程 `DshManager` 查找 `WORKBENCH_DSH_BIN`/PATH/应用包自带 CLI，启动 `dsh web --no-open --port 0`，从 stdout 读取带 token 的回环入口，移除外层 Harness 环境变量；token 不进日志/诊断。应用退出时先 SIGTERM，宽限后 SIGKILL。外部手动 URL 永不被停止/覆盖。首次正常启动会在用户 DSH home 初始化 `web` profile（遵守 DSH 自己的规则）。
+**没有**注册或替换 `sidebar`（整个左栏）、没有隐藏/改写 DSH DOM。选这个方案是因为 `sidebar.panellist` 本就是为“全局 panel entry”提供的增量扩展口，而 `sidebar` 是已有核心导航的唯一占位。
 
-### DSH JSON RPC 客户端
+## 包与构建
 
-`src/main/dshClient.ts` 只接受 loopback HTTP(S) URL。它 GET 带 token 的地址获取 `Set-Cookie`，cookie 仅保存在主进程 map；之后向 `/api/<namespace>/<method>` POST：
+- `src/host` 由 `tsc -p tsconfig.host.json` 编成 `out/host/*.js`（Node ESM）。`out/shared/*.js` 与其保持相对导入。`exports["."]` 指向 `out/host/index.js`。
+- `src/client/index.tsx` 由 Vite library build 编成单个 CommonJS chunk `out/client/client.cjs`；`scripts/wrap-client.mjs` 再将其包成 DSH 的浏览器模块：
+  `window.__ModuleLoader__.load({ id: '@local/agent-work-studio', factory(require) { var module = {exports:{}}; ... return module.exports } })`。
+- `react` 与 `react/jsx-runtime` 是唯一的运行时 external，走 DSH 模块表；React 不随 bundle 打包。其余 UI 依赖（CodeMirror、lucide 的 tree-shaken 子集、ghostty-web）打进 bundle。
+- Ghostty wasm 以 Vite 资源内联成 data URL（`assetsInlineLimit` 1 MB）。`out/client/client.js` ~1.9 MB；不需要 DSH 额外注册静态资源路由。构建后删除中间 `client.cjs`。
+- 所有插件界面样式从 `src/client/ui/styles.css?raw` 读入，在 `WorkbenchPanel` 内渲染一个 `<style>` 元素，选择器包在 `.aws-root` 下，避免写到全局文档。
 
-```json
-{ "type": "client-request", "rpcId": "workbench-1", "method": "session/list", "payload": { "args": { "_request": {} } } }
-```
+## Host 半部
 
-解析 `server-response.result.ok/value`。遇到 401 清 cookie 重新做 token 交换一次。主要调用：
+`src/host/index.ts` 的 `apply(ctx)` 使用 `ctx.webServer`，在 `ctx.effect` 内注册一条 `kind: prefix, path: /agent-work-studio/api, auth: required` 的 route，并返回清理器。插件卸载时撤销 route 并 `TerminalManager.dispose()` 杀掉自己拥有的 PTY 进程。
 
-- `session/list` `_request: {}` -> Session 摘要；标题取 `projections.values.title`，空会话显示“新会话”，并读 updatedAt/running/cwd。
-- `skills/list` `request: { sessionId }` -> 最近的非空会话组合下用户可调用技能；Host 没有可用会话/组合时安全降级为空。
-- `pluginManager/listPlugins`、`listBundles` -> 平铺插件条目和组合包；本地化标题/说明取 zh 再 en。插件 `active` 由 `fiberPhase === 'active'` 得到；只读原因随数据传到 UI。
-- `pluginManager/setPluginEnabled` `{ id, enabled }`、`setBundleEnabled` `{ name, enabled }` -> DSH 自己写 profile 并热应用；失败对象/`application: failed` 作为错误返回 UI，不做假本地切换。
-- `skills` 的 `path` 仅在请求读取时由主进程读取 `.md`（≤512 KB），renderer 不直接读任意路径。
+### 请求与会话边界
 
-侧栏连接成功时立即读目录并通过使用 `refreshCatalog` 每约 6 秒重读一次（外部 DSH 端改动因而可在一个刷新周期内进入侧栏）；插件操作后立即刷新并通过请求序号丢弃过期响应。侧栏窗口列表与 DSH 原生窗口的聊天更新由各自连接负责：会话 webview 使用 DSH 自己的实时事件流，插件窗口读取重启后的 Host 状态。
+- 仅接受 `POST`；所有调用统一用 JSON envelope：成功 `{ ok: true, value }`，失败 `{ ok: false, error: "<message>" }`。
+- DSH 的 route 层负责认证；handler 还要求 `peer?.principal?.kind === 'owner'`。其他 DSH peer（如共享/远程 peer）得到 403，不能用此接口读取宿主文件。
+- 请求必须带 `x-agent-work-studio: 1` 与 `content-type: application/json`，防止普通跨源表单/导航命中本地写入端点；主体上限 8 MB。
+- 该插件不登录任何外部服务、不存 cookie/token、不调用 DSH 私有 RPC。它注册在 DSH 自己的 webServer 上，继承页面同源凭据，因此 DSH Desktop 的私有认证不构成障碍。
 
-### 为什么不是“另开一个 Host 就算同步”
+### 路由
 
-DSH 按 profile 组合插件和设置。自动启动的 `dsh web` 用自己的 `web` profile，和 DSH Desktop 的 `desktop` profile 是不同运行时。即便共享 `$DSH_HOME`，进程内插件状态、热应用、审批与已加载会话也不共享。真正的双向同步要求工作台是**同一个 Host** 的另一个已认证客户端。
+| route | 作用 |
+|---|---|
+| `bootstrap` | 返回真实 `root` 和经过校验的持久化画布状态（无状态时为 `null`） |
+| `state/save` | 校验后原子写入 `workbench-state.json` |
+| `fs/list-dir` | 对 home 内一个目录列出普通文件和子目录，排序：目录优先、自然名序 |
+| `fs/read-file` | 读取 ≤5 MB、前 8 KB 无 NUL 字节的 UTF-8 文本 |
+| `fs/write-file` | 写入 home 内目标文件，返回 `mtimeMs` |
+| `pty/start` | 以 `key`（工作台 pane id）创建或复用终端桥 |
+| `pty/read` | 按递增 `seq` 增量读取输出；返回 `next`、`exited`、`code` |
+| `pty/write` / `pty/resize` / `pty/kill` | 转发输入、终端尺寸和关闭 |
 
-DSH Web 官方有“第二个浏览器用登录链接或配对加入同一 Host”的能力，但 Desktop 使用只属于它和其子 Host 的私有 cookie；Desktop 窗口不显示 Remote connection。因此当前工作台：
-- 对用户提供/获取到的同一个 Host 登录链接可用上述 RPC 与原生 Web 客户端实时同步；
-- 自己的受管 Host 是完整测试与默认可用的路径；
-- 不能安全读取 Desktop 私有凭据；要与 Desktop 自身 Host 互操作需 DSH 侧提供公开客户端连接或配套插件，这不在当前工作台外部代码能独立保证的范围内。UI 和文档都不声称这一点已经成立。
+`WorkbenchHost`（`workbenchHost.ts`）与 HTTP 解耦：route 只解析/序列化，业务在 `WorkbenchFiles`、`StateStore`、`TerminalManager` 中，便于直接单测。
 
-## 会话窗口
+### 文件边界
 
-- 每个会话一个 `<webview>`：URL 为当前带 token 的 DSH 地址加 `workbenchSession=<id>`；partition 为 `dsh-win-<windowId>`，不持久化，不同窗口不共享 localStorage/cookie 会话选择。
-- 主进程 `will-attach-webview` 删除任何调用方提供的 preload，强制 `contextIsolation`、`sandbox`、无 Node、webSecurity，并只允许本机回环 URL 和 `dsh-win-*` partition；仅然后挂载受控 `out/preload/dshWindow.js`。
-- 该 preload 在 DSH 客户端脚本前把 URL 参数指定的 `sessionId` 写入本窗口 partition 的 `dsh.sessions.current`。它不暴露 contextBridge API/IPC。DOM-ready 后 renderer 通过 `executeJavaScript` 注入动态发现 class 的样式，把 DSH 的侧栏/右栏/底栏隐藏，只保留会话中心；若目标尚未生效则设置一次并 reload。
-- DSH 原生的聊天渲染、模型/工具/审批、插件 UI 与页面内弹窗保留在 webview 中。会话窗口只负责调用 DSH 页面，不重写消息/控制器。
+- 默认根：`process.env.WORKBENCH_PLUGIN_ROOT || os.homedir()`。只允许 home 相对的路径；绝对路径、NUL 字节、`..` 越界都拒绝。
+- 读取：解析 `realpath(root)` 与目标 `realpath`；前者必须包含后者，否则认为经符号链接逃逸。
+- 写入：先 `lstat` 目标。若为符号链接，必须能解析到一个仍在根内的真实目标（悬空链接拒绝，不用 `writeFile` 跟随到外部）；不存在时只允许 `realpath(parent)` 在根内。目录、非文本、超限内容拒绝。
+- `readdir` 按 Dirent 只包含 `isDirectory()`/`isFile()`；因此符号链接条目不会出现在树中。这是当前版本的简化，不是完整文件管理器。
+- **Host 运行在 DSH 的 Node 环境，拥有真实文件系统/子进程权限**。边界是产品与安全校验，不是操作系统级强沙箱；不应把它当成多租户隔离。
 
-## 插件与技能窗口
+### 状态存储
 
-- **插件**：`DshPluginWindow` 是工作台自己的实时管理页，但数据/修改都走 DSH Host RPC。显示组合包说明、启用/激活徽章、每个匹配插件条目的文本/模块名/启用/运行中/只读原因；按权限调用真实启停。DSH 自己的链接说明（如 install/configuration 页面）若由插件提供不在工作台复制一份表单；因此这里准确说“插件包管理与 Host 插件启停页”，不承诺所有插件都存在独立配置字段。
-- **技能**：`DshSkillWindow` 展示同一 Host `skills/list` 的 name/description/whenToUse/modelInvocable 和提供者的 Markdown 说明。纯技能没有独立运行实例；输入框里的 `/name` 才是 DSH 的实际调用。技能依赖会话组合，侧栏以最近非空会话的目录显示，因此新增/切换会话组合后可在刷新周期内改变。
+`StateStore` 把 `PersistedWorkbenchState` 写在：
 
-## 设置与弹窗
+`$WORKBENCH_PLUGIN_STATE_DIR || $DSH_HOME/agent-work-studio/workbench-state.json`（`DSH_HOME` 缺省时是 `~/.dsh/...`）。
 
-- `DshDialog` 是工作台内 React 模态弹窗：显示连接阶段、来源、可编辑 URL/登录链接、自动检测、启停受管 Host、自动启动开关。`state.dsh` 的连接配置与 `DshManager` 状态由 App 统一协调。
-- DSH 页面内部的弹窗（模型引导、登录、审批、插件自带 modal）留在该 DSH Web 客户端窗口内。
-- webview 的 `setWindowOpenHandler` 允许同源/about:blank 的网页弹窗成为工作台主窗口拥有的沙箱 Electron 子窗口；外部 URL 拒绝。操作系统原生选择器与系统浏览器认证不被强行嵌入。
-- 安全编译后 renderer 依旧无 Node；只有主进程可读文件/代理 RPC/管理子进程。敏感 DSH token 不进入 README、测试、日志或提交内容。
+- 共用 `isValidPersistedState`：schemaVersion=1、root 为字符串、pages 非空、activePageId 存在、每个 layout 节点合法、panes/apps/documents 为对象。Host 拒绝保存非法状态；Client 读取时校验失败按“无状态”新建。
+- 文件内容：`workspaceRoot`、`pages`、`activePageId`、`panes`、`apps`、`documents`。文档保存 content 和 savedContent，因此可保留未保存缓冲。
+- 写入用 `state.<pid>.<time>.tmp` + rename，失败清理临时文件；读取损坏 JSON 记 warning 并回到 null，避免阻塞面板。
+- Client 的 `bootstrap()` 若发现 saved root 与当前 Host 根不同，则不复用旧状态；开发/测试覆盖根不会悄然沿用另一根的状态。`expandedPaneId` 仅在内存里，不进持久化。
 
-## 主要文件
+## Client 半部
 
-- `src/main/dshClient.ts`：认证 cookie 交换、RPC 解析与校验、技能来源读取。
-- `src/main/dshIpc.ts`：注册目录、技能、插件切换 IPC。
-- `src/main/index.ts`：home 根、webview 安全边界/专用 preload/网页弹窗。
-- `src/preload/dshWindow.ts`：极小的目标会话 bootstrap；`src/preload/index.ts`：工作台 API。
-- `src/renderer/src/App.tsx`、`components/AppSidebar.tsx`、`TopBar.tsx`、`WindowSurface.tsx`：窗口与目录编排。
-- `src/renderer/src/panes/DshSessionWindow.tsx`、`DshPluginWindow.tsx`、`DshSkillWindow.tsx`：DSH 三个窗口类型。
-- `src/renderer/src/state/workbench.ts`：主页画布、窗口 reducer、状态迁移与持久化。
-- `scripts/smoke.mjs`：真实 Electron + 真实受管 DSH Host 的完整回归。
-- `tests/dshClient.test.ts`：真实本地 HTTP 测试：token-cookie 交换、RPC envelope 参数、目录解析、启停参数/失败、技能读取限制。
+`src/client/index.tsx` 注册两个 slot 后，`WorkbenchPanel` 挂载：
+
+1. `bootstrap()` → 校验/恢复/新建 `createInitialState(root)`；
+2. React reducer（`src/client/ui/state/workbench.ts`）管理页面、窗格、应用实例、文档和临时展开；
+3. 任何 state 变化 450 ms 后 `state/save`（保存错误显示在顶栏，不把失败当成功）；依赖卸载时也尝试最后一次保存；
+4. 页面 tab 和 PageSurface 常驻，只通过 CSS/inert 切换可见性；
+5. Escape 收起 expanded pane；拖把手在根内更新比例（`clamp 0.08–0.92`）；
+6. 读取/写入/PTY 全部走同源 `/agent-work-studio/api/*`，`api.ts` 统一处理 HTTP/JSON/envelope 错误。
+
+### 终端
+
+- `TerminalPane` 以 paneId 作为 `terminal.key` 调 `pty/start`。Host 若已有同 key 存活 shell 就复用并把它 resize 到当前终端尺寸；若已退出就移除并启动新 shell。
+- Host 用 Python `resources/pty_bridge.py` 打开真实 PTY；输入/输出来回是 JSON line，data 为 base64 原字节。旧 Electron IPC 代码已删除，不依赖 `app.getPath()` 或 webContents。
+- 输出缓冲为 `{seq, data}`，上限约 2 MB，只丢最旧块；Client 用 `cursor` 每 80 ms 递归 `pty/read`。如果工作台面板被 DSH 切走，React unmount 只停止轮询并销毁本地 emulator，**不会发 kill**；返回时 start 复用同 key，按 cursor=0 重读缓冲。关闭窗格先 `pty/kill` 再 dispatch；插件卸载/DSH 退出清掉所有终端。
+- 终端输入经 Promise 链串行化，避免无权要求服务端保证同一 HTTP 连接上的多个请求顺序时输入乱序。
+- wasm 内联意味着 bundle 变大，但不依赖新的静态资源路径。渲染字体/主题目前沿用初版深色配色。
+
+### files/editor
+
+- `FilesPane` 容器状态：每个目录的 children/loading/error 映射；根或刷新时清空。路径来自 Host 的已校验相对路径。
+- `EditorPane` 只负责读文件、调度保存和错误展示；CodeMirror `CodeEditor` 是受控显示。文档以 `documents[path]` 共享，多编辑器窗格显示同一份内容。
+- 保存时捕获 `contentAtSave`，成功后 dispatch `docSaved`；如果保存期间用户继续编辑，`content` 保留较新的值，所以继续显示未保存，避免覆盖/谎报已保存。
+- 关闭/删除页面会清理不再被任何 app 引用的 documents；关闭单个终端窗格会释放对应 PTY。
+
+## 相对重构前删除了什么
+
+`src/main`、`src/preload`、`src/renderer`、`electron.vite.config.ts`、旧 DSH 客户端/连接探测/管理/PTY/测试都已删：
+
+- `DshHostClient` 手写 cookie/RPC、`dsh:*` IPC、受管 `dsh web` 启动、URL 探测；
+- webview 会话窗口、独立 partition、`dshWindow` preload、隐藏 DSH 导航的 CSS 注入；
+- 重复的全局侧栏、会话/插件/技能窗口、窗口标签条和 `DshDialog` 连接设置；
+- 旧窗口 reducer、DSH 目录轮询和工作台启动的生命周期代码。
+
+DSH 原生侧栏、会话、插件与设置保持不变。重构前快照在 git 根提交 `dab3564`。
+
+## 尚待演进
+
+详见 [STATUS.md](STATUS.md)。主要点：只验证当前 macOS Desktop 版本；不包含跨 Host/多工作台实例；不把会话嵌入插件内部；要继续增加原生能力时优先用 DSH 官方 slot/service，而不是隐藏 DOM 或再加 shell。

@@ -4,6 +4,7 @@ dist/
 .npm-cache/
 .npm-logs/
 .dsh-dev/
+.workbench-dev/
 .dsh-workbench/
 .tmp/
 *.log

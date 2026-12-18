@@ -1,86 +1,76 @@
-# 项目进度与验证状态
+# 状态 — DSH 插件版
 
-> 更新：2026-12-18。本文记录实际已经成立的能力和验证边界，与产品愿望分开。
->
-> **结论：用户级 App 重构、全局侧栏、独立 DSH 会话/插件/技能窗口、工作台设置弹窗和基于同一 Host 的真实 DSH RPC 已实现；单元测试、类型检查、生产构建和真实 Electron 端到端测试已通过。与正在运行的 DSH Desktop 私有 Host 的实时共享还没有实现，原因与可行路径见下。**
+> 更新：2026-12-18。DSH Desktop `0.3.0-rc.4`，macOS。记录的是实际执行过的验证，不把设计意图写成已实现。
 
-## 已实现并可用
+## 结论
 
-- [x] 用户级默认目录：正常启动根目录为 `os.homedir()`；不再要求选择项目工作区或依赖启动 cwd。`WORKBENCH_WORKSPACE` 仅作开发/测试覆盖。
-- [x] 工作台自己的窗口模型：`windows: WorkWindow[]`、`activeWindowId`。Home 不可关闭；打开不同 session/plugin/skill 各新增窗口，已打开目标聚焦而不重复；关闭不销毁兄弟窗口；窗口及目标持久化。
-- [x] 全局侧栏：显示来自当前连接的 DSH Host 的真实会话列表、插件包启用状态、可用技能列表；刷新按钮、连接阶段与错误提示；侧栏底部设置入口。
-- [x] 独立会话窗口：每点击一个 session，用新的独立内存 webview partition 加载 DSH 原生客户端，并通过受控 preload/URL 参数绑定指定 session；多个会话同时存活，切换窗口不重载、不丢失各自会话/草稿/滚动；关闭窗口仅销毁客户端视图。
-- [x] 同一 Host 的状态读取：主进程用 DSH 浏览器 launch-token 换 cookie，通过 `/api` 的 `client-request` RPC 读取 `session/list`、`skills/list`、`pluginManager/listPlugins`、`pluginManager/listBundles`；token/cookie 不进入 renderer 或文档。
-- [x] 插件状态/启停：插件包独立窗口展示真实标题、说明、启用/激活状态、只读限制、各插件条目的启用/运行状态；调用 `pluginManager/setPluginEnabled` 与 `setBundleEnabled`，失败展示在窗口里不当假成功；实测语音输入 bundle 在隔离 Host 启用→停用，侧栏状态同步变化。
-- [x] 技能窗口：列出 DSH 会话组合返回的可用技能；点击 `/dsh-doc` 等打开独立窗口并显示元数据和来源 `SKILL.md`；非 Markdown/超过 512 KB 的来源拒绝读取并提示；说明技能本身是会话中 `/name` 调用而非独立后台进程。
-- [x] 设置模态弹窗：侧栏“设置”/顶栏齿轮均可打开；可查看连接来源、编辑或粘贴回环 URL/token、自动检测、启停受管 DSH、切换自动启动；不丢窗口。文案说明同一 Host 的实时同步边界。
-- [x] 受管 DSH 自动准备：沿用真实 `dsh web --no-open --port 0` 启动、stdout URL 解析、错误脱敏、退出清理；重启换新端口/token 后自动重新绑定已保存窗口目标。
-- [x] Home 工作画布回归：文件树、CodeMirror 编辑/保存、未保存缓冲、页面创建切换、分屏/拖动/临时展开/Esc 收起、滚动与几何保持；三个初始窗格改为文件/编辑器/终端，不再在固定窗格重复嵌入 DSH 整页。
-- [x] 安全：受管 webview 只允许 loopback + `dsh-win-*` 临时分区；调用方 preload 强制删除并替换为无 IPC 的 dshWindow bootstrap；nodeIntegration=false、contextIsolation、sandbox、webSecurity；外部页面跳转/非本机 window.open 拒绝，本机网页弹窗由工作台拥有并沙箱承载。
-- [x] 文档与截图：README、ARCHITECTURE、STATUS、HANDOFF、新测试和 smoke 与实现同步。
+工作台已从独立 Electron 壳改为 DSH 插件并安装在当前 Desktop profile。DSH 原生侧栏未被替换；新增「工作台」全局 panel，打开后原生主区域显示由 home 为根的文件树、CodeMirror 文本编辑器、Ghostty 终端和页面/嵌套窗格。之前的 DSH 连接配置、webview 会话窗口、插件/技能窗口、全局窗口条和重复侧栏已删除。
 
-## 自动化结果（本轮最终）
+**当前是纯 DSH 插件形态**：没有独立 OS 多窗口、没有工作台自己的 DSH 连接/登录、没有 DSH 会话内嵌画布。这与 2026-12-18 讨论后确认的取舍一致：保留初版单窗多页面/分屏，DSH 的会话、插件、技能归 DSH 原生界面。
 
-- `npm test`：**38/38** 通过
-  - `tests/workbench.test.ts` 18：初始用户级状态、主页画布/文档/分屏/展开、独立窗口打开/聚焦/关闭、持久化与旧状态迁移、DSH URL 行为。
-  - `tests/dshClient.test.ts` 5：本地真实 HTTP 上 token→cookie 交换、认证 header、RPC envelope 字段、session 排序/标题/技能选择、插件与本机化字段、启停参数、管理失败抛出、非 loopback 拒绝、Markdown 读取限制。
-  - `tests/dsh.test.ts` 15：原有探测、脱敏、真实子进程启动/停止/超时/错误、旧状态迁移。
-- `npm run typecheck`：通过。
-- `npm run build`：通过，`out/main/index.js`、`out/preload/index.js`、`out/preload/dshWindow.js`、renderer 产物已生成。
-- 真实 Electron smoke（最新构建）：
-  ```bash
-  WORKBENCH_SMOKE_NO_SANDBOX=1 node scripts/smoke.mjs
-  ```
-  **PASS**。最终构建实测内容：
-  1. 以隔离 `WORKBENCH_WORKSPACE` 作为用户根启动；Home 窗口、三个本地窗格、状态 JSON root/windows 契约正确。
-  2. 工作台自动启动真实受管 `dsh`，`data-dsh-phase=connected`，状态文件 `source=managed,autoStart=true`；通过主进程真实 RPC 读到 2 个命名会话、208 条激活插件行、4 个技能。
-  3. 依次点“Smoke 会话 A”“Smoke 会话 B”：窗口总数 1→2→3，DOM 中两个独立 DSH webview/partition；分别读取到 A、B 自己的 `dsh.sessions.current`，且 `DeepSeek Harness` 原生页面加载。切回 A 后 A 仍绑定 A、B 仍绑定 B，无重载/关闭。
-  4. 点击“语音输入”插件包打开独立窗口；界面启用开关使 Host 和侧栏从已停用→已激活，再点回已停用，两侧一致。
-  5. 点击 `/dsh-doc` 技能打开窗口并从真实来源读取 `SKILL.md`；标题、说明、`/dsh-doc` 路径和来源标记正确。
-  6. 设置按钮打开 `data-testid=dsh-dialog`，实际显示由工作台启动、自动检测成功，关闭后窗口还在。
-  7. Home 中打开文件、展开、滚动位置、临时展开/Esc、几何恢复、编辑保存均通过。
-  8. 保存 5 个窗口（home/2 session/plugin/skill）。关闭应用后受管 DSH PID 退出；重启得到新 PID、新 URL/token，5 窗口恢复，两个会话 webview 仍绑定原来两个不同 session，目录重新出现。
-- **PTY 验证说明**：本轮最终 smoke 在共享环境里遇到 `OSError: [Errno 6] 资源暂不可用` / `out of pty devices`；单独 `python3 pty.openpty()` 也失败，属于环境没有可用伪终端，不是本次改动造成。因此最终 smoke 未加 `WORKBENCH_SMOKE_REQUIRE_PTY=1` 时为 PASS（终端断言跳过）。终端代码除从 DSH 窗格结构移到 Home 外未改；在上一轮 PTY 可用的 smoke 中真实 Ghostty VT+PTY 已通过。待环境 PTY 恢复后应重跑 `WORKBENCH_SMOKE_NO_SANDBOX=1 WORKBENCH_SMOKE_REQUIRE_PTY=1 node scripts/smoke.mjs`。
+## 已完成
 
-## 核心边界和未完成
+- [x] DSH bundle 清单、Host 行、Client 模块、locale、原创 icon、`engines.dsh: ^0.3.0-rc.4`。
+- [x] Client 在 `sidebar.panellist` 注册 `agent-work-studio` 图标/标签，在 root `main` 注册同名 panel；没有替换 `sidebar`，没有 CSS/DOM hack。
+- [x] Host 在同一个 DSH Host 的 `webServer` 上注册同源 `/agent-work-studio/api`；默认 auth required，限制 owner principal、POST、JSON、请求标记和体积。
+- [x] 默认 home 根文件目录懒加载；文本读取/保存、大小/二进制/绝对路径/`..`/符号链接逃逸/悬空写入目标防护。
+- [x] CodeMirror 编辑、脏状态、保存、共享文档缓冲、超时/错误展示。
+- [x] Ghostty WASM 终端（wasm 内联）接真实 Host PTY；输入、输出、resize、退出码、重连回放；paneId 为稳定 key。
+- [x] 初版工作画布：页面标签、增页/改名/删页 reducer、横向/纵向拆分、拖动比例、临时展开/收起、Escape 收起。页面在面板内保持挂载。
+- [x] 状态 Host 侧原子持久化与启动加载；`expandedPaneId` 不存盘。
+- [x] 删除旧 Electron 壳、旧 DSH Host client、IPC/preload、webview 窗口、重复目录轮询、连接 UI、旧窗口模型和旧测试。
+- [x] 新测试、README、架构、状态、交接、目标和 git 记录更新。
 
-### 1. 与正在使用的 DSH Desktop 的实时共享：未完整实现
+## 自动验证
 
-- 已验证的是**同一个受管 DSH Host**内：原生会话窗口、真实插件/技能 RPC、插件启停和侧栏同步全部一致。
-- `web` profile 与 `desktop` profile 是分开的。真实用户 home 的 `desktop/package.json` 配置了多个本地/第三方插件；`web/package.json` 只有 base+web-app。因此正常默认启动的受管 `dsh web` 仍不会自动出现 Desktop profile 的第三方插件。测试隔离 home 只验证了真实受管 Host 的 base/web 内置插件与可选 bundle。
-- 要让 Desktop 与工作台实时同步，工作台必须连接同一个 Desktop Host 作为第二客户端。DSH 文档提供“另一浏览器用 Remote connection 登录链接/配对加入同一 Host”的官方机制；工作台的手动 URL + RPC + webview 已可消费这样的回环连接。但 Desktop 的窗口省略 Remote connection 入口，且 Desktop cookie 是 main↔owned Host 私有交付的，无法从工作台安全读取。**没有在真实 Desktop Host 上实测连接**，也**没有修改真实 `~/.dsh` 的 profile/插件**。
-- 后续方案：优先在 DSH Desktop 侧由官方能力/配套插件提供短时有效的 loopback 客户端登录入口或 token 配对，然后把工作台连接地址自动填入/发现；不要读取私有进程内存/cookie，也不要把“另起一个 web Host 改同一份 profile 文件”宣传成实时一致。若用户明确启用并接受独立工作台 profile，可另议插件镜像，但当前未做。
+最后一次执行（在文档基本完成后还会再跑一遍同样检查）：
 
-### 2. 插件窗口的配置能力
+| 命令 | 结果 |
+|---|---|
+| `npm run typecheck` | 通过：Client + Host 两套 tsconfig |
+| `npm test` | 4 个测试文件，**23/23** 通过 |
+| `npm run build` | 通过：Host `out/host/index.js`，Client `out/client/client.js` |
 
-- 当前**工作台的插件窗口是真实的 Host 状态/启停管理页**，不是重新实现的完整插件配置表单。它能看组合包标题/说明、启用/激活、行状态/只读原因，并真实启停。DSH 插件若注册了自己的配置字段/自定义页面，工作台还没有把该插件的原生配置表单直接嵌入这个自定义窗口；这需要读取 settings namespace schema/form 或嵌入原生 DSH Plugins 页面，是下一步增强。
-- 无客户端 UI 的 Host-only 插件按设计只显示条目状态，不捏造配置页面。
+测试构成：
 
-### 3. 技能入口范围
+- `tests/workbench.test.ts` 13：初始 3 窗格、页面、文档缓冲、拆分/关闭、比例夹取、展开、持久化守卫、拒绝旧 schema/畸形状态。
+- `tests/files.test.ts` 5：目录排序/隐藏标记、读写、越界/符号链接/悬空链接、二进制和 5 MB 限制。
+- `tests/host.test.ts` 4：状态原子往返、非法状态拒绝、损坏文件回退、`WorkbenchHost` 的 bootstrap/save/fs 分发与前次 Host 状态重载。
+- `tests/terminals.test.ts` 1：用协议级 fake bridge 覆盖 start → 增量 read → write → resize → 复用 → exit → kill。**这一步不分配真实 PTY**；当前 shell 报 `out of pty devices`，所以真实 PTY 改由下面的 DSH Desktop 手测覆盖。
 
-- 侧栏技能列表来自 `skills/list`，按最近非空会话的 cwd/preset。点击技能在外面打开只读窗口；**在会话内输入框点 `/skill` 触发的 DSH 原生右栏不会改为工作台新窗口**（会话窗口为保持干净隐藏了 DSH 右栏）。如果要把聊天内 skill 引用也路由成独立窗口，可对 DSH skill 组件 DOM 链接做受控拦截或做客户端插件；当前未做。
-- DSH 的 `computer-use` 等动态技能没有文件 `path`，窗口只显示 Host 元数据；这是 Host 返回的事实。
+## 真实 DSH Desktop 验证
 
-### 4. 弹窗边界
+执行方式：`plugin_manager install_bundle` 以 `~/Projects/AgentWorkStudio` 作为本地目录安装；返回 `application: applied`、`enabled: true`、`warnings: []`，包版本 0.2.0。之后通过本机 DSH Desktop 的无障碍树和截图观察、操作用户正使用的窗口（仅做本次功能验证）。
 
-- DSH 页内弹窗属于其借用页面；工作台设置是自绘模态。`window.open` 的 loopback/about:blank 网页弹窗会变成本地沙箱 Electron 子窗口，不是工作台主 renderer 中的浮层卡片，也不是系统浏览器。
-- OAuth 第三方登录页可能依赖系统浏览器/外部重定向；当前外部 URL 被拒绝、没有实现通用 OAuth 弹窗转发。原生文件对话框等工作台未拦截。
+已验证：
 
-### 5. 嵌入耦合
+1. **安装和 slot**：`plugin_manager` 应用成功；`cordis_inspect`（client Slots）显示 `sidebar.panellist` 的 occupant 有 `agent-work-studio`（order 1，active），root `main` 的 occupant 有 key `agent-work-studio`（active）。DSH 原生 sidebar 的 会话/插件/分屏/自动化/代码评审/Agents 等仍完整显示。
+2. **打开**：点击原生左侧栏的「工作台」图标（带 `PanelsTopLeft` 样式图标）后，主区出现页面「主页」+，以及文件目录 / 文本编辑器 / Ghostty 终端三栏，路径显示 `用户目录 · ~`。
+3. **文件列目录**：面板真实列出 home；滚动/无障碍树可见 Desktop、Documents、Projects 等。刷新按钮重新读取根目录。
+4. **打开和编辑真实文件**：从 Projects/AgentWorkStudio 点开 `package.json`，CodeMirror 显示真实内容并可访问 AXTextArea。新建 `.tmp/workbench-plugin-smoke.md`（ignored 测试文件），打开后在 CodeMirror 编辑，状态从「已保存」变「未保存更改」，保存按钮启用；点击保存后状态回「已保存」，Host 侧读取磁盘确认内容已变为 `# Workbench smoke\n\nedited in plugin`。
+5. **真实终端**：面板内 Ghostty 显示真实 zsh 提示符；点击终端并键入 `printf 'AWS_TERM_OK\n'`（CUA 将换行作为回车），窗口显示 `AWS_TERM_OK` 和新提示符，底部状态「运行中」；关闭终端窗格后 `pgrep pty_bridge.py` 不再有进程。
+6. **新增页面**：点 + 出现「页面 2」并激活，布局为一个文件树窗格（符合 `addPage` 的初始布局）。
+7. **切走再回来**：点击 DSH 原生会话行（主区变回原生 `对话`、插件 panel 不在无障碍树），再点「工作台」；「页面 2」仍在，切回「主页」后已保存文档内容仍是插件里编辑的版本，Ghostty 终端重新接管同一运行中的 shell 并保留旧输出/提示符。终端在面板卸载期间不会被杀。
+8. **持久化文件**：在 `~/.dsh/agent-work-studio/workbench-state.json` 看到了 root、page id、3 个 panes/apps 和 docs；清理阶段删掉测试状态和测试文件，再次打开得到只有「主页」和空 documents 的新画布，并由插件写回了一份干净状态。
+9. **测试痕迹清理**：用于验证的 `.tmp/workbench-plugin-smoke.md` 和带测试页面/测试文档的旧状态文件已删除；DSH 原生会话没有被修改。当前留在 DSH Desktop 的是干净的初始「工作台」面板。
 
-- 会话窗口仍复用 DSH Web 0.3.0-rc.4 原生页面，并靠动态发现 CSS modules class 隐藏外层 sidebar/rightbar/bottom。DSH 升级改布局时需调整 `src/renderer/src/panes/dshEmbed.ts`；不是 DSH 官方长期稳定的嵌入 SDK。
-- 一个 session 打开为独立窗口的会话专用目标已由隔离测试验证两边会话/重启绑定；同一真实会话同时在 Desktop 和 Workbench 并发写、工具审批是否互斥由 DSH Host 锁定/会话协议负责，未做真实 Desktop 双进程并发验证。
+### 没做到或没验证
 
-### 6. 本地编辑器/终端保留的旧边界
+- **没有重启整个 DSH Desktop 验证冷启动恢复**。持久化以（a）Host `StateStore` 重新实例化可 load 同状态单测，（b）把工作台切到原生会话再切回（插件 client unmount/remount、bootstrap 重读状态）验证。全进程退出/重新开启未执行，不能宣称已实测。DSH Host 重启后终端不会保留旧 shell。
+- **没有在其他 DSH 版本、Windows/Linux、DSH Web profile 上验证**；只在本机 macOS Desktop 0.3.0-rc.4 实测。
+- **没有在 UI 中实测拖动分隔条、双击重置或通过下拉框拆分**。reducer 的比例夹取/拆分/关闭有单测；实际画布上的打开/页面切换/编辑/终端/切走恢复已手测。拖动只沿用原初始版的实现，未做 pointer smoke。
+- **没有测试插件停用/卸载时的清理**。代码在 `ctx.effect` 清理中撤销 route 并 dispose terminals，但未实地点切换插件开关或卸载。
+- **没有测试 DSH 的 Window 级多开或系统级 native window**。这是有意删除的产品能力，不是待补 bug。
+- **没有做完整 file manager/Office 编辑**。范围同初版：home 下浏览与文本编辑，不含重命名、移动、删除、搜索、Git、Word/Excel 编辑。
 
-- 文本 ≤ 5 MB、UTF-8；未保存缓冲在状态，外部同时改文件不自动合并。
-- 终端为 ghostty-web 0.4.0 WASM + Python PTY；PTY 当前环境耗尽见验证说明。
-- 没有文件管理完整操作、Git、打包签名或安装器；搜索/重命名文件等仍未实现。
+## 与旧状态的关系
 
-## 入口
+- 旧独立 Workbench 的状态 schema 含 `dsh` 和 `windows`、位于 `.workbench-dev/workbench-state.json`；新插件不读取它。新 schema 只保留 workbench canvas 字段。旧仓库文件在 git 根提交 `dab3564`。
+- 带 `dsh`/`windows` 额外字段的 JSON 不是迁移入口；当前校验只看必要字段，但新状态路径与 key 不同，不会自动导入旧应用状态。
 
-- 使用与限制：[README.md](../README.md)
-- 目标：[PROJECT_GOAL.md](PROJECT_GOAL.md)
-- 架构：[ARCHITECTURE.md](ARCHITECTURE.md)
-- 交接：[HANDOFF.md](HANDOFF.md)
-- 真实测试：[scripts/smoke.mjs](../scripts/smoke.mjs)；截图在本地忽略目录 `test-results/`（如 `smoke-dsh-session-window.png`、`smoke-plugin-window.png`、`smoke-skill-window.png`）。
+## 主要风险
+
+1. DSH client slot/module-loader 与 compact DOM/theme token 是内部快速变化接口；升级 DSH 后需要复验 `sidebar.panellist`、`main` 注册和 `--dsh-frame-top-clearance`。
+2. Host 文件/终端操作以 DSH owner 权限执行，不是 OS 沙箱；需要在插件代码里持续保持路径校验和 owner gate。
+3. 终端输出是增量轮询而不是事件流；这避免新增连接协议，但在高频输出下有 80 ms 级延迟和 2 MB 缓冲上限。
+4. UI 沿用初版深色设计，嵌入暖色/亮色 DSH 主题时对比明显；功能可用但不是最终视觉打磨。

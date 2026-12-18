@@ -1,29 +1,55 @@
-# Handoff — 用户级多窗口 Workbench
+# Handoff — DSH 插件版 Agent Work Studio
 
-> 更新：2026-12-18。真实测试和边界先看 [STATUS.md](STATUS.md)，设计看 [ARCHITECTURE.md](ARCHITECTURE.md)。
+更新：2026-12-18。先读 [STATUS.md](STATUS.md) 的实测结论，再看 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 现状
+## 现在的状态
 
-- 工作区不是 git 仓库，没有提交；正常启动根目录现在是 `os.homedir()`，`WORKBENCH_WORKSPACE` 只用于隔离开发/smoke。
-- 工作台全局侧栏读真实 DSH Host 状态；顶部是独立窗口标签（home/session/plugin/skill），所有打开窗口保持挂载；设置是应用内模态。
-- 会话窗口通过 `src/preload/dshWindow.ts` + 每个窗口独立的 `dsh-win-*` 非持久 partition，将目标 `sessionId` 写入该窗口 DSH 客户端；不再使用旧全局共享 `persist:dsh-workbench` localStorage 的方案。旧 `DshSessionPane.tsx`/`DshSessionsPane.tsx` 仍在仓库但已不在 PaneView/初始页使用，后续可删。
-- `src/main/dshClient.ts` 是主进程已认证 RPC 客户端，负责真实 sessions/plugins/skills、启停和技能文件读取。token/cookie 不暴露给 renderer。
-- 最新构建和 38 单元测试通过；更新后的 `scripts/smoke.mjs` 在真实 Electron 中通过受管 Host 的会话双窗口、插件启停同步、技能窗口、重启重绑回归。
+- 仓库根就是 **DSH 插件包**，包名 `@local/agent-work-studio`，版本 `0.2.0`，不是 Electron App。
+- 当前 DSH Desktop profile 已通过 `plugin_manager install_bundle` 本地目录安装到本仓库，行 `agent-work-studio` enabled，`application: applied`，无 warnings。
+- DSH 用户当前看到的是干净的初始「工作台」主面板（默认 home 根、一个主页、文件/编辑器/终端三窗格），`~/.dsh/agent-work-studio/workbench-state.json` 是清理旧测试后重新生成的初始状态。
+- 重构前完整基线：git 提交 **`dab3564` — chore: snapshot before DSH plugin migration**。最终提交见 `git log`；工作区基线是干净的，之后是全量 DSH 插件重构。
+- 没有改 DSH 的 profile 配置源码，也没有改 `~/.dsh` 下既有用户插件；只通过 DSH 的插件管理安装了本插件，并写入本插件自己的状态文件。真实 DSH 会话内容没有编辑。
 
-## 最重要的未完成事项
+## 已完成的关键变化
 
-1. **真实 Desktop Host 接入尚未闭环**：当前实测只覆盖工作台自己的受管 `dsh web` Host。真实 `~/.dsh/profiles/web` 无 Desktop 的自定义插件，Desktop 的私有 cookie 不可读、Remote connection 项被 Desktop 隐藏。下一步应在 DSH 官方能力/插件层提供工作台可消费的受控 loopback 登录或配对，不要窃取 cookie/不要修改用户真实 profile 来假装同步。不要直接把 `desktop` profile 再启一个进程：实测独立 CLI 报 `profile "desktop" is managed exclusively by the Electron application`，而且多 Host 运行会冲突。
-2. 插件窗口是 Host 数据驱动的状态/启停管理页；还不是所有 DSH 插件自带配置表单的原生承载。可接 `settings.describe/mutate` schema 表单或原生插件页。
-3. 会话里 `/skill` 触发的 DSH 原生右栏被隐藏，没有转成新建工作台技能窗口；目前入口是侧栏技能列表。
-4. 当前共享测试环境 PTY 资源耗尽（`python3 pty.openpty()` 直接失败），所以最终 smoke 的终端断言跳过；PTY 可用时用 `WORKBENCH_SMOKE_NO_SANDBOX=1 WORKBENCH_SMOKE_REQUIRE_PTY=1 node scripts/smoke.mjs` 重测真实终端。
-5. `out/` 是最终构建；`.tmp/` 已清理，不要依赖临时 probe 文件。`test-results/` 是本地测试产物，仅用于目视检查。
-6. 不要修改用户真实 `~/.dsh` 或真实 DSH Desktop 配置来测试；继续用隔离 `.tmp/smoke/dsh-home`。第一次正常启动仍会按 DSH 自己规则使用/初始化用户 `~/.dsh/profiles/web`。
+- 删除整个 `src/main` / `src/preload` / `src/renderer` 和 Electron 构建，删除手写 DSH auth/RPC/管理器、webview 会话、全局侧栏及 DSH 重复界面。
+- 新 `src/host/`：DSH Host 行在 DSH 自己的 webServer 上提供同源、已认证、仅 owner 的 `/agent-work-studio/api`；包含文件读取/写入、状态、PTY。
+- 新 `src/client/`：注册 `sidebar.panellist`（id `agent-work-studio`, order 1）和 `main`（key `agent-work-studio`），只渲染 Workbench 自己的画布。
+- 新构建：Host `tsc` ESM → `out/host/index.js`；Client Vite CJS → `scripts/wrap-client.mjs` 包成 `window.__ModuleLoader__.load` → `out/client/client.js`；React/jsx-runtime 外置到 DSH 模块表，Ghostty WASM 内联。
+- 新测试 23 项（详见 STATUS），新 README/ARCHITECTURE/STATUS/本文件/PROJECT_GOAL。
 
-## 快速验证
+## 修改前先知道
 
-```bash
-npm test
+1. **不要重新引入 Electron 壳或第二套 DSH 连接**。DSH 的会话、插件、技能全部用原生 surface；连接、token 和受管 Host 逻辑是刻意删除的。
+2. **不要注册/替换整个 `sidebar`**。当前有官方增量点：`sidebar.panellist` 列表增加按钮；`main` 注册相同 key 的主面板。`sidebar` single 被 DSH 的 SidebarRoot 占用，注册它会连 DSH 工作区/会话导航一起遮掉。
+3. **客户端没有 Node/Electron 权限**。文件与终端操作只能在 Host 半部，经自注册的 host route 调用。Host 调用已通过 owner gate；继续保持。
+4. **DSH 的 v0.3.0-rc.4 slot 诊断可查询**：`cordis_inspect` client `Slots.listSubTree`（root 取 `sidebar.panellist`/`main`）。文档里不要把内部 slot 说成永久稳定 SDK。
+5. **`out/` 是构建产物且被 gitignore**。DSH 安装链接的是本仓库；改源码后必须 `npm run build`。DSH 会看到 mtime 变更，但未验证自动 HMR，让页面 reload 或重新打开面板最稳妥。
+6. **状态文件名和路径是新的**：`$WORKBENCH_PLUGIN_STATE_DIR` 或 `$DSH_HOME/agent-work-studio/workbench-state.json`（缺省 `~/.dsh/...`）。旧 `.workbench-dev/workbench-state.json` 不会迁移，也不该用。
+7. **文件树跳过符号链接条目**；路径 escape 检查仍在真实读写。不要把 uni-dirent 过滤误当安全边界本身。
+8. **终端资源**：paneId 就是 terminal key；面板卸载不会 kill，关闭 pane 才 kill；Host dispose 杀所有。本环境 shell 直接分配 PTY 会 `out of pty devices`（所以 vitest 用 fake bridge 协议测试），但真实 DSH Host 进程里的 PTY 在本次实测可用；最终手测终端任务已完成并清理。
+9. **旧 `.workbench-dev/` 是重构前本地 Electron 状态**，在 `.git/info/exclude` 中，不在 git 里；可不用再碰。
+
+## 重新验证的方法
+
+```sh
 npm run typecheck
+npm test
 npm run build
-WORKBENCH_SMOKE_NO_SANDBOX=1 node scripts/smoke.mjs
 ```
+
+- 自动测试：4 files / 23 tests；终端测试是协议 fixture，不分配真实 PTY。
+- DSH Desktop 真实验证（需要看当前原生窗口，不能只靠单测）：
+  1. 左侧栏有「工作台」入口且其余原生项还在；点击后应看到单个主页 + 三窗格。
+  2. 文件树从真实 home 展开 `Projects/AgentWorkStudio`，打开 README 或 package.json 应显示编辑器；编辑小测试文件并保存后核对磁盘。
+  3. 终端输入 `printf 'AWS_TERM_OK\n'`，观察输出/提示符；关闭终端窗格后不应残留 `pty_bridge.py`。
+  4. 点击新建页面，切到原生会话、再点回工作台，应恢复页面与文档；终端应回到仍运行的原 shell。
+  5. 手工验证后清理自己建的测试文件并把测试状态删掉或重新打开得到初始画布。本次已清理；不要再删用户真实文档。
+- 重新安装/升级时通过 DSH 插件管理的本地目录或 `plugin_manager install_bundle`；不要手改 profile 的 package.json/cordis.patch.yml。
+
+## 未闭环（下一会话优先）
+
+- DSH Desktop 全进程重启后的冷启动恢复尚未实测（面板 remount + StateStore 新实例 load 已测）。
+- 在 UI 中实际拖动分隔条/重置比例/下拉拆分未手动跑过，虽然对应 reducer 单测通过且沿用初版组件。
+- 本地链接 bundle 改动后的 DSH HMR 机制未完整验证；按 STATUS 保守描述，不保证自动刷新。
+- 如要继续打磨：视觉搭配 DSH 明/暗主题、终端输出改为更高效的流、补文件管理操作/Git；先不要重新做 DSH 会话窗口/连接层。

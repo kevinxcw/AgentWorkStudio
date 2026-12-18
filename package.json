@@ -1,18 +1,35 @@
 {
-  "name": "agent-work-studio",
-  "version": "0.1.0",
+  "name": "@local/agent-work-studio",
+  "version": "0.2.0",
   "private": true,
-  "description": "A local, window-managed workspace for files, text editing, DeepSeek Harness sessions and a Ghostty terminal.",
-  "main": "./out/main/index.js",
+  "type": "module",
+  "description": "A DeepSeek Harness plugin for a user-level Workbench canvas with files, text editing, terminals, pages and pane splits.",
+  "main": "./out/host/index.js",
+  "exports": {
+    ".": "./out/host/index.js",
+    "./client": "./out/client/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "out",
+    "cordis.patch.yml",
+    "resources",
+    "locale",
+    "icon.svg",
+    "docs",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
-    "preview": "electron-vite preview",
-    "start": "electron .",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "npm run build:host && npm run build:client",
+    "build:host": "tsc -p tsconfig.host.json",
+    "build:client": "vite build --config vite.config.ts && node scripts/wrap-client.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.host.json",
     "test": "vitest run",
-    "test:smoke": "node scripts/smoke.mjs",
-    "postinstall": "node node_modules/electron/install.js"
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@codemirror/commands": "^6.10.1",
@@ -28,20 +45,28 @@
     "@codemirror/view": "^6.38.9",
     "codemirror": "^6.0.2",
     "ghostty-web": "0.4.0",
-    "lucide-react": "^1.94.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "lucide-react": "^1.94.0"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
     "@types/react": "^19.2.7",
-    "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.3.1",
-    "electron": "45.0.0",
-    "electron-vite": "^6.0.0",
-    "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
     "typescript": "^5.9.3",
     "vite": "^8.4.4",
     "vitest": "^4.0.15"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
   }
 }

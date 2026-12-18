@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent Work Studio",
+    "description": "Adds a user-level Workbench canvas to DSH for browsing the home directory, editing text, running terminals, and organizing work with pages and nested splits. Sessions, plugins, and skills stay in DSH's native surfaces."
+  }
+}
