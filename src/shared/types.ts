@@ -1,8 +1,8 @@
 import type { EditorSettings } from './editorSettings.js'
 import type { ImageMime, ReadonlyDocumentKind } from './fileKinds.js'
 
-export const SCHEMA_VERSION = 6
-export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5] as const
+export const SCHEMA_VERSION = 7
+export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6] as const
 
 export type LocalAppKind = 'files' | 'editor' | 'terminal'
 /** Session and native DSH-page windows are composed by the Client half. */
@@ -90,6 +90,37 @@ export interface WindowPlacement {
 
 export type DocumentStatus = 'loading' | 'ready' | 'error'
 
+export type DocumentZoomMode = 'width' | 'page' | 'custom'
+
+/**
+ * Per-window view state. Keyed by the stable pane id and persisted with the
+ * layout, so remounting a window or restarting DSH restores what the user was
+ * looking at without storing derived/regenerable content (directory listings,
+ * PDF bytes, terminal output).
+ */
+export interface PaneUiState {
+  /** Files window: expansion intent and scroll position. */
+  filesExpandedPaths?: string[]
+  filesScrollTop?: number
+  /** Code/text editor: current document and CodeMirror selection/scroll. */
+  editorPath?: string
+  editorAnchor?: number
+  editorHead?: number
+  editorScrollTop?: number
+  /** Read-mode Markdown scroll (separate from the source/editor scroll). */
+  editorReadScrollTop?: number
+  /** PDF / Office document viewer: zoom and scroll state. */
+  documentZoomMode?: DocumentZoomMode
+  documentScale?: number
+  documentScrollTop?: number
+  documentScrollLeft?: number
+  documentSheetIndex?: number
+  /** Image viewer: zoom (fit or a numeric scale) and scroll. */
+  imageZoom?: number | 'fit'
+  imageScrollTop?: number
+  imageScrollLeft?: number
+}
+
 export interface DocumentState {
   path: string
   name: string
@@ -113,6 +144,8 @@ export interface WorkbenchState {
   documents: Record<string, DocumentState>
   /** Global, non-document presentation settings for every editor window. */
   editorSettings: EditorSettings
+  /** Durable per-window view state keyed by pane id. */
+  paneUi: Record<string, PaneUiState>
   /** Temporary presentation state. Deliberately excluded from persistence. */
   expandedPaneId: string | null
   /** Last window the user interacted with on the visible workspace. */

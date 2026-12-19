@@ -1,6 +1,8 @@
 import MarkdownIt from 'markdown-it'
 import { parentDirectory, resolveUserPath } from '../../shared/paths'
 import { escapeHtml, renderMath } from './math'
+import { slugifyHeading } from './headings'
+import { parseWikiLink, wikiDisplayText, type WikiLink } from './wiki'
 
 /**
  * One renderer is shared by reading mode and inactive live-preview blocks.
@@ -166,6 +168,89 @@ function applyMathPlugin(instance: MarkdownIt): void {
 
 applyMathPlugin(markdown)
 
+/** Standalone wikilink/embed markup shared by Markdown rendering and Live Preview widgets. */
+export function wikiLinkMarkup(link: WikiLink): string {
+  const raw = escapeHtml(encodeURIComponent(link.raw))
+  if (link.embed) {
+    return `<span class="md-wiki-embed" data-aws-wiki-embed="${raw}" data-wiki-embed="true" data-testid="markdown-wiki-embed"></span>`
+  }
+  return `<a href="#" class="md-wikilink" data-wikilink="${raw}" data-wiki-embed="false" data-testid="markdown-wikilink">${escapeHtml(wikiDisplayText(link))}</a>`
+}
+
+function wikiInlineRule(
+  state: {
+    src: string
+    pos: number
+    posMax: number
+    push: (type: string, tag: string, nesting: number) => {
+      meta: { link: WikiLink }
+      content: string
+    }
+  },
+  silent: boolean,
+): boolean {
+  const start = state.pos
+  const embed = state.src.startsWith('![[', start)
+  if (!embed && !state.src.startsWith('[[', start)) return false
+  const innerStart = start + (embed ? 3 : 2)
+  let close = innerStart
+  while (close < state.posMax) {
+    const character = state.src[close]
+    if (character === '\n' || character === '\r' || character === '[') return false
+    if (character === ']' && state.src[close + 1] === ']') break
+    close++
+  }
+  if (close + 1 >= state.posMax || state.src[close] !== ']' || state.src[close + 1] !== ']') return false
+  const link = parseWikiLink(state.src.slice(innerStart, close), embed)
+  if (!link) return false
+  if (!silent) {
+    const token = state.push('aws_wikilink', 'wiki', 0)
+    token.meta = { link }
+    token.content = link.raw
+  }
+  state.pos = close + 2
+  return true
+}
+
+markdown.inline.ruler.after('backticks', 'aws_wikilink', wikiInlineRule as never)
+markdown.renderer.rules.aws_wikilink = (tokens, index) =>
+  wikiLinkMarkup(tokens[index].meta.link as WikiLink)
+
+// Deterministic heading anchors support file.md#标题 and [[Note#标题]].
+markdown.core.ruler.after('inline', 'aws_heading_ids', (state) => {
+  const counts = new Map<string, number>()
+  for (let index = 0; index < state.tokens.length; index++) {
+    const token = state.tokens[index]
+    if (token.type !== 'heading_open') continue
+    const inline = state.tokens[index + 1]
+    const text = (inline?.children ?? [])
+      .filter((child) => child.type === 'text' || child.type === 'code_inline' || child.type === 'aws_wikilink')
+      .map((child) => child.type === 'aws_wikilink'
+        ? wikiDisplayText(child.meta.link as WikiLink)
+        : child.content)
+      .join('')
+      || inline?.content
+      || ''
+    const base = slugifyHeading(text)
+    const count = counts.get(base) ?? 0
+    counts.set(base, count + 1)
+    token.attrSet('id', count === 0 ? base : `${base}-${count + 1}`)
+  }
+})
+
+const defaultFenceRule = markdown.renderer.rules.fence
+markdown.renderer.rules.fence = (tokens, idx, options, env, self) => {
+  const token = tokens[idx]
+  const info = token.info.trim().split(/\s+/)[0]?.toLowerCase()
+  if (info === 'mermaid') {
+    const source = token.content
+    return `<div class="md-mermaid-block" data-aws-mermaid="${escapeHtml(encodeURIComponent(source))}" data-testid="markdown-mermaid"><span class="md-mermaid-pending">正在渲染 Mermaid 图表…</span><pre class="md-mermaid-source">${escapeHtml(source)}</pre></div>\n`
+  }
+  return defaultFenceRule
+    ? defaultFenceRule(tokens, idx, options, env, self)
+    : self.renderToken(tokens, idx, options)
+}
+
 markdown.core.ruler.after('inline', 'aws-task-checkboxes', (state) => {
   const listItems: Array<{ seenInline: boolean }> = []
   for (const token of state.tokens) {
@@ -305,16 +390,28 @@ export function activeMarkdownBlockIndexes(
   return active
 }
 
-function decodedLocalHref(href: string): string | null {
+function decodedLocalHref(href: string): { path: string; fragment?: string } | null {
   const input = href.trim()
-  if (!input || input.startsWith('#') || input.startsWith('//')) return null
+  if (!input || input.startsWith('//')) return null
   if (/^[a-z][a-z0-9+.-]*:/i.test(input)) return null
-  const cut = input.search(/[?#]/)
-  const raw = cut >= 0 ? input.slice(0, cut) : input
+  const hash = input.indexOf('#')
+  const beforeHash = hash >= 0 ? input.slice(0, hash) : input
+  const query = beforeHash.indexOf('?')
+  const raw = query >= 0 ? beforeHash.slice(0, query) : beforeHash
   if (!raw) return null
   try {
     const decoded = decodeURIComponent(raw)
-    return decoded.includes('\0') ? null : decoded
+    if (decoded.includes('\0')) return null
+    let fragment: string | undefined
+    if (hash >= 0) {
+      try {
+        fragment = decodeURIComponent(input.slice(hash + 1))
+      } catch {
+        fragment = input.slice(hash + 1)
+      }
+      if (!fragment) fragment = undefined
+    }
+    return { path: decoded, ...(fragment ? { fragment } : {}) }
   } catch {
     return null
   }
@@ -328,12 +425,13 @@ export function resolveLocalMarkdownPath(
 ): string | null {
   const decoded = decodedLocalHref(href)
   if (!decoded) return null
-  return resolveUserPath(decoded, home, parentDirectory(documentPath))
+  return resolveUserPath(decoded.path, home, parentDirectory(documentPath))
 }
 
 export type MarkdownLinkTarget =
   | { kind: 'external'; href: string }
-  | { kind: 'local'; path: string }
+  | { kind: 'anchor'; fragment: string }
+  | { kind: 'local'; path: string; fragment?: string }
 
 export function resolveMarkdownLink(
   href: string,
@@ -341,10 +439,24 @@ export function resolveMarkdownLink(
   home: string,
 ): MarkdownLinkTarget | null {
   const input = href.trim()
-  if (!input || input.startsWith('#')) return null
+  if (!input) return null
   if (/^(?:https?:\/\/|mailto:)/i.test(input) || input.startsWith('//')) {
     return { kind: 'external', href: input }
   }
-  const path = resolveLocalMarkdownPath(input, documentPath, home)
-  return path ? { kind: 'local', path } : null
+  if (input.startsWith('#')) {
+    let fragment = input.slice(1)
+    try {
+      fragment = decodeURIComponent(fragment)
+    } catch {
+      // Keep the raw fragment when it is not valid percent encoding.
+    }
+    return fragment ? { kind: 'anchor', fragment } : null
+  }
+  const decoded = decodedLocalHref(input)
+  const path = decoded
+    ? resolveUserPath(decoded.path, home, parentDirectory(documentPath))
+    : null
+  return path
+    ? { kind: 'local', path, ...(decoded?.fragment ? { fragment: decoded.fragment } : {}) }
+    : null
 }

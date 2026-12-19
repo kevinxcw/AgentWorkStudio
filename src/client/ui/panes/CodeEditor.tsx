@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { basicSetup } from 'codemirror'
-import { Compartment, EditorState, type Extension } from '@codemirror/state'
+import { Compartment, EditorSelection, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { HighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
@@ -14,6 +14,7 @@ import { isMarkdownPath } from '../../../shared/fileKinds'
 import type { MarkdownViewMode } from '../../../shared/types'
 import type { EditorSettings } from '../../../shared/editorSettings'
 import { markdownLivePreview } from './markdownLivePreview'
+import { findHeadingOffset } from '../../markdown/headings'
 
 function languageExtension(path: string): Extension[] {
   const extension = path.split('.').pop()?.toLowerCase() ?? ''
@@ -123,7 +124,15 @@ interface CodeEditorProps {
   home?: string
   onChange: (value: string) => void
   onSave: () => void
-  onOpenPath?: (path: string) => void
+  workspaceRoot?: string
+  onOpenPath?: (path: string, fragment?: string) => void
+  onOpenFragment?: (fragment: string) => void
+  onLinkError?: (message: string) => void
+  revealRequest?: { fragment: string; nonce: number } | null
+  /** Restored CodeMirror selection/scroll for this exact document, if any. */
+  initialView?: { anchor: number; head: number; scrollTop: number } | null
+  onSelectionChange?: (anchor: number, head: number) => void
+  onScrollChange?: (scrollTop: number) => void
 }
 
 export function CodeEditor({
@@ -134,13 +143,24 @@ export function CodeEditor({
   home = '/',
   onChange,
   onSave,
+  workspaceRoot,
   onOpenPath,
+  onOpenFragment,
+  onLinkError,
+  revealRequest,
+  initialView,
+  onSelectionChange,
+  onScrollChange,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const onChangeRef = useRef(onChange)
   const onSaveRef = useRef(onSave)
   const onOpenPathRef = useRef(onOpenPath)
+  const onOpenFragmentRef = useRef(onOpenFragment)
+  const onLinkErrorRef = useRef(onLinkError)
+  const onSelectionChangeRef = useRef(onSelectionChange)
+  const onScrollChangeRef = useRef(onScrollChange)
   const homeRef = useRef(home)
   const editableCompartmentRef = useRef<Compartment | null>(null)
   const previewCompartmentRef = useRef<Compartment | null>(null)
@@ -160,15 +180,22 @@ export function CodeEditor({
     onChangeRef.current = onChange
     onSaveRef.current = onSave
     onOpenPathRef.current = onOpenPath
+    onOpenFragmentRef.current = onOpenFragment
+    onLinkErrorRef.current = onLinkError
     homeRef.current = home
-  }, [home, onChange, onOpenPath, onSave])
+    onSelectionChangeRef.current = onSelectionChange
+    onScrollChangeRef.current = onScrollChange
+  }, [home, onChange, onOpenPath, onOpenFragment, onLinkError, onSave, onSelectionChange, onScrollChange])
 
   const previewFor = (nextMode: MarkdownViewMode): Extension =>
     markdown && nextMode === 'edit'
       ? markdownLivePreview({
           documentPath: path,
           home: homeRef.current,
-          onOpenPath: (target) => onOpenPathRef.current?.(target),
+          workspaceRoot,
+          onOpenPath: (target, fragment) => onOpenPathRef.current?.(target, fragment),
+          onOpenFragment: (fragment) => onOpenFragmentRef.current?.(fragment),
+          onLinkError: (message) => onLinkErrorRef.current?.(message),
         })
       : []
 
@@ -190,8 +217,12 @@ export function CodeEditor({
         },
       },
     ])
+    const docLength = value.length
+    const initialAnchor = Math.max(0, Math.min(docLength, initialView?.anchor ?? 0))
+    const initialHead = Math.max(0, Math.min(docLength, initialView?.head ?? initialAnchor))
     const state = EditorState.create({
       doc: value,
+      selection: EditorSelection.single(initialAnchor, initialHead),
       extensions: [
         saveKeymap,
         basicSetup,
@@ -211,12 +242,32 @@ export function CodeEditor({
         }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onChangeRef.current(update.state.doc.toString())
+          if (update.selectionSet) {
+            const selection = update.state.selection.main
+            onSelectionChangeRef.current?.(selection.anchor, selection.head)
+          }
         }),
       ],
     })
     const view = new EditorView({ state, parent: host })
     viewRef.current = view
+    let scrollTimer: ReturnType<typeof setTimeout> | undefined
+    const reportScroll = () => {
+      if (scrollTimer) clearTimeout(scrollTimer)
+      scrollTimer = setTimeout(() => {
+        onScrollChangeRef.current?.(Math.max(0, Math.round(view.scrollDOM.scrollTop)))
+      }, 140)
+    }
+    view.scrollDOM.addEventListener('scroll', reportScroll, { passive: true })
+    const restoreFrame = requestAnimationFrame(() => {
+      view.scrollDOM.scrollTop = Math.max(0, initialView?.scrollTop ?? 0)
+      view.requestMeasure()
+      onSelectionChangeRef.current?.(initialAnchor, initialHead)
+    })
     return () => {
+      cancelAnimationFrame(restoreFrame)
+      if (scrollTimer) clearTimeout(scrollTimer)
+      view.scrollDOM.removeEventListener('scroll', reportScroll)
       view.destroy()
       viewRef.current = null
     }
@@ -239,6 +290,18 @@ export function CodeEditor({
     // reconfigure the existing editor so undo history and selection remain.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view || !revealRequest || mode === 'read') return
+    const offset = findHeadingOffset(view.state.doc.toString(), revealRequest.fragment)
+    if (offset === null) return
+    view.dispatch({
+      selection: { anchor: offset },
+      effects: EditorView.scrollIntoView(offset, { y: 'center' }),
+    })
+    view.focus()
+  }, [mode, revealRequest?.fragment, revealRequest?.nonce])
 
   useEffect(() => {
     const view = viewRef.current

@@ -116,7 +116,9 @@ function createAssetRoute(host: WorkbenchHost): WebRoute {
           return
         }
         const relative = decodeURIComponent(pathname.slice(ASSET_PREFIX.length + 1))
-        const asset = await host.documents.readPdfAsset(relative)
+        const asset = relative === 'mermaid/mermaid.min.js'
+          ? await host.documents.readMermaidAsset()
+          : await host.documents.readPdfAsset(relative)
         res.writeHead(200, {
           'content-type': asset.contentType,
           'content-length': asset.data.length,

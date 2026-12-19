@@ -86,6 +86,54 @@ export class WorkbenchFiles {
     }
   }
 
+  /**
+   * Locate a note by basename inside a bounded workspace tree. This supports
+   * Obsidian-style `[[Note]]` links without indexing the whole home directory
+   * or following symlinks. Hidden/tool directories are skipped.
+   */
+  async findWikiFile(rootValue: unknown, nameValue: unknown): Promise<string | null> {
+    if (typeof nameValue !== 'string' || !nameValue.trim()) throw new Error('缺少要查找的文件名。')
+    const name = nameValue.trim()
+    if (name.includes('/') || name.includes('\\') || name.includes('\0')) {
+      throw new Error('只能按文件名查找链接目标。')
+    }
+    const root = await fs.realpath(this.requestedPath(rootValue))
+    const rootInfo = await fs.stat(root)
+    if (!rootInfo.isDirectory()) throw new Error('查找根路径不是目录。')
+    const skip = new Set(['.git', 'node_modules', 'dist', 'out', 'build', '.next', '.cache'])
+    const queue: Array<{ directory: string; depth: number }> = [{ directory: root, depth: 0 }]
+    let visitedDirectories = 0
+    let visitedEntries = 0
+    while (queue.length > 0 && visitedDirectories < 3000 && visitedEntries < 60000) {
+      const current = queue.shift()!
+      if (current.depth > 12) continue
+      visitedDirectories++
+      let entries: Dirent[]
+      try {
+        entries = await fs.readdir(current.directory, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      entries.sort((left, right) => left.name.localeCompare(right.name, 'en'))
+      for (const entry of entries) {
+        visitedEntries++
+        if (visitedEntries > 60000) break
+        if (entry.isFile() && entry.name === name) {
+          return join(current.directory, entry.name)
+        }
+        if (
+          entry.isDirectory()
+          && !entry.name.startsWith('.')
+          && !skip.has(entry.name)
+          && entry.name !== 'Library'
+        ) {
+          queue.push({ directory: join(current.directory, entry.name), depth: current.depth + 1 })
+        }
+      }
+    }
+    return null
+  }
+
   async readFile(path: unknown): Promise<FileReadResult> {
     const target = await fs.realpath(this.requestedPath(path))
     const info = await fs.stat(target)

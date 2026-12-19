@@ -103,4 +103,48 @@ describe('inline Markdown Live Preview decorations', () => {
     const active = decorations(source, source.indexOf('1 | 2'))
     expect(active.decorations.some((item) => item.spec.widget?.constructor.name === 'RenderedMarkdownBlock')).toBe(false)
   })
+
+  it('renders wiki links and embeds in place, then reveals raw syntax when the caret enters', () => {
+    const source = 'See [[Note|alias]] and ![[Pic.png|300]].'
+    const inactive = decorations(source, 0)
+    expect(inactive.decorations.some(
+      (item) => item.spec.widget?.constructor.name === 'WikiLinkWidget'
+        && source.slice(item.from, item.to) === '[[Note|alias]]',
+    )).toBe(true)
+    expect(inactive.decorations.some(
+      (item) => item.spec.widget?.constructor.name === 'WikiEmbedWidget'
+        && source.slice(item.from, item.to) === '![[Pic.png|300]]',
+    )).toBe(true)
+
+    const active = decorations(source, source.indexOf('Note') + 1)
+    expect(active.decorations.some(
+      (item) => item.spec.widget?.constructor.name === 'WikiLinkWidget',
+    )).toBe(false)
+    expect(active.decorations.some(
+      (item) => item.spec.widget?.constructor.name === 'WikiEmbedWidget',
+    )).toBe(true)
+  })
+
+  it('treats a whole-line wiki embed as a block and keeps active display-math ranges for the height guard', () => {
+    const source = '![[Other]]\n\nbefore\n\n$$\n\\frac{a}{b}\n$$\n\nafter'
+    const embedInactive = decorations(source, source.indexOf('before'))
+    const embed = embedInactive.decorations.find(
+      (item) => item.spec.widget?.constructor.name === 'WikiEmbedWidget',
+    )
+    expect(embed?.spec.block).toBe(true)
+    expect(embedInactive.preview.inactiveBlocks.some((block) => block.from === 0)).toBe(true)
+    const embedActive = decorations(source, 4)
+    expect(embedActive.decorations.some(
+      (item) => item.spec.widget?.constructor.name === 'WikiEmbedWidget',
+    )).toBe(false)
+
+    const outsideMath = decorations(source, 0)
+    expect(outsideMath.preview.activeDisplayMath).toEqual([])
+    const insideMath = decorations(source, source.indexOf('frac') + 1)
+    expect(insideMath.preview.activeDisplayMath).toHaveLength(1)
+    expect(insideMath.preview.activeDisplayMath[0]).toMatchObject({
+      from: source.indexOf('$$'),
+      to: source.indexOf('$$', source.indexOf('$$') + 2) + 2,
+    })
+  })
 })

@@ -53,7 +53,7 @@ describe('user-level Workbench canvas', () => {
     expect(state.workspaceRoot).toBe('/Users/example')
     expect(state.pages.map((page) => page.name)).toEqual(['主页'])
     expect(state.expandedPaneId).toBeNull()
-    expect(state.schemaVersion).toBe(6)
+    expect(state.schemaVersion).toBe(7)
     expect(state.editorSettings).toEqual({
       fontFamily: 'system',
       fontSize: 14,
@@ -819,7 +819,7 @@ describe('persistence contract', () => {
     legacy.documents = { 'notes/draft.md': { ...legacyDocument, path: 'notes/draft.md' } }
 
     const migrated = migratePersistedState(legacy)!
-    expect(migrated.schemaVersion).toBe(6)
+    expect(migrated.schemaVersion).toBe(7)
     expect(migrated.editorSettings).toEqual(toPersistedState(createInitialState('/tmp/home')).editorSettings)
     expect(migrated.apps[editorAppId]).toMatchObject({
       kind: 'editor',
@@ -846,24 +846,24 @@ describe('persistence contract', () => {
     const current = toPersistedState(createInitialState('/tmp/home'))
     const v2: Record<string, unknown> = { ...current, schemaVersion: 2 }
     const migrated2 = migratePersistedState(v2)
-    expect(migrated2).toMatchObject({ schemaVersion: 6, modeEnabled: false })
+    expect(migrated2).toMatchObject({ schemaVersion: 7, modeEnabled: false })
     expect(migrated2?.pages).toEqual(current.pages)
     expect(migrated2?.documents).toEqual(current.documents)
 
     const v2on: Record<string, unknown> = { ...v2, modeEnabled: true }
-    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 6, modeEnabled: true })
+    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 7, modeEnabled: true })
 
     const v1: Record<string, unknown> = { ...current, schemaVersion: 1 }
     delete v1.modeEnabled
     const migrated1 = migratePersistedState(v1)
-    expect(migrated1).toMatchObject({ schemaVersion: 6, modeEnabled: false })
+    expect(migrated1).toMatchObject({ schemaVersion: 7, modeEnabled: false })
     expect(migrated1?.pages).toEqual(current.pages)
 
     const v3 = { ...current, schemaVersion: 3 }
-    expect(migratePersistedState(v3)).toMatchObject({ schemaVersion: 6 })
+    expect(migratePersistedState(v3)).toMatchObject({ schemaVersion: 7 })
 
     const v4 = { ...current, schemaVersion: 4 }
-    expect(migratePersistedState(v4)).toMatchObject({ schemaVersion: 6 })
+    expect(migratePersistedState(v4)).toMatchObject({ schemaVersion: 7 })
 
     expect(migratePersistedState({ ...v2, workspaceRoot: 42 })).toBeNull()
     expect(migratePersistedState({ ...v2, apps: { broken: { kind: 'session' } } })).toBeNull()
@@ -1080,7 +1080,7 @@ describe('file-type windows and Markdown view modes', () => {
     legacy.schemaVersion = 5
     delete legacy.editorSettings
     const migrated = migratePersistedState(legacy)
-    expect(migrated?.schemaVersion).toBe(6)
+    expect(migrated?.schemaVersion).toBe(7)
     expect(migrated?.editorSettings).toEqual(current.editorSettings)
     expect(migrated?.pages).toEqual(current.pages)
     expect(migrated?.apps).toEqual(current.apps)
@@ -1090,5 +1090,146 @@ describe('file-type windows and Markdown view modes', () => {
     expect(isValidPersistedState(missingSettings)).toBe(false)
     const invalidSettings = { ...current, editorSettings: { ...current.editorSettings, lineHeight: 0.2 } }
     expect(isValidPersistedState(invalidSettings)).toBe(false)
+  })
+})
+
+describe('schema 7 per-window view state and linked navigation', () => {
+  it('persists per-window UI state and removes it when a window or workspace is closed', () => {
+    let state = createInitialState(HOME)
+    const files = findPane(state, 'files')
+    const editor = findPane(state, 'editor')
+    state = workbenchReducer(state, {
+      type: 'updatePaneUi',
+      paneId: files,
+      patch: {
+        filesExpandedPaths: [at('docs'), at('docs/deep')],
+        filesScrollTop: 180.4,
+      },
+    })
+    state = workbenchReducer(state, {
+      type: 'updatePaneUi',
+      paneId: editor,
+      patch: { editorPath: at('notes/a.md'), editorAnchor: 12, editorHead: 14, editorScrollTop: 64 },
+    })
+    expect(state.paneUi[files]).toMatchObject({
+      filesExpandedPaths: [at('docs'), at('docs/deep')],
+      filesScrollTop: 180.4,
+    })
+    const snapshot = toPersistedState(state)
+    expect(snapshot.paneUi[editor].editorPath).toBe(at('notes/a.md'))
+    expect(isValidPersistedState(snapshot)).toBe(true)
+    const restored = fromPersistedState(snapshot)
+    expect(restored.paneUi).toEqual(state.paneUi)
+
+    state = workbenchReducer(state, {
+      type: 'updatePaneUi',
+      paneId: editor,
+      patch: { editorAnchor: undefined, editorHead: 3 },
+    })
+    expect(state.paneUi[editor].editorAnchor).toBeUndefined()
+    expect(state.paneUi[editor].editorHead).toBe(3)
+    expect(workbenchReducer(state, {
+      type: 'updatePaneUi',
+      paneId: 'missing-pane',
+      patch: { imageZoom: 1.2 },
+    })).toBe(state)
+
+    state = workbenchReducer(state, {
+      type: 'setFilesRoot',
+      paneId: files,
+      root: at('other'),
+    })
+    expect(state.paneUi[files]).toBeUndefined()
+
+    const documentState = workbenchReducer(state, {
+      type: 'updatePaneUi',
+      paneId: editor,
+      patch: { documentZoomMode: 'custom', documentScale: 1.35 },
+    })
+    state = workbenchReducer(documentState, { type: 'closePane', paneId: editor })
+    expect(state.paneUi[editor]).toBeUndefined()
+
+    state = workbenchReducer(state, { type: 'addPage' })
+    const addedPage = state.pages[state.pages.length - 1]
+    state = workbenchReducer(state, { type: 'createWindow', spec: { kind: 'image', directory: at('pics'), filePath: at('pics/a.png') }, placement: { targetPaneId: files, zone: 'right' } })
+    const imagePane = state.focusedPaneId!
+    state = workbenchReducer(state, { type: 'updatePaneUi', paneId: imagePane, patch: { imageZoom: 1.5 } })
+    state = workbenchReducer(state, { type: 'deletePage', pageId: addedPage.id })
+    expect(state.panes[imagePane]).toBeUndefined()
+    expect(state.paneUi[imagePane]).toBeUndefined()
+    expect(state.paneUi[files]).toBeUndefined()
+  })
+
+  it('migrates schema 6 by adding an empty pane UI map without touching documents or layout', () => {
+    const current = toPersistedState(createInitialState(HOME))
+    const legacy: Record<string, any> = JSON.parse(JSON.stringify(current))
+    legacy.schemaVersion = 6
+    delete legacy.paneUi
+    const migrated = migratePersistedState(legacy)!
+    expect(migrated.schemaVersion).toBe(7)
+    expect(migrated.paneUi).toEqual({})
+    expect(migrated.pages).toEqual(current.pages)
+    expect(migrated.documents).toEqual(current.documents)
+    expect(migrated.editorSettings).toEqual(current.editorSettings)
+    expect(isValidPersistedState(migrated)).toBe(true)
+
+    expect(isValidPersistedState({ ...current, paneUi: null })).toBe(false)
+    expect(isValidPersistedState({ ...current, paneUi: { p: { filesExpandedPaths: ['relative'] } } })).toBe(false)
+    expect(isValidPersistedState({ ...current, paneUi: { p: { editorAnchor: -1 } } })).toBe(false)
+    expect(isValidPersistedState({ ...current, paneUi: { p: { documentScale: 99 } } })).toBe(false)
+    expect(isValidPersistedState({
+      ...current,
+      paneUi: { p: { documentZoomMode: 'custom', documentScale: 1.2, imageZoom: 'fit' } },
+    })).toBe(true)
+  })
+
+  it('opens a linked file in a new split window instead of replacing an unrelated editor, then reuses exact matches', () => {
+    let state = createInitialState(HOME)
+    const files = findPane(state, 'files')
+    const originalEditor = findPane(state, 'editor')
+    const originalPaneCount = Object.keys(state.panes).length
+    const target = at('docs/guide.md')
+    state = workbenchReducer(state, {
+      type: 'openFile',
+      paneId: originalEditor,
+      path: at('other/draft.md'),
+    })
+    state = workbenchReducer(state, {
+      type: 'openLinkedFile',
+      fromPaneId: files,
+      path: target,
+    })
+    const newPane = state.focusedPaneId!
+    expect(newPane).not.toBe(files)
+    expect(newPane).not.toBe(originalEditor)
+    expect(Object.keys(state.panes)).toHaveLength(originalPaneCount + 1)
+    expect(state.apps[state.panes[originalEditor].appId].filePath).toBe(at('other/draft.md'))
+    expect(state.apps[state.panes[newPane].appId]).toMatchObject({
+      kind: 'editor',
+      filePath: target,
+      directory: at('docs'),
+    })
+    expect(state.documents[target].status).toBe('loading')
+
+    state = workbenchReducer(state, { type: 'focusPane', paneId: files })
+    state = workbenchReducer(state, {
+      type: 'openLinkedFile',
+      fromPaneId: files,
+      path: target,
+    })
+    expect(state.focusedPaneId).toBe(newPane)
+    expect(Object.keys(state.panes)).toHaveLength(originalPaneCount + 1)
+
+    state = workbenchReducer(state, {
+      type: 'openLinkedFile',
+      fromPaneId: files,
+      path: at('docs/report.pdf'),
+    })
+    const documentPane = state.focusedPaneId!
+    expect(state.apps[state.panes[documentPane].appId]).toMatchObject({
+      kind: 'document',
+      filePath: at('docs/report.pdf'),
+    })
+    expect(state.documents[at('docs/report.pdf')]).toBeUndefined()
   })
 })

@@ -27,18 +27,47 @@ function decodeBase64(base64: string): Uint8Array<ArrayBuffer> {
  * Read-only image window. The renderer receives a local Blob URL created from
  * bytes read by the Host; it never asks the browser to fetch a file:// path.
  */
-export function ImagePane({ appId }: { appId: string }) {
-  const { state } = useWorkbench()
+export function ImagePane({ appId, paneId }: { appId: string; paneId: string }) {
+  const { state, dispatch } = useWorkbench()
   const app = state.apps[appId]
   const path = app?.kind === 'image' ? app.filePath : undefined
+  const uiRef = useRef(state.paneUi[paneId])
+  uiRef.current = state.paneUi[paneId]
   const [loaded, setLoaded] = useState<LoadedImage | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [reloadToken, setReloadToken] = useState(0)
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null)
-  const [zoom, setZoom] = useState<number | 'fit'>('fit')
+  const [zoom, setZoom] = useState<number | 'fit'>(() => uiRef.current?.imageZoom ?? 'fit')
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
   const [viewport, setViewport] = useState({ width: 0, height: 0 })
+  const [zoomHud, setZoomHud] = useState<{ label: string; id: number } | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
+  const hoverRef = useRef(false)
+  const pathRef = useRef(path)
+  const restoredScrollRef = useRef(false)
+  const saveScrollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const zoomHudTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const showZoomHud = (next: number | 'fit', fitScale: number) => {
+    const label = `${Math.round((next === 'fit' ? fitScale : next) * 100)}%`
+    setZoomHud({ label, id: Date.now() })
+    if (zoomHudTimerRef.current) clearTimeout(zoomHudTimerRef.current)
+    zoomHudTimerRef.current = setTimeout(() => setZoomHud(null), 1100)
+  }
+
+  const applyZoom = (next: number | 'fit', fitScale: number) => {
+    const clamped = next === 'fit' ? 'fit' : Math.min(8, Math.max(0.05, next))
+    zoomRef.current = clamped
+    setZoom(clamped)
+    showZoomHud(clamped, fitScale)
+    dispatch({
+      type: 'updatePaneUi',
+      paneId,
+      patch: { imageZoom: clamped },
+    })
+  }
 
   useEffect(() => {
     if (!path) return
@@ -48,7 +77,18 @@ export function ImagePane({ appId }: { appId: string }) {
     setError(null)
     setLoading(true)
     setNatural(null)
-    setZoom('fit')
+    if (pathRef.current !== path) {
+      pathRef.current = path
+      setZoom('fit')
+      dispatch({
+        type: 'updatePaneUi',
+        paneId,
+        patch: { imageZoom: 'fit', imageScrollTop: undefined, imageScrollLeft: undefined },
+      })
+    } else {
+      setZoom(uiRef.current?.imageZoom ?? 'fit')
+    }
+    restoredScrollRef.current = false
     void workbenchApi
       .readImage(path)
       .then((image) => {
@@ -67,7 +107,7 @@ export function ImagePane({ appId }: { appId: string }) {
       cancelled = true
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [path, reloadToken])
+  }, [path, reloadToken, dispatch, paneId])
 
   useEffect(() => {
     const stage = stageRef.current
@@ -78,6 +118,85 @@ export function ImagePane({ appId }: { appId: string }) {
     observer.observe(stage)
     return () => observer.disconnect()
   }, [loaded])
+
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage || !loaded || !natural || restoredScrollRef.current) return
+    const savedTop = uiRef.current?.imageScrollTop ?? 0
+    const savedLeft = uiRef.current?.imageScrollLeft ?? 0
+    const frame = requestAnimationFrame(() => {
+      stage.scrollTop = savedTop
+      stage.scrollLeft = savedLeft
+      restoredScrollRef.current = true
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [loaded, natural, viewport.width, viewport.height])
+
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const onPointerEnter = () => {
+      hoverRef.current = true
+    }
+    const onPointerLeave = () => {
+      hoverRef.current = false
+    }
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey || !natural) return
+      event.preventDefault()
+      event.stopPropagation()
+      const rect = stage.getBoundingClientRect()
+      const activeZoom = zoomRef.current
+      const oldScale = activeZoom === 'fit'
+        ? Math.min(
+            1,
+            Math.max(0.05, (viewport.width - 40) / natural.width),
+            Math.max(0.05, (viewport.height - 40) / natural.height),
+          )
+        : activeZoom
+      const factor = Math.pow(1.002, -event.deltaY)
+      const next = Math.min(8, Math.max(0.05, oldScale * factor))
+      const ratio = next / oldScale
+      const localX = stage.scrollLeft + (event.clientX - rect.left)
+      const localY = stage.scrollTop + (event.clientY - rect.top)
+      applyZoom(next, oldScale)
+      requestAnimationFrame(() => {
+        stage.scrollLeft = localX * ratio - (event.clientX - rect.left)
+        stage.scrollTop = localY * ratio - (event.clientY - rect.top)
+      })
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.key !== '0') return
+      if (!hoverRef.current && !stage.contains(document.activeElement)) return
+      event.preventDefault()
+      const liveFit = natural
+        ? Math.min(
+            1,
+            Math.max(0.05, (viewport.width - 40) / natural.width),
+            Math.max(0.05, (viewport.height - 40) / natural.height),
+          )
+        : 1
+      applyZoom('fit', liveFit)
+    }
+    stage.addEventListener('pointerenter', onPointerEnter)
+    stage.addEventListener('pointerleave', onPointerLeave)
+    stage.addEventListener('wheel', onWheel, { passive: false })
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      stage.removeEventListener('pointerenter', onPointerEnter)
+      stage.removeEventListener('pointerleave', onPointerLeave)
+      stage.removeEventListener('wheel', onWheel)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  })
+
+  useEffect(
+    () => () => {
+      if (saveScrollTimerRef.current) clearTimeout(saveScrollTimerRef.current)
+      if (zoomHudTimerRef.current) clearTimeout(zoomHudTimerRef.current)
+    },
+    [],
+  )
 
   if (!path) {
     return (
@@ -123,7 +242,7 @@ export function ImagePane({ appId }: { appId: string }) {
     : 1
   const scale = zoom === 'fit' ? fitScale : zoom
   const zoomBy = (factor: number) => {
-    setZoom(Math.min(8, Math.max(0.05, scale * factor)))
+    applyZoom(scale * factor, fitScale)
   }
   const name = path.split('/').pop() || path
 
@@ -171,7 +290,7 @@ export function ImagePane({ appId }: { appId: string }) {
             title="适应窗口"
             aria-pressed={zoom === 'fit'}
             disabled={loading}
-            onClick={() => setZoom('fit')}
+            onClick={() => applyZoom('fit', fitScale)}
           >
             适应
           </button>
@@ -181,13 +300,37 @@ export function ImagePane({ appId }: { appId: string }) {
             title="原始大小 100%"
             aria-pressed={zoom === 1}
             disabled={loading}
-            onClick={() => setZoom(1)}
+            onClick={() => applyZoom(1, fitScale)}
           >
             1:1
           </button>
         </div>
       </div>
-      <div className="image-stage" ref={stageRef} data-testid="image-stage">
+      {zoomHud && (
+        <div className="viewer-zoom-hud" data-testid="image-zoom-hud" role="status" key={zoomHud.id}>
+          {zoomHud.label}
+        </div>
+      )}
+      <div
+        className="image-stage"
+        ref={stageRef}
+        data-testid="image-stage"
+        onScroll={(event) => {
+          if (!restoredScrollRef.current) return
+          const node = event.currentTarget
+          if (saveScrollTimerRef.current) clearTimeout(saveScrollTimerRef.current)
+          saveScrollTimerRef.current = setTimeout(() => {
+            dispatch({
+              type: 'updatePaneUi',
+              paneId,
+              patch: {
+                imageScrollTop: Math.max(0, Math.round(node.scrollTop)),
+                imageScrollLeft: Math.max(0, Math.round(node.scrollLeft)),
+              },
+            })
+          }, 160)
+        }}
+      >
         <div className="image-stage-inner">
           <img
             className="image-content"

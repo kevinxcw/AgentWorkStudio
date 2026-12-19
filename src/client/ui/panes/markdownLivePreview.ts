@@ -1,7 +1,16 @@
-import { Prec, StateField, type EditorState, type Extension, type Range } from '@codemirror/state'
+import {
+  Prec,
+  StateEffect,
+  StateField,
+  type EditorState,
+  type Extension,
+  type Range,
+  type StateEffectType,
+} from '@codemirror/state'
 import {
   Decoration,
   EditorView,
+  ViewPlugin,
   WidgetType,
   keymap,
   showTooltip,
@@ -12,15 +21,25 @@ import {
 } from '@codemirror/view'
 import { markdownLanguage } from '@codemirror/lang-markdown'
 import type { SyntaxNode } from '@lezer/common'
-import { resolveMarkdownLink, renderMarkdown, renderMarkdownInline } from '../../markdown/engine'
+import {
+  resolveMarkdownLink,
+  renderMarkdown,
+  renderMarkdownInline,
+  wikiLinkMarkup,
+} from '../../markdown/engine'
 import { activeMathRange, findMathRanges, type MathRange, type TextRange } from '../../markdown/mathRanges'
 import { renderMath } from '../../markdown/math'
 import { hydrateMarkdownDom } from '../../markdown/assets'
+import { findWikiRanges, type WikiLink } from '../../markdown/wiki'
+import { resolveWikiLink } from '../../markdown/wikiResolver'
 
 interface LivePreviewOptions {
   documentPath: string
   home: string
-  onOpenPath?: (path: string) => void
+  workspaceRoot?: string
+  onOpenPath?: (path: string, fragment?: string) => void
+  onOpenFragment?: (fragment: string) => void
+  onLinkError?: (message: string) => void
 }
 
 interface ActiveMath {
@@ -38,6 +57,8 @@ interface MarkdownTreeAnalysis {
 interface LivePreviewState {
   analysis: MarkdownTreeAnalysis
   activeMath?: ActiveMath
+  /** Display math ranges whose source lines are currently revealed. */
+  activeDisplayMath: TextRange[]
   decorations: DecorationSet
   inactiveBlocks: TextRange[]
 }
@@ -48,9 +69,15 @@ function cleanupWidget(dom: HTMLElement): void {
   ;(dom as CleanupElement).__awsCleanup?.()
 }
 
-function widgetClickToSource(view: EditorView, root: HTMLElement, anchor?: number): void {
+function widgetClickToSource(
+  view: EditorView,
+  root: HTMLElement,
+  anchor?: number,
+  beforeClick?: () => void,
+): void {
   root.addEventListener('mousedown', (event) => {
     if (event.button !== 0) return
+    beforeClick?.()
     const target = anchor ?? view.posAtDOM(root)
     event.preventDefault()
     view.dispatch({ selection: { anchor: target }, scrollIntoView: true })
@@ -104,14 +131,59 @@ class MathBlockWidget extends WidgetType {
     const root = document.createElement('div')
     root.className = 'md-body md-live-block md-math-block-widget'
     root.dataset.testid = 'markdown-live-math-block'
+    root.dataset.mathTex = this.tex
     root.innerHTML = `<div class="md-math-block">${this.mathHtml}</div>`
-    widgetClickToSource(view, root, this.editPos)
+    widgetClickToSource(view, root, this.editPos, () => {
+      rememberRenderedMathHeight(view, this.tex, root.getBoundingClientRect().height)
+    })
+    // Measure after layout so leaving and re-entering this formula can keep
+    // the exact same block footprint. A click also measures synchronously
+    // above, which covers the very first interaction before this rAF runs.
+    requestAnimationFrame(() => {
+      if (root.isConnected) {
+        rememberRenderedMathHeight(view, this.tex, root.getBoundingClientRect().height)
+      }
+    })
     return root
   }
 
   ignoreEvent(): boolean {
     return true
   }
+}
+
+const renderedMathHeights = new WeakMap<EditorView, Map<string, number>>()
+
+function mathHeightMap(view: EditorView): Map<string, number> {
+  let map = renderedMathHeights.get(view)
+  if (!map) {
+    map = new Map()
+    renderedMathHeights.set(view, map)
+  }
+  return map
+}
+
+function rememberRenderedMathHeight(view: EditorView, tex: string, height: number): void {
+  if (!Number.isFinite(height) || height <= 0) return
+  mathHeightMap(view).set(tex, height)
+}
+
+function measureMathProbe(view: EditorView, tex: string): number {
+  const result = renderMath(tex, true)
+  if (result.error) return 0
+  const probe = document.createElement('div')
+  probe.className = 'md-body md-live-block md-math-block-widget'
+  probe.style.position = 'absolute'
+  probe.style.left = '-100000px'
+  probe.style.top = '0'
+  probe.style.visibility = 'hidden'
+  probe.style.pointerEvents = 'none'
+  probe.style.width = `${Math.max(120, view.contentDOM.clientWidth)}px`
+  probe.innerHTML = `<div class="md-math-block">${result.html}</div>`
+  view.contentDOM.appendChild(probe)
+  const height = probe.getBoundingClientRect().height
+  probe.remove()
+  return height
 }
 
 class TaskCheckboxWidget extends WidgetType {
@@ -165,7 +237,10 @@ class RenderedMarkdownBlock extends WidgetType {
     const cleanup = hydrateMarkdownDom(root, {
       documentPath: this.options.documentPath,
       home: this.options.home,
+      workspaceRoot: this.options.workspaceRoot,
       onOpenPath: this.options.onOpenPath,
+      onOpenFragment: this.options.onOpenFragment,
+      onLinkError: this.options.onLinkError,
     })
     ;(root as CleanupElement).__awsCleanup = cleanup
     widgetClickToSource(view, root)
@@ -205,10 +280,109 @@ class InlineImageWidget extends WidgetType {
     const cleanup = hydrateMarkdownDom(root, {
       documentPath: this.options.documentPath,
       home: this.options.home,
+      workspaceRoot: this.options.workspaceRoot,
       onOpenPath: this.options.onOpenPath,
+      onOpenFragment: this.options.onOpenFragment,
+      onLinkError: this.options.onLinkError,
     })
     ;(root as CleanupElement).__awsCleanup = cleanup
     widgetClickToSource(view, root)
+    return root
+  }
+
+  destroy(dom: HTMLElement): void {
+    cleanupWidget(dom)
+  }
+
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
+class WikiLinkWidget extends WidgetType {
+  constructor(
+    readonly link: WikiLink,
+    readonly options: LivePreviewOptions,
+  ) {
+    super()
+  }
+
+  eq(other: WikiLinkWidget): boolean {
+    return this.link.raw === other.link.raw
+      && this.link.embed === other.link.embed
+      && this.options.documentPath === other.options.documentPath
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const holder = document.createElement('span')
+    holder.className = 'cm-md-wikilink-widget'
+    holder.innerHTML = wikiLinkMarkup(this.link)
+    const linkElement = holder.firstElementChild as HTMLElement | null
+    if (!linkElement) return holder
+    linkElement.addEventListener('mousedown', (event) => {
+      if ((event as MouseEvent).button !== 0) return
+      event.preventDefault()
+      event.stopPropagation()
+      void resolveWikiLink(
+        this.link,
+        this.options.documentPath,
+        this.options.home,
+        this.options.workspaceRoot ?? this.options.home,
+      )
+        .then((resolved) => {
+          if (!this.link.targetPath && resolved.fragment) {
+            this.options.onOpenFragment?.(resolved.fragment)
+          } else {
+            this.options.onOpenPath?.(resolved.path, resolved.fragment)
+          }
+        })
+        .catch((error: unknown) => {
+          this.options.onLinkError?.(error instanceof Error ? error.message : String(error))
+        })
+      view.focus()
+    })
+    return holder
+  }
+
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
+class WikiEmbedWidget extends WidgetType {
+  constructor(
+    readonly link: WikiLink,
+    readonly block: boolean,
+    readonly options: LivePreviewOptions,
+  ) {
+    super()
+  }
+
+  eq(other: WikiEmbedWidget): boolean {
+    return this.link.raw === other.link.raw
+      && this.block === other.block
+      && this.options.documentPath === other.options.documentPath
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const root = document.createElement(this.block ? 'div' : 'span')
+    root.className = `${this.block ? 'md-body md-live-block ' : ''}cm-md-wiki-embed-widget`
+    root.innerHTML = wikiLinkMarkup(this.link)
+    const cleanup = hydrateMarkdownDom(root, {
+      documentPath: this.options.documentPath,
+      home: this.options.home,
+      workspaceRoot: this.options.workspaceRoot,
+      onOpenPath: this.options.onOpenPath,
+      onOpenFragment: this.options.onOpenFragment,
+      onLinkError: this.options.onLinkError,
+    })
+    ;(root as CleanupElement).__awsCleanup = cleanup
+    root.addEventListener('mousedown', (event) => {
+      if ((event as MouseEvent).button !== 0) return
+      event.preventDefault()
+      event.stopPropagation()
+      view.focus()
+    })
     return root
   }
 
@@ -271,6 +445,10 @@ function selectionTouches(state: EditorState, from: number, to: number): boolean
 
 function insideMath(mathRanges: MathRange[], node: SyntaxNode): boolean {
   return mathRanges.some((math) => node.from >= math.from && node.to <= math.to && node.to > node.from)
+}
+
+function insideRanges(ranges: TextRange[], node: SyntaxNode): boolean {
+  return ranges.some((range) => node.from >= range.from && node.to <= range.to && node.to > node.from)
 }
 
 function directChildren(node: SyntaxNode, ...names: string[]): SyntaxNode[] {
@@ -344,12 +522,16 @@ export function createLivePreviewState(state: EditorState, analysis: MarkdownTre
   const mathRanges = analysis.mathRanges
   const ranges: Range<Decoration>[] = []
   const activeRanges: MathRange[] = []
+  const activeDisplayMath: TextRange[] = []
   const inactiveBlocks: TextRange[] = []
 
   for (const math of mathRanges) {
     const active = selectionTouches(state, math.from, math.to)
     if (active) {
       activeRanges.push(math)
+      if (math.block) {
+        activeDisplayMath.push({ from: math.from, to: math.to })
+      }
       continue
     }
     const tex = source.slice(math.contentFrom, math.contentTo)
@@ -379,12 +561,49 @@ export function createLivePreviewState(state: EditorState, analysis: MarkdownTre
     }
   }
 
+  const wikiRanges = findWikiRanges(source, [
+    ...excludedMathRanges(analysis.tree),
+    ...mathRanges,
+  ])
+  for (const wiki of wikiRanges) {
+    if (selectionTouches(state, wiki.from, wiki.to)) continue
+    if (!wiki.link.embed) {
+      ranges.push(
+        Decoration.replace({
+          widget: new WikiLinkWidget(wiki.link, options),
+        }).range(wiki.from, wiki.to),
+      )
+      continue
+    }
+    const firstLine = state.doc.lineAt(wiki.from)
+    const lastLine = state.doc.lineAt(Math.max(wiki.from, wiki.to - 1))
+    const wholeLine = source.slice(firstLine.from, wiki.from).trim() === ''
+      && source.slice(wiki.to, lastLine.to).trim() === ''
+    if (wholeLine) {
+      const boundaries = { from: firstLine.from, to: lastLine.to }
+      inactiveBlocks.push(boundaries)
+      ranges.push(
+        Decoration.replace({
+          widget: new WikiEmbedWidget(wiki.link, true, options),
+          block: true,
+        }).range(boundaries.from, boundaries.to),
+      )
+    } else {
+      ranges.push(
+        Decoration.replace({
+          widget: new WikiEmbedWidget(wiki.link, false, options),
+        }).range(wiki.from, wiki.to),
+      )
+    }
+  }
+
   const walkInline = (node: SyntaxNode): void => {
     if (node.name === 'Document') {
       for (const child of directChildren(node)) walkInline(child)
       return
     }
     if (insideMath(mathRanges, node)) return
+    if (insideRanges(wikiRanges, node)) return
     const active = selectionTouches(state, node.from, node.to)
 
     const headingClass = lineClassFor(node.name)
@@ -579,8 +798,131 @@ export function createLivePreviewState(state: EditorState, analysis: MarkdownTre
   return {
     analysis,
     activeMath,
+    activeDisplayMath,
     decorations: Decoration.set(ranges, true),
     inactiveBlocks,
+  }
+}
+
+const setMathGuardEffect = StateEffect.define<Record<number, number>>()
+
+/**
+ * Reserve the last rendered footprint while display-math source is revealed.
+ * The guard is a minimum line padding applied through a CodeMirror line
+ * decoration (the editor owns that DOM style; direct line.style writes are
+ * overwritten by its rendering pass). Extra source lines/wrapping grow
+ * naturally. When the caret leaves, the formula renders again and the next
+ * measurement replaces the baseline.
+ */
+class MathHeightGuard {
+  private readonly targets = new Map<number, number>()
+  private frame = 0
+  private observer: ResizeObserver | null = null
+  private lastWidth = 0
+
+  constructor(
+    private readonly view: EditorView,
+    private readonly field: StateField<LivePreviewState>,
+    private readonly guardField: StateField<Record<number, number>>,
+    private readonly effect: StateEffectType<Record<number, number>>,
+  ) {
+    this.lastWidth = view.contentDOM.clientWidth
+    this.schedule()
+    if (typeof ResizeObserver !== 'undefined') {
+      this.observer = new ResizeObserver(() => {
+        const width = this.view.contentDOM.clientWidth
+        if (width === this.lastWidth) return
+        this.lastWidth = width
+        this.targets.clear()
+        this.schedule()
+      })
+      this.observer.observe(view.contentDOM)
+    }
+  }
+
+  update(update: ViewUpdate): void {
+    if (update.transactions.some((transaction) => transaction.reconfigured)) {
+      this.targets.clear()
+      mathHeightMap(this.view).clear()
+    }
+    if (
+      update.docChanged
+      || update.selectionSet
+      || update.viewportChanged
+      || update.geometryChanged
+      || update.transactions.some((transaction) =>
+        transaction.effects.some((effect) => effect.is(this.effect)))
+      || update.transactions.some((transaction) => transaction.reconfigured)
+    ) {
+      this.schedule()
+    }
+  }
+
+  destroy(): void {
+    cancelAnimationFrame(this.frame)
+    this.observer?.disconnect()
+  }
+
+  private schedule(): void {
+    cancelAnimationFrame(this.frame)
+    this.frame = requestAnimationFrame(() => {
+      try {
+        this.measure()
+      } catch (error) {
+        console.warn('[agent-work-studio] math height guard:', error)
+      }
+    })
+  }
+
+  private lineElement(pos: number): HTMLElement | null {
+    const dom = this.view.domAtPos(pos).node
+    const element = dom instanceof HTMLElement ? dom : dom.parentElement
+    return element?.closest<HTMLElement>('.cm-line') ?? null
+  }
+
+  private measure(): void {
+    // Refresh cached rendered heights from any currently visible widgets.
+    for (const widget of this.view.contentDOM.querySelectorAll<HTMLElement>(
+      '.md-math-block-widget[data-math-tex]',
+    )) {
+      const tex = widget.dataset.mathTex
+      if (tex !== undefined) {
+        rememberRenderedMathHeight(this.view, tex, widget.getBoundingClientRect().height)
+      }
+    }
+    const state = this.view.state.field(this.field, false)
+    const active = state?.activeDisplayMath ?? []
+    const activeStarts = new Set(active.map((range) => range.from))
+    for (const start of [...this.targets.keys()]) {
+      if (!activeStarts.has(start)) this.targets.delete(start)
+    }
+    const currentGuards = this.view.state.field(this.guardField, false) ?? {}
+    const nextGuards: Record<number, number> = {}
+    for (const range of active) {
+      const first = this.lineElement(range.from)
+      const last = this.lineElement(Math.max(range.from, range.to - 1))
+      if (!first || !last) continue
+      const currentPadding = currentGuards[range.from] ?? 0
+      const natural = last.getBoundingClientRect().bottom
+        - first.getBoundingClientRect().top
+        - currentPadding
+      let target = this.targets.get(range.from)
+      if (target === undefined) {
+        const math = state?.analysis.mathRanges.find(
+          (candidate) => candidate.from === range.from,
+        )
+        const tex = math
+          ? this.view.state.sliceDoc(math.contentFrom, math.contentTo).trim()
+          : ''
+        target = mathHeightMap(this.view).get(tex) ?? measureMathProbe(this.view, tex)
+        this.targets.set(range.from, target)
+      }
+      const extra = Math.max(0, target - natural)
+      if (extra > 0.25) nextGuards[range.from] = Math.round(extra * 1000) / 1000
+    }
+    if (JSON.stringify(currentGuards) !== JSON.stringify(nextGuards)) {
+      this.view.dispatch({ effects: this.effect.of(nextGuards) })
+    }
   }
 }
 
@@ -658,6 +1000,17 @@ export function markdownLivePreview(options: LivePreviewOptions): Extension {
     ],
   })
 
+  const guardField = StateField.define<Record<number, number>>({
+    create: () => ({}),
+    update(value, transaction) {
+      let next = value
+      for (const effect of transaction.effects) {
+        if (effect.is(setMathGuardEffect)) next = effect.value
+      }
+      return next
+    },
+  })
+
   const linkHandler = EditorView.domEventHandlers({
     mousedown(event, view) {
       if (!(event.metaKey || event.ctrlKey)) return false
@@ -668,7 +1021,11 @@ export function markdownLivePreview(options: LivePreviewOptions): Extension {
       const destination = resolveMarkdownLink(href, options.documentPath, options.home)
       if (!destination) return false
       event.preventDefault()
-      if (destination.kind === 'local') options.onOpenPath?.(destination.path)
+      if (destination.kind === 'local') {
+        options.onOpenPath?.(destination.path, destination.fragment)
+      } else if (destination.kind === 'anchor') {
+        options.onOpenFragment?.(destination.fragment)
+      }
       else window.open(destination.href, '_blank', 'noopener,noreferrer')
       return true
     },
@@ -676,6 +1033,31 @@ export function markdownLivePreview(options: LivePreviewOptions): Extension {
 
   return [
     stateField,
+    guardField,
+    EditorView.decorations.compute([stateField, guardField], (state) => {
+      const preview = state.field(stateField)
+      const guards = state.field(guardField)
+      const ranges: Range<Decoration>[] = []
+      for (const active of preview.activeDisplayMath) {
+        const padding = guards[active.from] ?? 0
+        if (padding <= 0.25) continue
+        const lastLine = state.doc.lineAt(Math.max(active.from, active.to - 1))
+        ranges.push(
+          Decoration.line({
+            class: 'cm-md-math-height-guard',
+            attributes: { style: `padding-bottom:${padding.toFixed(3)}px` },
+          }).range(lastLine.from),
+        )
+      }
+      return Decoration.set(ranges, true)
+    }),
+    ViewPlugin.fromClass(
+      class extends MathHeightGuard {
+        constructor(view: EditorView) {
+          super(view, stateField, guardField, setMathGuardEffect)
+        }
+      },
+    ),
     EditorView.editorAttributes.of({ class: 'cm-markdown-live' }),
     Prec.highest(keymap.of([
       { key: 'ArrowDown', run: (view) => moveLine(view, true, stateField) },

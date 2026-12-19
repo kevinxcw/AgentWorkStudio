@@ -3,6 +3,8 @@ import { AlertTriangle, LoaderCircle, Minus, Plus } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import PdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker&inline'
+import type { DocumentZoomMode } from '../../../shared/types'
+import { useWorkbench } from './WorkbenchContext'
 
 const PDF_ASSET_ROOT = '/agent-work-studio/assets/pdfjs/'
 
@@ -138,15 +140,36 @@ function PdfPageCanvas({
  * PDFs produced by the Host. The worker and all CMap/font/WASM assets stay on
  * the same origin; pages are rendered lazily and cancelled when zooming.
  */
-export function PdfViewer({ base64 }: { base64: string }) {
+export function PdfViewer({ base64, paneId }: { base64: string; paneId: string }) {
+  const { state, dispatch } = useWorkbench()
+  const uiRef = useRef(state.paneUi[paneId])
+  uiRef.current = state.paneUi[paneId]
   const stageRef = useRef<HTMLDivElement>(null)
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [firstPage, setFirstPage] = useState<PageSize | null>(null)
   const [stage, setStage] = useState({ width: 0, height: 0 })
-  const [zoom, setZoom] = useState<'width' | 'page' | 'custom'>('width')
-  const [customScale, setCustomScale] = useState(1)
+  const [zoom, setZoom] = useState<DocumentZoomMode>(
+    () => uiRef.current?.documentZoomMode ?? 'width',
+  )
+  const [customScale, setCustomScale] = useState(
+    () => uiRef.current?.documentScale ?? 1,
+  )
+  const customScaleRef = useRef(customScale)
+  customScaleRef.current = customScale
+  const scaleRef = useRef(1)
+  const [zoomHud, setZoomHud] = useState<{ label: string; id: number } | null>(null)
+  const hoverRef = useRef(false)
+  const restoredScrollRef = useRef(false)
+  const saveScrollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const zoomHudTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const showZoomHud = (percent: number) => {
+    setZoomHud({ label: `${Math.round(percent)}%`, id: Date.now() })
+    if (zoomHudTimerRef.current) clearTimeout(zoomHudTimerRef.current)
+    zoomHudTimerRef.current = setTimeout(() => setZoomHud(null), 1100)
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -155,7 +178,7 @@ export function PdfViewer({ base64 }: { base64: string }) {
     setError(null)
     setLoading(true)
     setFirstPage(null)
-    setZoom('width')
+    restoredScrollRef.current = false
     try {
       const worker = pdfjs.PDFWorker.create({ port: new PdfWorker() })
       loadingTask = pdfjs.getDocument({
@@ -215,10 +238,97 @@ export function PdfViewer({ base64 }: { base64: string }) {
     ? Math.max(0.2, Math.min(fitWidth, (stage.height - 48) / firstPage.height))
     : fitWidth
   const scale = zoom === 'width' ? fitWidth : zoom === 'page' ? fitPage : customScale
+  scaleRef.current = scale
   const setCustom = (next: number) => {
-    setCustomScale(Math.max(0.2, Math.min(6, next)))
+    const clamped = Math.max(0.2, Math.min(6, next))
+    customScaleRef.current = clamped
+    setCustomScale(clamped)
     setZoom('custom')
+    scaleRef.current = clamped
+    showZoomHud(clamped * 100)
+    dispatch({
+      type: 'updatePaneUi',
+      paneId,
+      patch: { documentZoomMode: 'custom', documentScale: clamped },
+    })
   }
+  const setZoomMode = (mode: 'width' | 'page') => {
+    setZoom(mode)
+    const nextScale = mode === 'width' ? fitWidth : fitPage
+    scaleRef.current = nextScale
+    showZoomHud(nextScale * 100)
+    dispatch({
+      type: 'updatePaneUi',
+      paneId,
+      patch: { documentZoomMode: mode, documentScale: customScaleRef.current },
+    })
+  }
+
+  useEffect(() => {
+    if (!pdf || restoredScrollRef.current) return
+    const stage = stageRef.current
+    if (!stage) return
+    const savedTop = uiRef.current?.documentScrollTop ?? 0
+    const savedLeft = uiRef.current?.documentScrollLeft ?? 0
+    const frame = requestAnimationFrame(() => {
+      stage.scrollTop = savedTop
+      stage.scrollLeft = savedLeft
+      restoredScrollRef.current = true
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [pdf])
+
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const onPointerEnter = () => {
+      hoverRef.current = true
+    }
+    const onPointerLeave = () => {
+      hoverRef.current = false
+    }
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey || !pdf) return
+      event.preventDefault()
+      event.stopPropagation()
+      const rect = stage.getBoundingClientRect()
+      const oldScale = scaleRef.current
+      const next = Math.max(0.2, Math.min(6, oldScale * Math.pow(1.002, -event.deltaY)))
+      if (next === oldScale) return
+      const ratio = next / oldScale
+      const localX = stage.scrollLeft + (event.clientX - rect.left)
+      const localY = stage.scrollTop + (event.clientY - rect.top)
+      setCustom(next)
+      requestAnimationFrame(() => {
+        stage.scrollLeft = localX * ratio - (event.clientX - rect.left)
+        stage.scrollTop = localY * ratio - (event.clientY - rect.top)
+      })
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.key !== '0') return
+      if (!hoverRef.current && !stage.contains(document.activeElement)) return
+      event.preventDefault()
+      setZoomMode('width')
+    }
+    stage.addEventListener('pointerenter', onPointerEnter)
+    stage.addEventListener('pointerleave', onPointerLeave)
+    stage.addEventListener('wheel', onWheel, { passive: false })
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      stage.removeEventListener('pointerenter', onPointerEnter)
+      stage.removeEventListener('pointerleave', onPointerLeave)
+      stage.removeEventListener('wheel', onWheel)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  })
+
+  useEffect(
+    () => () => {
+      if (saveScrollTimerRef.current) clearTimeout(saveScrollTimerRef.current)
+      if (zoomHudTimerRef.current) clearTimeout(zoomHudTimerRef.current)
+    },
+    [],
+  )
 
   if (error) {
     return (
@@ -263,7 +373,7 @@ export function PdfViewer({ base64 }: { base64: string }) {
             className={`image-control-text ${zoom === 'width' ? 'is-active' : ''}`}
             aria-pressed={zoom === 'width'}
             disabled={!pdf}
-            onClick={() => setZoom('width')}
+            onClick={() => setZoomMode('width')}
           >
             适应宽度
           </button>
@@ -272,13 +382,37 @@ export function PdfViewer({ base64 }: { base64: string }) {
             className={`image-control-text ${zoom === 'page' ? 'is-active' : ''}`}
             aria-pressed={zoom === 'page'}
             disabled={!pdf}
-            onClick={() => setZoom('page')}
+            onClick={() => setZoomMode('page')}
           >
             整页
           </button>
         </div>
       </div>
-      <div className="pdf-stage" ref={stageRef} data-testid="pdf-stage">
+      {zoomHud && (
+        <div className="viewer-zoom-hud" data-testid="pdf-zoom-hud" role="status" key={zoomHud.id}>
+          {zoomHud.label}
+        </div>
+      )}
+      <div
+        className="pdf-stage"
+        ref={stageRef}
+        data-testid="pdf-stage"
+        onScroll={(event) => {
+          if (!restoredScrollRef.current) return
+          const node = event.currentTarget
+          if (saveScrollTimerRef.current) clearTimeout(saveScrollTimerRef.current)
+          saveScrollTimerRef.current = setTimeout(() => {
+            dispatch({
+              type: 'updatePaneUi',
+              paneId,
+              patch: {
+                documentScrollTop: Math.max(0, Math.round(node.scrollTop)),
+                documentScrollLeft: Math.max(0, Math.round(node.scrollLeft)),
+              },
+            })
+          }, 160)
+        }}
+      >
         {loading && (
           <div className="pdf-loading">
             <LoaderCircle size={19} className="spin" /> 正在解析 PDF…

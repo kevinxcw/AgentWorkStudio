@@ -45,6 +45,8 @@ export const workbenchApi = {
   saveState: (state: PersistedWorkbenchState): Promise<{ saved: boolean }> => call('state/save', { state }),
   listDir: (path: string): Promise<FileEntry[]> => call('fs/list-dir', { path }),
   statPath: (path: string): Promise<PathStatResult> => call('fs/stat', { path }),
+  findWikiFile: (root: string, name: string): Promise<{ path: string | null }> =>
+    call('fs/find-wiki-file', { root, name }),
   readFile: (path: string): Promise<FileReadResult> => call('fs/read-file', { path }),
   readImage: (path: string): Promise<ImageReadResult> => call('fs/read-image', { path }),
   readDocument: (path: string): Promise<DocumentReadResult> => call('fs/read-document', { path }),

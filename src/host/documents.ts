@@ -142,4 +142,22 @@ export class WorkbenchDocuments {
           : 'application/octet-stream'
     return { data: await fs.readFile(target), contentType }
   }
+
+  /**
+   * Serve the locally installed Mermaid browser build. The Client loads this
+   * script only after it first encounters a ```mermaid fence, so diagrams
+   * never require a CDN or an initial 4 MB download.
+   */
+  async readMermaidAsset(): Promise<{ data: Buffer; contentType: string }> {
+    const require = createRequire(import.meta.url)
+    const packageRoot = dirname(require.resolve('mermaid/package.json'))
+    const target = join(packageRoot, 'dist', 'mermaid.min.js')
+    const info = await fs.stat(target)
+    if (!info.isFile()) throw new Error('Mermaid 资源不是普通文件。')
+    if (info.size > 16 * 1024 * 1024) throw new Error('Mermaid 资源过大。')
+    return {
+      data: await fs.readFile(target),
+      contentType: 'text/javascript; charset=utf-8',
+    }
+  }
 }

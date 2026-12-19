@@ -1,50 +1,48 @@
-# Handoff — DSH 平铺式工作台 0.7.0
+# Handoff — DSH 平铺式工作台 0.8.0
 
 更新：2026-12-19。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。
 
 ## 当前状态
 
-- 包 `@local/agent-work-studio`，版本 **0.7.0**，纯 DSH Host + Client 插件；已 build 并链接进当前 Desktop profile。
-- 当前 state 为 **schema 6**，含 `document` app 与全局 `editorSettings`。验证后已停用/恢复**验证前用户快照**/启用，核对 SHA-256；用户原窗口/文档未增加测试夹具。不要用任何历史备份覆盖当前状态。
-- 本轮夹具 `/tmp/agent-work-studio-0.7.0-fixture`、备份和验证截图/临时 PDF 已清理。临时工作区「工作区 3」不在当前用户状态中。
-- 本机已安装 `/Applications/LibreOffice.app`（26.8.3.1，Homebrew cask）。DOCX/PPTX 只读预览依赖它；它不是 npm 依赖，也不随插件打包。
+- 包 `@local/agent-work-studio`，版本 **0.8.0**，纯 DSH Host + Client 插件；已 build 并链接进当前 Desktop profile。
+- 当前用户 state 为 **schema 7**：从验证前 schema 6 快照自动迁移；原三个工作区、布局、apps、documents、editorSettings 与备份逐一核对相同，另有 2 个可见 editor 的 `paneUi` 选区记录。此后用户继续使用 DSH 会正常改变 activePage/state hash，不要拿某个固定 hash 当契约。
+- 本轮验证夹具 `/tmp/aws-ui-0.8.0`、备份和临时截图已清理；测试创建的「工作区 4」「工作区 5」已从用户 state 移除。不要用任何历史备份覆盖当前状态。
+- 本机已安装 `/Applications/LibreOffice.app`（26.8.3.1，Homebrew cask）。DOCX/PPTX 只读预览依赖它；不是 npm 依赖。macOS Fontconfig 配置必须保留，否则 DOCX/PPTX 中文为空白。
+- 用户当前没有新的代码提交以外的 git commit（若交付前需要 commit，请统一提交）；工作树有本轮代码/文档/依赖改动。**不要假定已提交。**
 
-## 0.7.0 最重要改动
+## 0.8.0 关键实现
 
-1. **行内 Live Preview**：`src/client/ui/panes/markdownLivePreview.ts` 改为 `@codemirror/lang-markdown` 语法树 + custom math ranges 的 decorations。标题整行加 `cm-md-heading cm-md-hN`，活动/非活动都保留；HeaderMark 仅在选区不相交时隐藏。Strong/Emphasis/Strikethrough/InlineCode/Link/TaskMarker/Image 只展开与选区相交的单元；表格/FencedCode/CodeBlock/HorizontalRule/block math 仍用 block widget。`inactiveBlocks` 给方向键定位被替换的范围。
-2. **点击公式的正确落点**：`MathWidget`/`MathBlockWidget` 保存 `editPos`（`contentFrom + leadingWhitespace`），点击时把 selection 放到 TeX 内容内；不要改回 `posAtDOM(root)` 的边界。`MathPreviewTooltip` 是 `showTooltip` facet，`above:true`；update 从 StateField 读 activeMath。
-3. **数学**：`src/client/markdown/math.ts` 单例初始化 `mathjax-full`（SVG/liteAdaptor/TeX/AllPackages 过滤 require/autoload/html，SafeHandler，URLs none），`renderMath(tex,display)` 返回 `{html,error?}` 并缓存最多 500 项；`engine.ts` 注册 block/inline rules 和 renderer；`mathRanges.ts` 只处理 `$...$`/`$$...$$`。`renderMath` 成功后 `document.clear()`。点击悬浮预览不抢焦点，失效自动移除。
-4. **设置**：`src/shared/editorSettings.ts` 默认 `{fontFamily:'system',fontSize:14,lineHeight:1.75,codeFontFamily:'system',tabSize:2,wordWrap:true,lineNumbers:false}`，数值/枚举白名单。`EditorSettingsButton` 在 editor toolbar；`state.editorSettings` 全局，`setEditorSettings`/`resetEditorSettings` 不改文档。`editorTypographyStyle` 产生 CSS vars；`EditorPane` 和 `DocumentPane` 设在同一 shell。`CodeEditor` 用 wrap/tab Compartment 重配。字号统一来自 `--aws-editor-font-size`，`.md-body`/markdown-sans、源码/阅读共享；代码才用 `--aws-editor-code-font-family`。隐藏 gutters 由 shell class `editor-hide-gutters` 实现（basicSetup 的 lineNumbers 无法轻易关；不要忘记这个 CSS）。
-5. **只读文档**：`src/host/documents.ts`、`office.ts`、`spreadsheets.ts`、`openDefault.ts`、`src/client/ui/panes/DocumentPane.tsx`、`components/PdfViewer.tsx`。`AppKind` + `document`；`localFileKind` 识别 pdf/docx/pptx/xlsx -> document，csv/tsv 仍 text；`openFileSmart` 复用同页 document；不创建 documents。schema 6 验证 document 的绝对 filePath/directory。
-6. **PDF**：Vite 通过 `pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker&inline` 和 `PDFWorker.create({port:new PdfWorker()})`；`getDocument({data, worker, cMapUrl, cMapPacked, standardFontDataUrl, wasmUrl, iccUrl, useWorkerFetch:true,isEvalSupported:false})`。资源根 `/agent-work-studio/assets/pdfjs/`。`host/index.ts` 注册第二个 owner GET route `/agent-work-studio/assets`，`WorkbenchHost.documents.readPdfAsset` 只接受 `pdfjs/(cmaps|standard_fonts|wasm|iccs)/filename`，不接收用户路径；使用包内 `pdfjs-dist/package.json` 定位。PDF 页面 canvas 由 React ref 拥有，**不要**用 `host.replaceChildren(canvas)` 与 React children 混用，会触发 removeChild NotFoundError（本轮修复）。IntersectionObserver 懒渲染，zoom 取消旧 renderTask。
-7. **Office 转换**：`OfficeConverter` 逐任务临时目录/profile，copy source 成 `source.<ext>`，`--headless --norestore --invisible --nodefault --nolockcheck --nologo -env:UserInstallation=... --convert-to pdf --outdir ...`；输出 expected `source.pdf`，失败/超时抛中文错误。**重要 macOS Fontconfig**：此机 LibreOffice 26.8 cask 的新 profile 看不到系统字体，DOCX 中文会空白；`office.ts` 在 darwin 写 workDir/fontconfig.conf 列 `/System/Library/Fonts`、`Supplemental`、`/Library/Fonts`、`~/Library/Fonts`、app 内 `Resources/fonts/truetype`，并传 `FONTCONFIG_FILE` +共享 tempRoot/fontcache。删掉会回归中文空白。`WorkbenchDocuments` 内存缓存最多 4 个 PDF，key=path+size+mtime。
-8. **XLSX**：`read-excel-file/node` 在 Host 读 Buffer，返回多 sheet 字符串网格；上限每 sheet 5000行/200列/200k格/单格4000字符，`truncated` 标记。日期用 UTC getters（否则本地时区偏移日期）；不执行/重算公式、不处理样式/合并。CSV 不走此路径。
-9. **默认应用**：`src/host/openDefault.ts` 纯命令：darwin `/usr/bin/open`、win32 `explorer.exe`、其他 `xdg-open`；spawn `detached:true,stdio:ignore,windowsHide:true`，只等 `spawn` 后 unref。`WorkbenchDocuments.openWithDefault` 先 `resolveExistingFile`；Host route `fs/open-external`；`DefaultAppButton` 在 EditorPane、ImagePane、DocumentPane。Windows/Linux 命令未真实平台验证。
-10. **schema 6**：`SCHEMA_VERSION=6`，`LEGACY_SCHEMA_VERSIONS=[1,2,3,4,5]`。schema5 或4 → `hasValidStateBody(value,false)` 后加默认/保留合法 `editorSettings` 升6；schema1-3 原路径迁移后也补 settings 并升6。当前 `isValidPersistedState` 要求合法 editorSettings。`toPersistedState` 自动含 settings，仍剔除 expanded/focused/terminalCwds。
-11. **PaneErrorBoundary**：`PaneView` 的 document 子树包了局部错误边界（错误消息可见）；它只兜 render/lifecycle，不替代 try/catch。
-12. **依赖**：`mathjax-full@^3.2.2`、`pdfjs-dist@^5.4.624`、`read-excel-file@^9.3.29`。`exceljs` 试用后因 high-severity audit 移除，改用 read-excel-file 后 `npm audit --omit=dev` 0 漏洞。bundle 约 5.48 MB/ gz 1.74 MB（MathJax+PDF worker）。
+1. **按钮配色/文字**：根因是 DSH `--dsw-alias-brand-primary-invert` 和 `brand-primary` 都是同一中性 token，不是反色；`.primary-button`/`.aws-primary-button` 前景=背景而消失。`styles.css` 的 `--aws-accent-invert` 与 `.aws-mode-toggle` thumb 改 `var(--dsw-alias-label-primary-foreground, light-dark(#fff,#222))`。宽度 ≤1040px 只隐藏 `.workbench-brand span`，不要恢复 `.window-add-button span` / `.exit-workbench-button span` 的 `display:none`。`tests/styles.test.ts` 防回归。
+2. **schema 7 paneUi**：`types.ts` 新增 `PaneUiState`（flat 可选字段）；`validateState.ts` 的 `isValidPaneUiState` 验证范围/路径/枚举；`SCHEMA_VERSION=7`；`migratePersistedState`：schema 6 加空 `paneUi`，4/5 补 `editorSettings` + 空 `paneUi`，1–3 原路径迁移后补空 `paneUi`。reducer `updatePaneUi` 合并 patch，`undefined` 删除；`closePane/deletePage` 清对应 UI；`setFilesRoot` 清 files 展开/滚动。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
+3. **window UI 恢复**：`FilesPane` 从 ui 初始化 expanded，模块内存 `directoryCache` 复用列表，重挂载后再读；**路径键以 Host realpath 为准**（`/tmp`→`/private/tmp`），不要做 root 字符串前缀过滤。`CodeEditor`/`EditorPane` 恢复 CodeMirror selection/scroll（初始 rAF；滚动 140ms 节流）与 Markdown 阅读滚动（`editorReadScrollTop`）。`DocumentPane`/`ImagePane` 路径切换清旧滚动/sheet，但保留窗口缩放偏好。`PdfViewer`、`SpreadsheetViewer`、`ImagePane` 缩放/滚动/activeSheet 写回 ui。
+4. **数学高度守卫**：`markdownLivePreview.ts` 的 `LivePreviewState.activeDisplayMath` 只在选区进入显示公式块时出现。`setMathGuardEffect` + `guardField`（`Record<from, paddingPx>`）→ `EditorView.decorations.compute([stateField,guardField])` 为最后一行建 `Decoration.line`（class `cm-md-math-guard`，inline style `padding-bottom`）。`MathHeightGuard` ViewPlugin rAF 读旧 guard、自然高度（actual − oldPadding）、目标（渲染高度缓存 `mathHeightMap`/`measureMathProbe`），差>0.25 才 dispatch effect；离开清空。**绝不要改回直接写 `last.style.paddingBottom`**：CodeMirror 的渲染会清除该 inline style（实测）。渲染缓存 `MathBlockWidget` 的 `data-math-tex` 在 rAF/点击 mousedown 中同步写入。`activeDisplayMath` 仅 `math.block`（整行显示公式）；行内 `$` 不管。
+5. **Obsidian wiki**：`wiki.ts` parse/range/candidate/display；`wikiResolver.ts` stat 候选 → Host `fs/find-wiki-file` 有界 BFS（3000 目录/60000 项/深度 12，跳过隐藏与工具目录）。Host `WorkbenchFiles.findWikiFile` / `WorkbenchHost` route / `api.findWikiFile`。`engine.ts` inline rule、`wikiLinkMarkup`、heading id slug（重复加 `-2`）、Mermaid fence placeholders。`assets.ts` hydrate 图片、wikilink click、文件卡、嵌入笔记递归（最多3层+chain防循环）、Mermaid。`markdownLivePreview.ts` 非活动双链/嵌入用 `WikiLinkWidget`/`WikiEmbedWidget`；进入选区显示原文；避免与 math/code ranges 冲突。普通 Markdown 链接也带 fragment；`#heading` 返回 anchor。
+6. **链接打开策略**：`workbenchReducer` action `openLinkedFile`：同 page 已存在同 kind+filePath 的窗口就聚焦，否则 `splitPaneNode(source, direction, ratio 0.42)` 新建窗口（源窗口宽≥高×0.9→左右，否则上下）；不覆盖无关 editor。`EditorPane.openLinkedPath` 先 `statPath`；目录建 files 窗口；图片/文档/文本派发；未知扩展尝试 `readFile`，失败用 `openWithDefault`。`headings.ts`+`navigation.ts`（pending 4s + `aws:reveal-heading` CustomEvent）让 `CodeEditor`/`MarkdownView` 滚动到标题；`EditorPane` 在 docPath 变化清 headingReveal 避免跨文件误跳。
+7. **Mermaid**：依赖 **13.0.0**（移除旧 KaTeX 传递依赖；`npm audit --omit=dev` 0）。Host `readMermaidAsset` 读 `dirname(require.resolve('mermaid/package.json'))/dist/mermaid.min.js`，`host/index.ts` 只精确匹配 `mermaid/mermaid.min.js`；`api` 路径 `/agent-work-studio/assets/mermaid/mermaid.min.js?v=13.0.0`。客户端 `markdown/mermaid.ts` 懒加载 script（全局 `globalThis.mermaid`），`initialize({startOnLoad:false,securityLevel:'strict',theme:dark?'dark':'default',htmlLabels:false,suppressErrorRendering:true,fontFamily})`，全局串行 `queue`，AbortSignal + `isConnected` 检 stale；错误块内显示文本，不抛 DOM 注入。升级 Mermaid 时要更新 URL 版本。`RenderedMarkdownBlock`/`MarkdownView` 的 hydrate 自动触发 Mermaid；活动编辑围栏回原文。
+8. **Ctrl+滚轮缩放**：仅 `ImagePane`/`PdfViewer`/`SpreadsheetViewer` 对内容容器加 `{passive:false}` wheel 监听；只 `event.ctrlKey`、`preventDefault/stopPropagation`；`factor=pow(1.002,-deltaY)`；缩放范围：PDF 0.2–6、图片 0.05–8、表格 0.5–3。每个 window 监听 `keydown` Ctrl+0（仅 hover 或容器包含 activeElement）。`viewer-zoom-hud` 显示 1.1s。PDF/Image 按指针 local coordinate 维护滚动锚点；Spreadsheet 使用 `--aws-sheet-zoom` 同时缩字号/padding/min/max 宽度/thead 高/行号列宽。**不要**把这些监听加到 CodeEditor/EditorPane/TerminalPane（`tests/viewContracts.test.ts` 锁住）。
+9. **终端**：`TERMINAL_FONT_FAMILY` 与 `TERMINAL_FONT_SIZE` 导出于 `TerminalPane.tsx`；默认优先 `JetBrainsMono Nerd Font Mono`、`JetBrainsMonoNL Nerd Font Mono`，再 JetBrains Mono/Sarasa Mono SC/SFMono/Apple Symbols/Apple Color Emoji/Consolas/monospace。打开后 `document.fonts.ready` 切 options.fontFamily 两次触发 ghostty-web 重测，scheduleFit。DOM `.terminal-scrollbar` 由 `updateScrollbar` 读 `getScrollbackLength/getViewportY/rows`；**先 `scrollTrack.hidden=false` 再读 `clientHeight`**（否则早期 return 永不显示）；120ms interval + onScroll + ResizeObserver；支持 thumb pointer drag、轨道点击居中、键盘。ghostty-web 的 `onRender` 事件实际从不发射，不要只依赖它。不替换内置 wheel 滚动。
+10. **测试**：`tests/wikiMermaid.test.ts`（15 项）与 `tests/viewContracts.test.ts`（2 项）新增；`markdown/livePreview/workbench/host/documents/styles` 更新。总计 **14 文件 130/130**。Mermaid 资产测试用 `mermaid:cdnCopy` 字符串而不是 `globalThis["mermaid"]`（Mermaid 13 bundle 结尾写法不同）。
+11. **依赖**：新增 `mermaid@^13.0.0`（本地 cache `.npm-cache` 安装，node_modules/mermaid 2.7MB dist）。原 `mathjax-full@^3.2.2`、`pdfjs-dist@^5.4.624`、`read-excel-file@^9.3.29` 保留。版本 package/lock 0.8.0。
 
-## 不能弄坏的约束
+## 不能弄坏的约束（沿用 0.7.0）
 
-- **文档唯一数据源**：保存/撤销/模式切换处理原始 Markdown；实时预览只读 decorations，数学只是 widget/tooltip，不写 HTML 回文档。CSV 仍是普通 documents 文本缓冲；document view 永不建 documents。
-- **Selection 与 MathWidget**：状态字段 `activeMath` 只在 selection 相交 math range 时出现；`showTooltip` 必须 above≈true；不要给 tooltip input/focusable。点击 widget 要进 TeX 内容内而非 `$` 边界。方向键遇到 `inactiveBlocks` 时只修正 geometric skip，不能吞掉普通跨行导航。
-- **CM whitespace / React DOM**：md-body live widget 必须 `white-space:normal`；`md-live-block` 用 flow-root。任何 React 管理的节点都不要手动 replaceChildren/remove；PDF canvas 用 ref。TextArea 在阅读模式不存在（AX 断言过）。
-- **安全**：Markdown raw HTML disabled；MathJax SafeHandler + URL none + 排除 require/autoload/html 不能删。PDF 资产白名单、owner gate、不暴露 user path；DOCX/PPTX 转换只复制到临时目录不改原件，不加载 .docm/.pptm，不执行宏。
-- **settings**：取值范围 11–28px、行高 1.25–2.4、Tab 2–8 integer、字体枚举；非法设置拒绝保存。修改设置不得写 documents、dirty 或消息。`EditorSettings` 是全局，`markdownViewMode` 仍 per-editor。
-- **theme**：只 `.aws-root`/`.aws-mode-toggle`；字体 reset 保持零特异性 `:where(...)`，`tests/styles.test.ts` 防回归。`editor-settings-*` / `pdf-*` / `spreadsheet-*` CSS 全部 scoped `.aws-root`。
-- **schema 与 refresh**：更改 validator/state 后必须重建 Host（不是只 Vite）；客户端 NewWindowSpec/AppKind 改动必须全项目 typecheck；旧状态迁移不可丢 pages/layout/apps/documents。真实验证前先备份当刻 state，结束恢复当刻快照，不要用旧历史备份。
-- **DSH reload**：修改 Host 后必须 `plugin_manager set_plugin include:agent-work-studio enabled:false` 等约 5 秒，再 enabled:true 等约 5 秒；短等曾出现旧 Host 校验 schema5 → 405/状态结构无效。刚启用后还偶尔 405，切换一下工作区触发保存即恢复「已保存」；最终确认 topbar 已保存。
+- **文档唯一数据源**：保存/撤销/模式切换处理原始 Markdown/CSV 文本；实时预览只是 decorations，数学/wiki/Mermaid 只读渲染不写 HTML 回文档。CSV/TSV 仍是 documents；document 只读窗口永不创建 documents。
+- **Selection 与 math tooltip**：`activeMath` 只在 selection 相交 math range 时出现；`showTooltip` above true、非 focusable；点公式落到 `editPos`（`contentFrom+leadingWhitespace`）不是 `$` 边界；`moveLine` 的 inactiveBlocks 只修正几何跳跃。不要破坏。
+- **CM DOM/React**：md 渲染 widget `white-space:normal`、block flow-root；PDF canvas 由 React ref 管理（不要 host.replaceChildren(canvas)）；`.cm-line` 的 style 不要手动写，用 CM line decoration。
+- **设置**：全局 `editorSettings` 11–28px、1.25–2.4 行高、Tab 2–8、字体枚举；非法拒绝保存；改设置不写文档/dirty。Markdown 模式按窗口。本轮 zoom 不改 editorSettings。
+- **安全**：Markdown raw HTML 禁用、MathJax SafeHandler/URL none/排除 require-autoload-html；Mermaid strict/禁 htmlLabels/禁网络；Host owner gate、PDF/Mermaid 资产白名单（不接受用户路径）、wiki 搜索有限额；默认应用 argv 无 shell。不要引入外部 CDN。
+- **schema**：`SCHEMA_VERSION=7`；schema 1–6 迁移不丢 pages/apps/documents/editorSettings；新增状态必须同时在 Host validator 与 Client reducer/迁移验证；改 Host 必须重建并 reload Host。旧 `expandedPaneId/focusedPaneId/terminalCwds` 仅运行时。
+- **DSH reload 流程**：`plugin_manager set_plugin target include:agent-work-studio enabled:false` 等 4–5 秒，再 enabled:true 等 5 秒。若页面仍用旧 client，可用 DevTools（Cmd+Opt+I）聚焦 console 后 Cmd+R 强制 reload 页面；reload 后 DSH 前端可能短暂报 405/404 然后恢复。验证后要在 plugin disable 期间恢复 state（此沙盒写 home 状态需要 `danger-full-access` 或经 DSH UI）。
+- **Mermaid/主题**：Mermaid 13 的 `initialize` 配置传 `theme:'dark'|'default'`（目前按 body data-ds-dark-theme 初始化；主题变更后不会重渲已有图）。图 SVG 需 `max-width:100%`；`.md-mermaid-source` 默认隐藏，`.is-error` 显示，错误消息用 textContent。
+- **终端生命周期**：Host 管理 PTY；切模式/面板卸载/拖动不杀；关闭最后一个终端窗口/删工作区/停插件/DSH 退出才释放；终端 effect 重跑必须清 interval/observer/subscription，host.replaceChildren()。字体栈依赖本机安装，非 macOS 未测，Kitty/Sixel 未实现。
 
-## 文件地图
+## 文件地图（0.8.0 新增）
 
-- `src/shared/editorSettings.ts` — 全局设置默认/校验；`src/shared/types.ts` — schema6、document、DocumentReadResult/SpreadsheetWorkbook；`validateState.ts` — 迁移/校验。
-- `src/shared/fileKinds.ts` — extension classification (`ReadonlyDocumentKind` etc.)；CSV/TSV text。
-- `src/host/documents.ts` — WorkbenchDocuments（read/document cache/open default/pdf assets）；`office.ts` — LibreOffice/Fontconfig；`spreadsheets.ts` — XLSX preview；`openDefault.ts` — default app commands；`files.ts` resolveExistingFile；`workbenchHost.ts` routes；`index.ts` API+asset routes。
-- `src/client/api.ts` — readDocument/openWithDefault。
-- `src/client/markdown/math.ts`, `mathRanges.ts`, `engine.ts`；`src/client/markdown/assets.ts`。
-- `src/client/ui/panes/markdownLivePreview.ts`（inline decorations/math widget/tooltip/keymap）；`CodeEditor.tsx`；`EditorPane.tsx`（toolbar、style、settings、Configure Compartments）；`DocumentPane.tsx`；`ImagePane.tsx`；`FilesPane.tsx`。
-- `src/client/ui/components/PdfViewer.tsx`, `EditorSettingsButton.tsx`, `DefaultAppButton.tsx`, `PaneErrorBoundary.tsx`, `NewWindowDialog.tsx`, `PaneView.tsx`；`src/client/ui/editorTypography.ts`；`src/client/ui/state/workbench.ts`（document reducer、settings reducer）、`windowPresentation.ts`；`styles.css`（末尾 live-preview/math/settings/PDF/spreadsheet 区块）。
-- tests：`livePreview.test.ts`、`documents.test.ts`、`markdown.test.ts`、`workbench.test.ts`、`fileKinds.test.ts`、`host.test.ts`；fixtures `tests/fixtures/documents/{sample.pdf,docx,pptx,xlsx,csv}`（真中文/多sheet fixture）。
+- `src/shared/types.ts`（SCHEMA7、PaneUiState、Markdown/Document 类型）；`src/shared/validateState.ts`（schema 1–7 迁移、paneUi 校验）；`src/client/ui/state/workbench.ts`（updatePaneUi/openLinkedFile、清理逻辑）。
+- `src/client/markdown/wiki.ts` / `wikiResolver.ts` / `headings.ts` / `navigation.ts` / `mermaid.ts`；`assets.ts`（hydrate wiki/embed/Mermaid）、`engine.ts`（wiki token、heading id、Mermaid fence、fragment 解析）。
+- `src/client/ui/panes/markdownLivePreview.ts`（MathHeightGuard、Wiki widgets）、`EditorPane.tsx`（openLinkedPath/headingReveal/editor UI state）、`CodeEditor.tsx`（selection/scroll 恢复+回写、reveal）、`FilesPane.tsx`（cache/persist）、`DocumentPane.tsx`、`ImagePane.tsx`、`PdfViewer.tsx`、`SpreadsheetViewer.tsx`、`TerminalPane.tsx`、`styles.css`。
+- `src/host/files.ts`（findWikiFile）、`documents.ts`（readMermaidAsset）、`workbenchHost.ts`、`index.ts`（fs/find-wiki-file、mermaid asset route）、`client/api.ts`。
+- tests：`tests/wikiMermaid.test.ts`、`tests/viewContracts.test.ts`，更新既有 6 个测试文件。
 
 ## 验证 / 重现
 
@@ -55,13 +53,15 @@ npm run build
 npx tsc --noEmit --noUnusedLocals --noUnusedParameters -p tsconfig.json
 npx tsc --noEmit --noUnusedLocals --noUnusedParameters -p tsconfig.host.json
 git diff --check
+npm audit --omit=dev --cache .npm-cache
 npm pack --dry-run --cache .npm-cache
 ```
 
-真实验证先读当刻 `~/.dsh/agent-work-studio/workbench-state.json`，备份到 `/tmp`；可用「新建空白工作区」隔离；验证后停插件→写回验证前快照→启用→确认 topbar 已保存且 state hash 一致。临时 fixture 从测试 fixture 复制+生成，验证后删除；**不要**恢复旧 schema5 备份覆盖当前用户状态。
+实机验证读取当刻 state 并备份到 /tmp；本轮用 `工作区 4`（文件树、图片、PDF/XLSX、Markdown）与 `工作区 5`（终端）隔离；结束时先停插件，写回 schema6 备份（本环境需 danger-full-access），启用让新客户端迁移 schema7，确认原 3 工作区/文档/apps/layouts 与备份一致，无测试页。临时 fixture/备份/截图全部删除。
 
 ## 未闭环 / 下一步
 
-- 非完整 Obsidian Live Preview：列表标记原文/结构块展开；Mermaid、双链、Callout、footnotes/frontmatter 未做；公式只覆盖 MathJax 常用 TeX，不覆盖全部扩展/跨文档宏。
-- IME 组合输入、非空选择跨结构块、长文档/多公式性能、真实 PDF 文本选择/搜索/加密/损坏/大文档、Office 缺字体/大表/图表/样式、Windows/Linux、默认应用真实跨平台启动未验证。`STATUS.md` 有完整边界。
-- 建议后续：将 full markdown-it parse 与完整 decoration rebuild 改增量/视口；拆分 MathJax/PDF 大 bundle；给 PDF 文本层、搜索；XLSX 增加合并/列宽；把「未安装 LibreOffice」错误卡片连到明确安装说明。
+- 公式守卫仅单行高公式实机验证；多行/长公式/IME/选区/滚动锚定需继续测。双链是子集（图片+Markdown嵌套，PDF/Office 是卡片；无 `![[Note#Heading]]` 截段、块引用、Callout/frontmatter/库级索引）。Mermaid 仅围栏 strict 模式，无 click 交互/主题热切换。
+- Ctrl+滚轮无法用 CUA 原生注入带修饰键滚轮：XLSX 用 DevTools 合成 WheelEvent 验证，PDF/图片仅测工具栏、Ctrl+0、HUD、持久化和代码契约；需要真实触控板/物理鼠标复核。窗口 effect 每次渲染重装监听器可优化。
+- 终端字体/emoji 取决于安装字体；非 macOS/Ghostty 原生 GUI/图像协议不支持；无终端字体设置 UI。实时保存频率/大文档/长 wiki 搜索性能未量化；Mermaid 全局串行渲染可能阻塞。
+- 文档中旧 0.7.0 的 `bundle 5.48MB` 等数字为历史；当前见 STATUS。用户源文件没有被本轮测试修改。

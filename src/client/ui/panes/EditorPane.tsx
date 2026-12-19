@@ -16,12 +16,36 @@ import { EditorSettingsButton } from '../components/EditorSettingsButton'
 import { useWorkbench } from '../components/WorkbenchContext'
 import { isDocumentDirty } from '../state/workbench'
 import { errorMessage, workbenchApi } from '../../api'
-import { isMarkdownPath } from '../../../shared/fileKinds'
+import {
+  fileExtension,
+  isImagePath,
+  isMarkdownPath,
+  isReadonlyDocumentPath,
+} from '../../../shared/fileKinds'
 import type { MarkdownViewMode } from '../../../shared/types'
 import { editorTypographyStyle } from '../editorTypography'
+import {
+  consumePendingHeadingReveal,
+  requestHeadingReveal,
+  subscribeHeadingReveal,
+} from '../../markdown/navigation'
 
 function messageOf(error: unknown): string {
   return errorMessage(error)
+}
+
+const TEXT_EXTENSIONS = new Set([
+  'md', 'markdown', 'mdx', 'txt', 'text', 'csv', 'tsv', 'json', 'jsonc',
+  'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java',
+  'c', 'cc', 'cpp', 'h', 'hpp', 'cs', 'swift', 'kt', 'kts', 'php', 'sql',
+  'css', 'scss', 'less', 'html', 'htm', 'xml', 'svg', 'vue', 'svelte',
+  'yml', 'yaml', 'toml', 'ini', 'conf', 'cfg', 'env', 'sh', 'zsh', 'bash',
+  'fish', 'ps1', 'bat', 'cmd', 'log', 'gitignore', 'dockerfile', 'makefile',
+])
+
+function isWorkbenchTextPath(path: string): boolean {
+  const extension = fileExtension(path)
+  return extension === '' || TEXT_EXTENSIONS.has(extension)
 }
 
 const MARKDOWN_MODES: Array<{
@@ -62,12 +86,109 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [openError, setOpenError] = useState<string | null>(null)
+  const [linkError, setLinkError] = useState<string | null>(null)
+  const [headingReveal, setHeadingReveal] = useState<{ fragment: string; nonce: number } | null>(null)
   const savingRef = useRef(false)
+  const readScrollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const paneUi = state.paneUi[paneId]
+  const docPath = document?.path
+  const uiMatchesDocument = docPath !== undefined && paneUi?.editorPath === docPath
+  const restoredView = uiMatchesDocument
+    && typeof paneUi.editorAnchor === 'number'
+    && typeof paneUi.editorHead === 'number'
+    ? {
+        anchor: paneUi.editorAnchor,
+        head: paneUi.editorHead,
+        scrollTop: paneUi.editorScrollTop ?? 0,
+      }
+    : null
+  const rememberSelection = useCallback(
+    (anchor: number, head: number) => {
+      if (!docPath) return
+      dispatch({
+        type: 'updatePaneUi',
+        paneId,
+        patch: { editorPath: docPath, editorAnchor: anchor, editorHead: head },
+      })
+    },
+    [dispatch, docPath, paneId],
+  )
+  const rememberScroll = useCallback(
+    (scrollTop: number) => {
+      if (!docPath) return
+      dispatch({
+        type: 'updatePaneUi',
+        paneId,
+        patch: {
+          editorPath: docPath,
+          editorScrollTop: Math.max(0, Math.round(scrollTop)),
+        },
+      })
+    },
+    [dispatch, docPath, paneId],
+  )
+  const rememberReadScroll = useCallback(
+    (scrollTop: number) => {
+      if (!docPath) return
+      if (readScrollTimerRef.current) clearTimeout(readScrollTimerRef.current)
+      readScrollTimerRef.current = setTimeout(() => {
+        dispatch({
+          type: 'updatePaneUi',
+          paneId,
+          patch: {
+            editorPath: docPath,
+            editorReadScrollTop: Math.max(0, Math.round(scrollTop)),
+          },
+        })
+      }, 160)
+    },
+    [dispatch, docPath, paneId],
+  )
+  useEffect(
+    () => () => {
+      if (readScrollTimerRef.current) clearTimeout(readScrollTimerRef.current)
+    },
+    [docPath],
+  )
+  const revealHeading = useCallback((fragment: string) => {
+    setHeadingReveal({ fragment, nonce: Date.now() })
+  }, [])
   const openLinkedPath = useCallback(
-    (target: string) => {
-      dispatch({ type: 'openFileSmart', fromPaneId: paneId, path: target })
+    async (target: string, fragment?: string) => {
+      setLinkError(null)
+      try {
+        const info = await workbenchApi.statPath(target)
+        if (info.kind === 'directory') {
+          dispatch({
+            type: 'createWindow',
+            spec: { kind: 'files', fileRoot: info.path, showHidden: false },
+            placement: { targetPaneId: paneId, zone: 'right' },
+          })
+          return
+        }
+        if (isImagePath(info.path) || isReadonlyDocumentPath(info.path) || isWorkbenchTextPath(info.path)) {
+          dispatch({ type: 'openLinkedFile', fromPaneId: paneId, path: info.path })
+        } else {
+          try {
+            await workbenchApi.readFile(info.path)
+            dispatch({ type: 'openLinkedFile', fromPaneId: paneId, path: info.path })
+          } catch {
+            await workbenchApi.openWithDefault(info.path)
+            return
+          }
+        }
+        if (fragment) requestHeadingReveal(info.path, fragment)
+      } catch (error) {
+        setLinkError(`无法打开链接：${messageOf(error)}`)
+      }
     },
     [dispatch, paneId],
+  )
+  const openFragment = useCallback(
+    (fragment: string) => {
+      if (docPath) requestHeadingReveal(docPath, fragment)
+    },
+    [docPath],
   )
 
   useEffect(() => {
@@ -89,7 +210,25 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
   useEffect(() => {
     setSaveError(null)
     setOpenError(null)
+    setLinkError(null)
   }, [path])
+
+  useEffect(() => {
+    setHeadingReveal(null)
+  }, [docPath])
+
+  useEffect(() => {
+    if (!docPath) {
+      setHeadingReveal(null)
+      return
+    }
+    if (document?.status !== 'ready') return
+    const pending = consumePendingHeadingReveal(docPath)
+    if (pending) revealHeading(pending)
+    return subscribeHeadingReveal((reveal) => {
+      if (reveal.path === docPath) revealHeading(reveal.fragment)
+    })
+  }, [docPath, document?.status, revealHeading])
 
   const save = async () => {
     if (!path || !document || document.status !== 'ready' || savingRef.current) return
@@ -236,6 +375,11 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
           <AlertTriangle size={13} aria-hidden="true" /> 无法用默认应用打开：{openError}
         </div>
       )}
+      {linkError && (
+        <div className="editor-save-error" role="alert">
+          <AlertTriangle size={13} aria-hidden="true" /> {linkError}
+        </div>
+      )}
       <div className="editor-content">
         <div className="editor-source-layer" hidden={markdown && mode === 'read'}>
           <CodeEditor
@@ -248,6 +392,13 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
             onChange={(content) => dispatch({ type: 'docChange', path: document.path, content })}
             onSave={() => void save()}
             onOpenPath={openLinkedPath}
+            onOpenFragment={openFragment}
+            onLinkError={setLinkError}
+            workspaceRoot={state.workspaceRoot}
+            revealRequest={headingReveal}
+            initialView={restoredView}
+            onSelectionChange={rememberSelection}
+            onScrollChange={rememberScroll}
           />
         </div>
         {markdown && mode === 'read' && (
@@ -255,7 +406,13 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
             content={document.content}
             documentPath={document.path}
             home={home}
+            workspaceRoot={state.workspaceRoot}
             onOpenPath={openLinkedPath}
+            onOpenFragment={openFragment}
+            onLinkError={setLinkError}
+            revealRequest={headingReveal}
+            initialScrollTop={uiMatchesDocument ? paneUi.editorReadScrollTop : undefined}
+            onScrollChange={rememberReadScroll}
           />
         )}
       </div>

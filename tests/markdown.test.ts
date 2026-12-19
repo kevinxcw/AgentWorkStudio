@@ -13,7 +13,7 @@ describe('Markdown renderer', () => {
     const html = renderMarkdown(
       '# 标题\n\n- [x] 已完成\n- [ ] 待办\n\n~~删除~~\n\n| 列 | 值 |\n| --- | --- |\n| A | 1 |\n',
     )
-    expect(html).toContain('<h1>标题</h1>')
+    expect(html).toContain('<h1 id="标题">标题</h1>')
     expect(html).toContain('<table>')
     expect(html).toContain('<s>删除</s>')
     expect(html).toMatch(/type="checkbox"[^>]*checked/)
@@ -88,12 +88,16 @@ describe('Markdown block preview geometry and links', () => {
     expect(resolveMarkdownLink('../other.md#heading', doc, '/Users/me')).toEqual({
       kind: 'local',
       path: '/Users/me/other.md',
+      fragment: 'heading',
     })
     expect(resolveMarkdownLink('https://example.com/docs', doc, '/Users/me')).toEqual({
       kind: 'external',
       href: 'https://example.com/docs',
     })
-    expect(resolveMarkdownLink('#heading', doc, '/Users/me')).toBeNull()
+    expect(resolveMarkdownLink('#heading', doc, '/Users/me')).toEqual({
+      kind: 'anchor',
+      fragment: 'heading',
+    })
   })
 })
 

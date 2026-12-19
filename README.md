@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.7.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.8.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -25,9 +25,20 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 落在空白工作区任意位置 → 被拖窗口占满整个工作区；
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
-- **拖动的保留范围**：窗口身份、真实 Session 绑定、Host PTY、已加载的文档/未保存文本和原生视图捕获都保留。因为窗口从一棵布局树移动到另一棵，React 子树会重新挂载：终端会回放 Host 输出缓冲，CodeMirror 的光标/撤销历史等组件瞬态可能重置，但文档内容不会丢。
+- **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
 
-### 0.7.0：行内 Live Preview、公式与只读文档
+### 0.8.0：窗口持久化、公式稳定、双链/Mermaid 与查看器缩放
+
+- **按钮文字修复**：主按钮前景改用 DSH `--dsw-alias-label-primary-foreground`（原来误用与品牌填充同色的 `brand-primary-invert`）；「创建窗口」「重试启动」等按钮文字恢复可见。窄窗口不再隐藏「新工作区 / 新建窗口 / 退出模式」文字，只压缩内边距。
+- **`$$` 公式不再点击跳动**：显示公式编辑时通过 CodeMirror line decoration 保留上一次渲染块的最小占位高度；源码自然高度不足时补足，超过后自然撑高；离开公式重新渲染时更新基线。不会锁死高度或裁剪源码。
+- **Obsidian 双链与嵌入**：支持 `[[Note]]`、`[[Note|别名]]`、`[[Note#标题]]`、`[[#当前标题]]` 与 `![[Pic.png|300]]`、`![[Other]]`。双链相对源文档目录、`~`、绝对路径解析，必要时在当前工作区根内按文件名限定搜索；找不到时显示可读错误。图片嵌入内联显示，Markdown 笔记嵌入（最多 3 层防循环，递归水合其中的链接/图片/Mermaid），其他文件显示可在新窗口打开的卡片。
+- **链接优先在当前工作区新窗口打开**：阅读模式点本地 Markdown 链接/双链，或行内预览 Cmd/Ctrl+点击时，先在当前工作区找已经显示同一文件的窗口并聚焦；否则在来源窗口旁新建分屏窗口，不覆盖已有编辑器、未保存文档或源文档。普通本地链接支持 `file.md#标题`；`#标题` 在当前窗口按标题跳转（阅读模式滚动，编辑模式落光标）。外部 HTTP/mailto 交给系统浏览器。
+- **Mermaid**：本地 ` ```mermaid ` 围栏在阅读模式与行内预览非活动块中渲染；进入编辑时显示原文。Mermaid 13.0.0 仅在首次遇到图表时从 Host 同源路由 `/agent-work-studio/assets/mermaid/mermaid.min.js` 懒加载（不联网、不增加初始 Client bundle），`securityLevel: 'strict'`、`htmlLabels: false`、`suppressErrorRendering: true`；渲染错误显示原因并保留源码，不执行脚本。
+- **查看器缩放**：PDF/DOCX/PPTX、XLSX、图片窗口支持 Ctrl+滚轮缩放（触控板捏合产生的 Ctrl+wheel 同样捕获），阻止浏览器整页缩放；每个窗口独立记住缩放值，重启恢复；显示临时百分比 HUD，Ctrl+0 恢复 PDF 宽度/图片适应/XLSX 100%。PDF/Office 按真实渲染 scale 重绘，XLSX 缩放表格字号/行高/列宽，图片以光标为锚。文本/Markdown/CSV 仍只由全局编辑器设置控制；终端和 Session 不参与 Ctrl+滚轮缩放。
+- **终端**：Canvas 终端优先使用 `JetBrainsMono Nerd Font Mono` / `JetBrainsMonoNL Nerd Font Mono`，并回退到 `Sarasa Mono SC`、SFMono、Apple Symbols/Color Emoji 等（本机已验证 Nerd 图标、Powerline、box drawing、CJK、emoji）。新增可拖动、可聚焦的 DOM 滚动条（滚轮仍由终端处理），有 scrollback 时显示并随输出/滚动/尺寸变化同步；不暴露原生 Ghostty 桌面 GUI（当前仍是 ghostty-web Canvas 渲染器）。
+- **schema 7**：在当前 schema 6 上增加 `paneUi`（每 pane 的持久化视图状态）；schema 1–6 合法状态自动迁移并保留布局、文档、窗口和设置。`expandedPaneId / focusedPaneId / terminalCwds` 仍为运行时状态。
+
+### 0.7.0（历史）：行内 Live Preview、公式与只读文档
 
 - **Markdown 行内 Live Preview**：编辑模式仍是同一份 CodeMirror 原文，不再整块切换源码/渲染。标题、段落和行内样式始终使用统一的正文字体、字号和行高；光标进入粗体、斜体、删除线、行内代码、链接等语法单元时只展开该单元的 Markdown 标记。表格、代码围栏、独立公式和图片在非编辑状态原地渲染。字体变化只影响样式，不会切回另一套等宽源码字体。
 - **LaTeX**：内置离线 MathJax 3；支持 `$...$` 行内公式和 `$$...$$` 独立公式。光标不在公式内时就地渲染；进入公式源码编辑后，在公式上方显示不占布局的悬浮预览，随输入更新，错误显示在预览框中而不阻止输入。代码块、行内代码与转义 `$` 不识别为公式；`require`/`autoload`/HTML 扩展禁用，MathJax safe 模式生效。
@@ -83,9 +94,9 @@ widthFit/heightFit 重罚低于 19% 宽 / 27% 高的候选
 - **图片**：由扩展名分流为独立只读图片窗口，不进入文本缓冲区；支持常见浏览器原生格式和 SVG 作为 `<img>` 显示，可缩放查看。HEIC/TIFF 不在首版范围。
 - **只读文档**：`.pdf`、`.docx`、`.pptx`、`.xlsx` 进入独立只读文档窗口，不进入文本缓冲区。文件窗口单击或新建弹窗按类型分流；同页复用已有的只读文档窗口。PDF 经 PDF.js 本地渲染；DOCX/PPTX 经本机 LibreOffice 临时转换为 PDF；XLSX 解析为可切工作表的只读网格。CSV/TSV 不在只读查看器内，保持可编辑文本。
 - **默认应用打开**：编辑器、图片和文档窗口的「默认应用」按钮调用 Host；Host 校验该路径是普通文件后通过系统默认应用打开，不通过 shell，不改变编辑器缓冲或磁盘内容。
-- **终端**：Ghostty VT/WASM 渲染真实 Host PTY，支持输入输出、尺寸变化和重启。终端由插件 Host 管理，以窗口的稳定 pane id 识别；模式关/开、拖动/重排只卸载和重挂 UI，不杀终端进程；重新打开后接管同一 shell 并回放输出。每个终端的起始目录独立，`cd` 后实时 cwd 会更新标题与默认目录。关闭对应窗口或删除工作区才释放 PTY。
-- **状态保存**：工作区、窗口布局/比例、Session 目标、原生页面标识、文件路径、未保存文档缓冲持久化；临时展开不持久化。状态由插件 Host 原子写入文件。
-- **版本迁移**：状态 schema 为 6。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再统一升级；schema 4/5 只补新字段并提升版本号，原布局/文档/窗口全部保留。schema 5 新增可选 `markdownViewMode` 和 `image` 窗口；schema 6 新增 `document` 窗口与全局 `editorSettings`。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
+- **终端**：Ghostty VT/WASM 渲染真实 Host PTY，支持输入输出、尺寸变化、重启和独立 DOM 滚动条；优先 Nerd Font Mono/CJK/emoji 字体回退。终端由插件 Host 管理，以窗口的稳定 pane id 识别；模式关/开、拖动/重排只卸载和重挂 UI，不杀终端进程；重新打开后接管同一 shell 并回放输出。每个终端的起始目录独立，`cd` 后实时 cwd 会更新标题与默认目录。关闭对应窗口或删除工作区才释放 PTY。
+- **状态保存**：工作区、窗口布局/比例、Session 目标、原生页面标识、文件路径、未保存文档缓冲以及每窗口视图状态（`paneUi`）持久化；临时展开仍不持久化。状态由插件 Host 原子写入文件。
+- **版本迁移**：状态 schema 为 7。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再统一升级；schema 4/5 补 `editorSettings`，schema 6 保留文档与设置，schema 7 加空 `paneUi`。原布局/文档/窗口全部保留。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
 
 ### DSH 继续负责的部分
 
@@ -128,10 +139,11 @@ npm run build
 - **DSH 身份与权限是唯一边界**：Host route 需要当前 DSH 已认证 owner，不接受其他 peer。文件/终端操作由同用户 Node 进程执行，是产品路径校验而不是 OS 隔离沙箱。
 - **文件边界**：文件窗口可以浏览任意本机绝对目录，读写由 DSH 同用户 OS 权限控制（不是 OS 沙箱），旧 home 边界不再用于限制新窗口。文本 >5 MB 或二进制不打开；图片 >32 MB 不显示，仅支持上列扩展名，解码交给当前浏览器；目录条目中的符号链接仍不显示；没有文件重命名、移动、删除、搜索、Git。
 - **多 Session 并发**：多个 Session 窗口可同时打开并平铺在同一工作区或不同工作区，各自保留真实会话/滚动/输入状态；仍不是独立 OS 窗口。
-- **拖动是布局移动，不是 React 实例保活**：移动后持久文档、Session/PTY 与主题/原生捕获保留，但局部临时 UI（光标、撤销栈、折叠状态）可能因重新挂载而重置。窗口内部具体应用若有未持久化的本地表单状态，也可能重置。
+- **拖动是布局移动，不是 React 实例保活**：移动后持久文档、Session/PTY 与主题/原生捕获保留；文件树展开/滚动、编辑器选区/滚动、查看器缩放/滚动等常用视图状态由 `paneUi` 恢复。CodeMirror 撤销栈、弹窗草稿、输入法组合态和未列出的本地瞬态仍可能因重新挂载重置；不是 React 实例级保活。
 - **终端生命周期**：DSH Host 运行期间，切换模式/面板卸载/拖动不杀终端；关闭最后一个终端窗口、删除工作区、停用插件或 DSH 退出会释放进程。DSH 整进程重启后旧 shell 不跨重启保留，终端窗口会按需启动新 shell。
 - **平台/版本**：只在 macOS DSH Desktop `0.3.0-rc.4` 验证；DSH Web profile、Windows/Linux、其他版本未验证。
-- **文件管理与 Office**：没有 Word/Excel 级编辑、协同编辑或完整 IDE；Word/Excel/PPT 仅做只读预览，需要本机应用或默认应用完成编辑。XLSX 只读网格不执行或重算公式、不显示图表/宏，超大表会截断并提示；DOCX/PPTX 的版式由本机 LibreOffice 转换决定，缺字体或复杂对象可能不同。Markdown 不兼容 Obsidian 插件生态、双链、Callout 或 Mermaid；数学只覆盖 MathJax 的离线 TeX 语法，渲染后的代码块仍不做语法高亮。
+- **文件管理与 Office**：没有 Word/Excel 级编辑、协同编辑或完整 IDE；Word/Excel/PPT 仅做只读预览，需要本机应用或默认应用完成编辑。XLSX 只读网格不执行或重算公式、不显示图表/宏，超大表会截断并提示；DOCX/PPTX 的版式由本机 LibreOffice 转换决定，缺字体或复杂对象可能不同。
+- **Obsidian/Markdown**：支持常用 Markdown、`[[双链]]`/`![[嵌入]]`、标题锚点、Mermaid 和 MathJax TeX；不是完整 Obsidian 兼容层（不支持插件生态、Callout、块引用 `^id`、frontmatter、标签、库索引/重命名联动、`![[PDF 页面]]` 等），wikilink 全库搜索有目录/时间上限。Mermaid 仅支持 mermaid 围栏，严格安全模式不执行 Mermaid 的 click 回调。PDF 仍无文本选择、搜索、书签和加密输入；终端仍不是原生 Ghostty GUI，也无 Kitty/Sixel 图形协议。
 
 ## 代码布局
 
@@ -144,7 +156,7 @@ src/host/workbenchHost.ts              无传输依赖的 bootstrap/state/fs/pty
 src/host/files.ts                      任意绝对/~/相对 fallback 路径的列目录、stat、读写
 src/host/terminals.ts                  PTY 管理、输出缓冲、生命周期
 src/host/stateStore.ts                 原子 JSON 状态存储 + 旧 schema 迁移
-src/shared/types.ts                    schema 6、工作区/窗口/应用、Markdown 模式、文档/表格、设置、PTY 类型
+src/shared/types.ts                    schema 7、工作区/窗口/应用、paneUi、Markdown 模式、文档/表格、设置、PTY 类型
 src/shared/editorSettings.ts           全局编辑器设置的默认值、枚举、范围与校验
 src/shared/fileKinds.ts                扩展名 → Markdown / 图片 MIME / 只读文档 / 文本分流
 src/shared/paths.ts                    前后端共用的 POSIX 路径/~/显示辅助

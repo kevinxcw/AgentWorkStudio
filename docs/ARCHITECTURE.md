@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-19。版本 `0.7.0`，DSH Desktop `0.3.0-rc.4`。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史，当前结构见「0.7.0 行内预览、数学与文档」。
+更新：2026-12-19。版本 `0.8.0`，DSH Desktop `0.3.0-rc.4`。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史，当前增量见「0.8.0 窗口视图持久化、双链、Mermaid 与缩放」及「0.7.0 行内预览、数学与文档」。
 
 ## 总览
 
@@ -27,7 +27,8 @@ DSH Desktop / DSH Web Client
 └─ Host
    ├─ /agent-work-studio/api：bootstrap / state/save / fs / pty（owner POST）
    ├─ /agent-work-studio/assets/pdfjs/...：PDF.js CMap/字体/WASM（owner GET）
-   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 6）
+   ├─ /agent-work-studio/assets/mermaid/mermaid.min.js：按需加载的本地 Mermaid UMD（owner GET）
+   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 7）
    └─ Python PTY bridge
 ```
 
@@ -129,9 +130,9 @@ DSH Desktop / DSH Web Client
 - **XLSX**：`read-excel-file/node` 在 Host 读取 Buffer，返回 `{sheet,data}[]`；`formatCell` 转 string/boolean/UTC date/空值，上限 5000 行 × 200 列 × 200k 格，每格最多 4000 字符，`SpreadsheetSheet.truncated`。Client `SpreadsheetViewer` 只读：sheet tabs、行列号、sticky headers、滚动、截断提示。无公式执行/重算、无样式/合并/图表；CSV 不进这个 viewer。
 - **默认应用**：`openDefault.ts` 的 `defaultAppCommand` 返回 platform-specific argv（darwin `/usr/bin/open [path]`、win32 `explorer.exe [path]`、linux `xdg-open [path]`），`openWithDefaultApplication` spawn `detached:true,stdio:'ignore'`，`spawn` 后 unref；无 shell。`WorkbenchDocuments.openWithDefault` 先 realpath/stat，host route `fs/open-external`。`DefaultAppButton` 在 editor/image/document toolbar，异步错误由 pane 的错误条显示。
 
-### 0.7.0 已知边界
+### 0.8.0 已知边界
 
-行内预览只覆盖常用内联 Markdown：列表的 `ListMark` 不加样式替换（仍显示原文 `-`），Table/FencedCode/显示 math 仍整块展开；无 Mermaid/双链/Callout/frontmatter/脚注/嵌入。MathJax 不是完整 TeX 发行版；`\require` 外部宏、网络资源、任意用户宏包不可用。PDF 只有 canvas 查看，没有文本层/搜索/表单/密码输入。默认应用真实外部 launch、Windows/Linux 未在实机验证。应用无自动文件 watcher：外部改动需重新点文件或重试。
+行内预览覆盖常用行内 Markdown、LaTeX、`[[双链]]`/`![[图片与笔记嵌入]]` 和 Mermaid 围栏；列表的 `ListMark` 仍显示原文 `-`，Table/FencedCode/显示 math 仍整块展开；不支持 Obsidian 插件生态、Callout、块引用 `^id`、frontmatter、脚注、标签、库级重命名联动或 `![[PDF 页面]]`。MathJax 不是完整 TeX 发行版；`\require` 外部宏、网络资源、任意用户宏包不可用。Mermaid 13 安全模式只渲染图表，不执行 click 回调；wikilink 全库搜索是有界的目录/文件名遍历。PDF 只有 canvas 查看，没有文本层/搜索/表单/密码输入。Ghostty 仍是 Canvas 兼容渲染，不是原生 GUI，不支持 Kitty/Sixel 图形协议；这些字形由系统安装的 Nerd/CJK/emoji 字体决定。默认应用真实外部 launch、Windows/Linux 未在实机验证。应用无自动文件 watcher：外部改动需重新点文件或重试。
 
 ## 0.6.0 历史：文件类型与 Markdown 块级预览
 
@@ -157,7 +158,7 @@ DSH Desktop / DSH Web Client
 - `markdownLivePreview.ts` 的 StateField 在文档变化时重算块；只移动光标时复用块列表仅重建 Decorations。非活动块用 `Decoration.replace({block:true,widget:RenderedMarkdownBlock})` 原地替换，widget 的 DOM 是 `md-body md-live-block`；活动块不加替换、保留源码并由 `.cm-md-active-block` 标出各行。widget 的 `eq` 只比较块范围/原文/路径，因此输入其他位置时不会无故重建等高的渲染块。
 - 点击渲染块在 `mousedown` 里把选区设为块起点并聚焦源码编辑器（命令/Ctrl 点击保留链接点击）；箭头键由 `Prec.highest(keymap)` 处理：用 `view.moveVertically` 在活动块内按视觉行移动（含折行），离开块时跳到下一/上一顶层块；光标落在块间的空白行时也直接进入下一/上一块。多光标、非空选择交回默认 CodeMirror 行为。撤销后编辑器可回到原块，再次渲染。
 - 渲染和阅读共用 `.md-body` 样式（标题/列表/引用/代码/表格/图片/任务 checkbox）。实时 widget 在 CodeMirror 内必须显式 `white-space: normal`：否则继承 `.cm-content` 的 `white-space: pre`，markdown-it 输出标签之间的换行会显示成大段空白，并破坏嵌套列表缩进。`md-live-block` 用 `display:flow-root` 防止子元素 margin 折叠影响 CodeMirror 测量。`styles.css` 还包含窄工具栏下的三模式按钮和图片缩放控件样式。
-- 当前刻意不做：完全行内 WYSIWYG（只隐藏光标旁边 `**` 等标记）、公式/Mermaid/双链/Callout/frontmatter 渲染、渲染后代码块的语法高亮、嵌入编辑或 Obsidian 插件。每个 docChanged 仍做一次 markdown-it 全文解析（5 MB 上限下未专门做增量/后台解析）；渲染图缓存按路径保存到卸载，不会监听外部文件变化。SVG/远程图片受浏览器解码和网络影响。
+- 0.6.0 当时未做（后续版本已加入 MathJax 0.7.0、双链/嵌入与 Mermaid 0.8.0）：完整行内 WYSIWYG（仍只隐藏光标旁边 `**` 等标记）、Callout/frontmatter 渲染、渲染后代码块的语法高亮、嵌入编辑或 Obsidian 插件。每个 docChanged 仍做一次 markdown-it/CM 全文解析（5 MB 上限下未专门做增量/后台解析）；渲染图缓存按路径保存到卸载，不会监听外部文件变化。SVG/远程图片受浏览器解码和网络影响。
 
 ## 0.5.0 窗口上下文与统一新建
 
@@ -195,6 +196,19 @@ DSH Desktop / DSH Web Client
 - 工作区 tab 的 `onContextMenu` 只显示三项：新建工作区(`addPage`)、重命名(内联 input，Enter/blur 提交，Esc 取消，不允许空名/上限40)、关闭(`deletePage`，最后一个禁用，仍走脏文档确认+PTY kill)。没有关闭其他/复制。双击 tab 也进入同一内联重命名；「新工作区」按钮保留。
 - `PageSurface` 使用 `useLayoutEffect` 量每个 `.pane-slot` 的 `getBoundingClientRect`，布局/展开状态改变时做 FLIP：已有窗口从旧矩形 `translate+scale` 到新矩形，新窗口淡入/轻微 scale；`takeLayoutOrigin(paneId)` 从拖拽 pointerup 的 preview 矩形提供起始运动原点。窗口关闭先 `is-closing` 150ms 淡出，再删结构，FLIP 让邻窗平滑补位；`split` 分隔线拖动期间 (`body.is-resizing-split`) 不做 FLIP，避免延迟。`prefers-reduced-motion` 跳过 JS 动画并 CSS 关闭过渡；不改变布局/状态逻辑。
 
+## 0.8.0 窗口视图持久化、双链、Mermaid 与缩放
+
+- **schema 7 `paneUi`**：`WorkbenchState.paneUi: Record<paneId, PaneUiState>`。平铺可选字段：`filesExpandedPaths/filesScrollTop`、`editorPath/editorAnchor/editorHead/editorScrollTop/editorReadScrollTop`、`documentZoomMode/documentScale/documentScrollTop/documentScrollLeft/documentSheetIndex`、`imageZoom/imageScrollTop/imageScrollLeft`。`updatePaneUi` 合并/删除 undefined 字段；`closePane` 与 `deletePage` 同步删除对应 paneUi；`setFilesRoot` 清空该窗口文件树路径与滚动。迁移 schema 6 只补空 `paneUi`；schema 4/5 在补 `editorSettings` 的同时补空 `paneUi`；schema 1–3 原逻辑后补空。`isValidPaneUiState` 限制路径数组、缩放/滚动范围与枚举；滚动等临时位置只在事件/选择后节流写状态。
+- **FilesPane**：本地 `expanded` 从 `ui.filesExpandedPaths` 初始化；目录内容缓存在模块内 `Map<paneId, Map<absPath, FileEntry[]>>`，重挂载先用缓存避免闪白，再按展开路径读取。根路径可能经 macOS `/tmp`→`/private/tmp` realpath，缓存/展开键按 Host 返回的 realpath，不要把 UI 根字符串做字符串前缀过滤。刷新按钮保留当前展开；滚动位置在加载完成后恢复。
+- **编辑器/阅读/查看器**：CodeMirror 初始 selection/scroll 从 `editorPath` 匹配的 `paneUi` 恢复，selection 与滚动分别回写；`MarkdownView` 的 `.markdown-reading` 滚动属于 `editorReadScrollTop`。Image/Document 组件把缩放/滚动/活动工作表写回 `paneUi`，路径切换由 DocumentPane/ImagePane 清空滚动与工作表；缩放偏好本身按窗口记忆。
+- **公式守卫**：`LivePreviewState.activeDisplayMath` 记录当前显示源码的块。`setMathGuardEffect` 把每个块的最小额外高度写入 `guardField`；`EditorView.decorations.compute([stateField, guardField])` 为最后源码行生成 `Decoration.line`（class `cm-md-math-guard` + inline `padding-bottom`）。`MathHeightGuard` ViewPlugin 在 rAF 中读取旧 guard、当前实际行高与已渲染高度（`MathBlockWidget` 的 `data-math-tex` + 缓存/离屏 probe），发现新差异才 dispatch effect；离开时清空。**不要改回直接写 `line.style.paddingBottom`**：CodeMirror 的渲染会覆盖它。额外高度只补足差额，源码自然高度超过基线时保持 0，不裁剪。
+- **链接/双链**：`engine.ts` 新增 `aws_wikilink` inline rule与 `wikiLinkMarkup`；`wiki.ts` 负责 parse、范围（跳过 code/fence/URL/HTML/math）、候选路径与搜索名；`wikiResolver.ts` 先 stat 源文档目录/工作区根候选，再用 Host `fs/find-wiki-file`（有界 BFS，跳过隐藏/工具目录）找最短名。`assets.ts` 水合普通 Markdown 图/链接、wikilink、`![[嵌入]]` 与 Mermaid；嵌入 Markdown 递归水合并限制深度 3、缓存链防循环；图片经 `readImage` 的 data URL 显示。`headings.ts` 提供 slug/ATX/渲染标题查找；`navigation.ts` 是瞬态 `pendingHeadingReveal` + `aws:reveal-heading` 事件；`EditorPane`/`CodeEditor`/`MarkdownView` 据此滚动或落光标。
+- **新窗口链接策略**：`openLinkedFile` reducer 先找当前 page 内 exact `filePath` 且 kind 匹配的窗口，找到就 focus；否则用 `splitPaneNode` 靠来源 pane 创建新 editor/image/document 窗口（宽窗左右、高窄窗上下，ratio 0.42），不覆盖其他文档缓冲。`EditorPane.openLinkedPath` 先用 `statPath`：目录新建 files 窗口；图片/只读文档/文本直接派发；未知扩展尝试 `readFile`，失败则 `openWithDefault`。普通链接与双链共用。
+- **Mermaid**：`engine.ts` 拦截 info 为 `mermaid` 的 fence，输出 `.md-mermaid-block[data-aws-mermaid]` + 隐藏源码 fallback。`mermaid.ts` 懒加载脚本并串行渲染（Mermaid 临时 DOM/ID 是全局的），`initialize({startOnLoad:false, securityLevel:'strict', theme: dark?'dark':'default', htmlLabels:false, suppressErrorRendering:true, fontFamily,…})`；错误只在块内显示并露出源码。Host `WorkbenchDocuments.readMermaidAsset()` 从 `mermaid/package.json` 所在包读取 `dist/mermaid.min.js`，不把它并入 Vite Client；`host/index.ts` 只识别精确相对路径 `mermaid/mermaid.min.js`。`React` 没有用 `dangerouslySetInnerHTML` 存原文，源码唯一数据源仍是原文。
+- **查看器缩放**：`ImagePane`、`PdfViewer`（同时承载 Office 转出的 PDF）和 `SpreadsheetViewer` 在内容滚动容器上监听 `wheel {passive:false}`；仅 `ctrlKey` 拦截，`preventDefault/stopPropagation`，按 `pow(1.002, -deltaY)` 缩放并保持光标锚点（PDF/图片/表格坐标换算）。临时 `.viewer-zoom-hud` 显示百分比后消失；窗口 `keydown` 在悬停或容器内有 activeElement 时响应 Ctrl+0。Editor/CodeEditor/Markdown/CSV/Terminal/Session 不注册 Ctrl+滚轮缩放；文本/Markdown/CSV 继续只用 `editorSettings` 的字体/字号。XLSX 缩放通过 `.spreadsheet-viewer` 的 `--aws-sheet-zoom` 同时作用于字号、thead/tbody 高度、单元格/列宽与 padding。
+- **终端**：`terminalThemeFor` 仍从当前 DSH token 生成 ITheme。默认 `TERMINAL_FONT_FAMILY` 依次偏好 Nerd Font Mono、JetBrains Mono、Sarasa Mono SC、SFMono、Apple Symbols/Color Emoji、Consolas、monospace；打开后等 `document.fonts.ready`，通过可写 Proxy `options.fontFamily` 触发 `handleFontChange` 重测并 refit。DOM `.terminal-scrollbar` 在 `updateScrollbar()` 中从 `terminal.getScrollbackLength()/getViewportY()/rows` 计算 thumb；由于 ghostty-web 不触发 `onRender`，用 120ms interval + `onScroll` + ResizeObserver 更新；先 `hidden=false` 再读取 `clientHeight`（隐藏元素高度为 0）。支持拖动、点击轨道定位、键盘方向/Page/Home/End，不替换 ghostty-web 内置 wheel 滚动。
+- **`styles.css`**：`--aws-accent-invert` 改为 `var(--dsw-alias-label-primary-foreground, light-dark(#fff,#222))`（DSH 的 `brand-primary-invert` 与 `brand-primary` 是同一颜色，不是反色）；模式开关 thumb 同样改。宽度 ≤1040px 只隐藏 brand 文本，不再隐藏窗口按钮文字。新增 wikilink/embed/Mermaid/zoom HUD/terminal scrollbar 的 `.aws-root` 作用域样式。
+
 ## 视觉、主题与字体
 
 颜色编码保持 0.3.0：`.aws-root` / `.aws-mode-toggle` 下的 `--dsw-alias-*`、`--dsw-specific-sidebar-*`、`--dsh-*` token；CodeMirror `HighlightStyle` 与 Ghostty `ITheme` 由当前 token 派生；主题 snapshot 变化重建 emulator，Host PTY 保留。Ghostty 初始可见的 FitAddon 50 ms guard 仍由 70 ms 后二次 fit 处理，启动 transient 失败仍保留最多 8 次退避和手动重试。
@@ -206,35 +220,36 @@ DSH Desktop / DSH Web Client
 - `.aws-root` 的字体族来自 DSH 已解析的 `--aws-font: var(--dsw-font-family, …)`（以及 `--ds-font-family-code`），内容字号仍是 `--dsh-content-font-size`，与原生页面同源，不再自己拼一套字体回退。
 - `tests/styles.test.ts` 防止以后把高特异性通用按钮 reset 加回来。
 
-## 状态 schema 6 与旧版本迁移
+## 状态 schema 7 与旧版本迁移
 
 ```ts
 WorkbenchState {
-  schemaVersion: 6
+  schemaVersion: 7
   workspaceRoot: string
   modeEnabled: boolean
   pages: WorkPage[]          // 工作区；layout: LayoutNode | null
   activePageId: string
   panes/apps/documents       // apps: fileRoot/showHidden/directory/customTitle/markdownViewMode；image/document 窗口
   editorSettings             // 全局正文字体/字号/行高/代码字体/Tab/换行/行号
+  paneUi                     // per-pane 展开/滚动/选区/缩放/工作表等视图状态
   expandedPaneId             // 仅内存
   focusedPaneId              // 仅内存
   terminalCwds               // 仅内存
 }
 ```
 
-- 0.7.0 当前为 schema 6；validator 在 schema 5 的形状上增加 `document` app 与全局 `editorSettings`（`isValidEditorSettings` 限制字体枚举、11–28px、1.25–2.4 行高、2–8 整数 Tab 与布尔值）。`markdownViewMode` 继续仅允许 edit/source/read。`AppInstance.customTitle` 仍可选。
-- `migratePersistedState` 接受合法 schema 1（无 mode 或补 false；若带非法 mode 则拒绝）、schema 2/3（保留 boolean mode），把三者路径/目录升为 schema 4 形状后统一返回 6；schema 4/5 检查结构后补/保留合法 `editorSettings` 并升 6，不改布局、app、文档。schema 5 若缺/坏 settings 就补默认值；当前 schema 6 保存则必须带合法 settings。Host `StateStore.load` 和 controller boot 都走迁移。
+- 0.8.0 当前为 schema 7；validator 在 schema 6 的基础上要求 `paneUi` 为合法 per-pane 映射（`isValidPaneUiState` 限制路径、缩放/滚动范围、枚举与工作表索引），`editorSettings` 仍由 `isValidEditorSettings` 限制字体枚举、11–28px、1.25–2.4 行高、2–8 整数 Tab 与布尔值。`markdownViewMode` 继续仅允许 edit/source/read。`AppInstance.customTitle` 仍可选。
+- `migratePersistedState` 接受合法 schema 1（无 mode 或补 false；若带非法 mode 则拒绝）、schema 2/3（保留 boolean mode），把三者路径/目录升为 schema 4 形状后统一返回 7；schema 4/5 检查结构后补/保留合法 `editorSettings` 并补空 `paneUi` 升 7；schema 6 检查结构并补空 `paneUi` 升 7。各迁移均不改布局、app、文档。schema 5 若缺/坏 settings 就补默认值；当前 schema 7 保存必须带合法 settings 与 paneUi。Host `StateStore.load` 和 controller boot 都走迁移。
 - schema3 迁移把旧相对 editor.filePath/documents 键转成 `resolve(workspaceRoot, path)` 的绝对路径，给 files/editor/terminal 各窗口补自己的 `fileRoot/showHidden/directory`，保留 pages/layout/panes/apps id 和文本内容；0.3.0 多标签状态同样保留。
 - `toPersistedState` 剔除 `expandedPaneId`、`focusedPaneId`、`terminalCwds`。root 不匹配时沿用丢弃/新建策略；旧 Electron 状态不导入。
 
 ## Host 与包
 
-Host 仍是同一同源 owner API（POST、x-agent-work-studio header、JSON、8 MB 请求，PTY/文件操作）；0.7.0 新增 `fs/read-document`、`fs/open-external` 与 `plugins` 内部 PDF 资源的 owner GET route（`/agent-work-studio/assets`），并保留 `fs/stat`、bootstrap 中的 `home`、PTY cwd。读取文件仍由同用户 OS 权限约束，没有新增权限模型或跨域网络请求。`package.json` 版本 **0.7.0**；Vite 输出约 5.48 MB Client bundle（gzip 约 1.74 MB），React 由 DSH 提供，Ghostty wasm 与 PDF.js worker 内联。新增依赖：`mathjax-full`、`pdfjs-dist`、`read-excel-file`（无已报 audit 漏洞）。
+Host 仍是同一同源 owner API（POST、x-agent-work-studio header、JSON、8 MB 请求，PTY/文件操作）；0.7.0 新增 `fs/read-document`、`fs/open-external` 与内部 PDF.js 资源的 owner GET route（`/agent-work-studio/assets`），0.8.0 增 `fs/find-wiki-file` 与 `mermaid/mermaid.min.js` 只读资源，并保留 `fs/stat`、bootstrap 中的 `home`、PTY cwd。读取文件仍由同用户 OS 权限约束，没有新增权限模型或跨域网络请求。`package.json` 版本 **0.8.0**；Vite Client 仍约 5.5 MB（gzip 约 1.76 MB），React 由 DSH 提供，Ghostty wasm 与 PDF.js worker 内联；Mermaid 13.0.0 的 2.7 MB UMD 不进入初始 bundle，而是按需从同源 Host 资产路径加载。新增依赖：`mermaid`；既有 `mathjax-full`、`pdfjs-dist`、`read-excel-file`。
 
 ## 测试、真实验证与风险
 
-- 自动化 **12 个文件 111 项**：`livePreview.test.ts`（行内装饰几何/公式 widget/activeMath/表格进入源码）、`markdown.test.ts`（MathJax 行内块/安全/错误/范围）、`documents.test.ts`（PDF/XLSX、fake 转换、默认应用命令、PDF 资产白名单）、`workbench.test.ts`（document 分流、settings、schema5→6）、`host.test.ts`（文档/默认应用路由）、`fileKinds.test.ts` 等；其余 layout/controller/files/terminals/paths/styles 保留。
-- 真实验证见 STATUS：DSH Desktop 0.3.0-rc.4 上验证了 0.7.0 的真实行内标题/粗体标记、公式浮动预览输入更新/撤销/上下导航、源码/阅读模式、设置即时效果/持久化、PDF 渲染缩放、DOCX/PPTX 转换中文显示、XLSX 多 sheet、CSV 编辑保存；0.5.0/0.6.0 的完整手测未在本版重跑。
-- 剩余风险：live main entry 捕获 / `conversation.content(embedded)` / SessionProvider / theme tokens 仍是随 DSH 升级变化的版本适配接口；未做冷重启、多平台验证。跨工作区移动不是保活 React 实例，只保证持久数据/会话/PTY 保留。`lsof` cwd 轮询依赖本地 shell 进程（macOS），SSH 远端/子进程内部 chdir 不覆盖；新窗口切换未捕获 native page 时有短暂 main 面板切换。
+- 自动化 **14 个文件 130 项**（0.8.0 最终以 STATUS 为准）：`livePreview.test.ts`（行内装饰几何/公式 widget/activeMath/表格进入源码/双链与嵌入/显示公式守卫范围）、`markdown.test.ts`、`wikiMermaid.test.ts`（wikilink/embed/标题锚点/Mermaid 占位/转义）、`documents.test.ts`（PDF/XLSX、fake 转换、默认应用、PDF 资产白名单、Mermaid 资产）、`workbench.test.ts`（document 分流、settings、paneUi 持久化/清理、openLinkedFile 新窗口、schema6→7 等）、`host.test.ts`（文档/默认应用/wiki 文件搜索路由）、`viewContracts.test.ts`（Ctrl+滚轮仅查看器、终端回退字体/DOM 滚动条）、`styles.test.ts` 等；其余 layout/controller/files/terminals/paths/markdown 保留。
+- 真实验证见 STATUS：DSH Desktop 0.3.0-rc.4 上验证了 0.8.0 的按钮文字、文件树跨重载展开、单行公式编辑高度稳定、双链新窗/标题定位、图片/笔记嵌入、Mermaid、PDF/XLSX/图片放大缩小、Ctrl+0、XLSX Ctrl+wheel 与终端 Nerd 字体/DOM 滚动条拖动；0.7.0 的行内预览/设置/Office 多 sheet/CSV 保存仍按历史记录保留。完整列表和未测项以 STATUS 为准。
+- 剩余风险：live main entry 捕获 / `conversation.content(embedded)` / SessionProvider / theme tokens 仍是随 DSH 升级变化的版本适配接口；未做冷重启、多平台验证。跨工作区移动不是保活 React 实例，只保证持久数据/会话/PTY/paneUi 等已提状态保留。`lsof` cwd 轮询依赖本地 shell 进程（macOS），SSH 远端/子进程内部 chdir 不覆盖；新窗口切换未捕获 native page 时有短暂 main 面板切换。ghostty-web 只在 Canvas 层渲染，不包含 Ghostty 原生 GUI 的图像协议/字体整形；Mermaid 安全模式不执行图表交互脚本。
 - 仍然没有操作系统级窗口；所有工作区、预览和窗口都在 DSH 右侧主区域内。

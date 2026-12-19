@@ -2,6 +2,7 @@ import {
   SCHEMA_VERSION,
   type AppKind,
   type MarkdownViewMode,
+  type PaneUiState,
   type PersistedWorkbenchState,
 } from './types.js'
 import { DEFAULT_EDITOR_SETTINGS, isValidEditorSettings } from './editorSettings.js'
@@ -123,9 +124,78 @@ function hasValidStateBody(value: Record<string, unknown>, requireEditorSettings
   )
 }
 
+function optionalNumberInRange(value: unknown, min: number, max?: number): boolean {
+  if (value === undefined) return true
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min) return false
+  return max === undefined || value <= max
+}
+
+export function isValidPaneUiState(value: unknown): value is PaneUiState {
+  if (!isRecord(value)) return false
+  if (
+    value.filesExpandedPaths !== undefined
+    && (!Array.isArray(value.filesExpandedPaths)
+      || !value.filesExpandedPaths.every(isAbsolutePath)
+      || value.filesExpandedPaths.length > 5000)
+  ) {
+    return false
+  }
+  if (value.editorPath !== undefined && !isAbsolutePath(value.editorPath)) return false
+  if (value.editorAnchor !== undefined || value.editorHead !== undefined) {
+    if (!optionalNumberInRange(value.editorAnchor, 0) || !optionalNumberInRange(value.editorHead, 0)) {
+      return false
+    }
+  }
+  if (
+    value.documentZoomMode !== undefined
+    && value.documentZoomMode !== 'width'
+    && value.documentZoomMode !== 'page'
+    && value.documentZoomMode !== 'custom'
+  ) {
+    return false
+  }
+  if (value.documentScale !== undefined && !optionalNumberInRange(value.documentScale, 0.1, 12)) {
+    return false
+  }
+  if (value.documentSheetIndex !== undefined) {
+    if (!Number.isInteger(value.documentSheetIndex) || (value.documentSheetIndex as number) < 0) {
+      return false
+    }
+  }
+  if (
+    value.imageZoom !== undefined
+    && value.imageZoom !== 'fit'
+    && !optionalNumberInRange(value.imageZoom, 0.05, 16)
+  ) {
+    return false
+  }
+  for (const key of [
+    'filesScrollTop',
+    'editorScrollTop',
+    'editorReadScrollTop',
+    'documentScrollTop',
+    'documentScrollLeft',
+    'imageScrollTop',
+    'imageScrollLeft',
+  ] as const) {
+    if (!optionalNumberInRange(value[key], 0)) return false
+  }
+  return true
+}
+
+function isValidPaneUiMap(value: unknown): value is Record<string, PaneUiState> {
+  if (!isRecord(value)) return false
+  return Object.values(value).every(isValidPaneUiState)
+}
+
 /** Structural validation shared by the Host store and the Client bootstrap. */
 export function isValidPersistedState(value: unknown): value is PersistedWorkbenchState {
-  return isRecord(value) && value.schemaVersion === SCHEMA_VERSION && hasValidStateBody(value)
+  return (
+    isRecord(value)
+    && value.schemaVersion === SCHEMA_VERSION
+    && hasValidStateBody(value)
+    && isValidPaneUiMap(value.paneUi)
+  )
 }
 
 function resolved(value: unknown, workspaceRoot: string): unknown {
@@ -145,6 +215,14 @@ function resolved(value: unknown, workspaceRoot: string): unknown {
 export function migratePersistedState(value: unknown): PersistedWorkbenchState | null {
   if (isValidPersistedState(value)) return value
   if (!isRecord(value)) return null
+  if (value.schemaVersion === 6) {
+    if (!hasValidStateBody(value)) return null
+    return {
+      ...(value as unknown as PersistedWorkbenchState),
+      schemaVersion: SCHEMA_VERSION,
+      paneUi: {},
+    }
+  }
   if (value.schemaVersion === 4 || value.schemaVersion === 5) {
     if (!hasValidStateBody(value, false)) return null
     const existing = isValidEditorSettings(value.editorSettings)
@@ -154,6 +232,7 @@ export function migratePersistedState(value: unknown): PersistedWorkbenchState |
       ...(value as unknown as PersistedWorkbenchState),
       schemaVersion: SCHEMA_VERSION,
       editorSettings: existing,
+      paneUi: {},
     }
   }
   if (value.schemaVersion !== 1 && value.schemaVersion !== 2 && value.schemaVersion !== 3) return null
@@ -196,6 +275,7 @@ export function migratePersistedState(value: unknown): PersistedWorkbenchState |
     ...(value as unknown as PersistedWorkbenchState),
     schemaVersion: SCHEMA_VERSION,
     editorSettings: DEFAULT_EDITOR_SETTINGS,
+    paneUi: {},
     workspaceRoot,
     modeEnabled: schema === 1 ? false : (value.modeEnabled as boolean),
     apps: migratedApps as PersistedWorkbenchState['apps'],

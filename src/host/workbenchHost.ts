@@ -85,6 +85,8 @@ export class WorkbenchHost {
         return this.files.writeFile(body.path, body.content)
       case 'fs/stat':
         return this.files.statPath(body.path)
+      case 'fs/find-wiki-file':
+        return { path: await this.files.findWikiFile(body.root, body.name) }
       case 'pty/start':
         return this.terminals.start(body)
       case 'pty/read':

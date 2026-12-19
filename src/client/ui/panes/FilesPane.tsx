@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ChevronDown,
@@ -24,6 +24,23 @@ import { errorMessage, workbenchApi } from '../../api'
 function messageOf(error: unknown): string {
   return errorMessage(error)
 }
+
+/**
+ * Directory listings are derived data, not user intent: keep them in memory
+ * across component remounts so a layout resize never flashes an empty tree.
+ * The durable expansion paths and scroll offset live in workbench state.
+ */
+const directoryCache = new Map<string, Map<string, FileEntry[]>>()
+
+function cacheForPane(paneId: string): Map<string, FileEntry[]> {
+  let cache = directoryCache.get(paneId)
+  if (!cache) {
+    cache = new Map()
+    directoryCache.set(paneId, cache)
+  }
+  return cache
+}
+
 function iconForFile(name: string) {
   const lower = name.toLowerCase()
   if (/\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/.test(lower)) {
@@ -51,11 +68,19 @@ export function FilesPane({ paneId }: { paneId: string }) {
   const app = pane ? state.apps[pane.appId] : undefined
   const root = (app?.kind === 'files' ? app.fileRoot : undefined) ?? state.workspaceRoot
   const showHidden = app?.kind === 'files' && app.showHidden === true
+  const uiRef = useRef(state.paneUi[paneId])
+  uiRef.current = state.paneUi[paneId]
   const [children, setChildren] = useState<Record<string, FileEntry[]>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const expandedRef = useRef(expanded)
   const [loading, setLoading] = useState<Record<string, boolean>>({})
   const [errors, setErrors] = useState<Record<string, string | undefined>>({})
   const [reloadNonce, setReloadNonce] = useState(0)
+  const treeRef = useRef<HTMLDivElement>(null)
+  const previousRootRef = useRef<string | null>(null)
+  const scrollRestoredRef = useRef(false)
+  const scrollValueRef = useRef(0)
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [editingRoot, setEditingRoot] = useState(false)
   const [rootDraft, setRootDraft] = useState(root)
   const [rootBusy, setRootBusy] = useState(false)
@@ -72,21 +97,76 @@ export function FilesPane({ paneId }: { paneId: string }) {
     })
     try {
       const entries = await workbenchApi.listDir(path)
+      cacheForPane(paneId).set(path, entries)
       setChildren((previous) => ({ ...previous, [path]: entries }))
     } catch (error) {
       setErrors((previous) => ({ ...previous, [path]: messageOf(error) }))
     } finally {
       setLoading((previous) => ({ ...previous, [path]: false }))
     }
-  }, [])
+  }, [paneId])
 
   useEffect(() => {
-    setChildren({})
-    setExpanded({})
+    const cache = cacheForPane(paneId)
+    const previousRoot = previousRootRef.current
+    const rootChanged = previousRoot !== null && previousRoot !== root
+    if (rootChanged) cache.clear()
+    // Keep the in-memory cache for this pane even when the displayed root is a
+    // symlink (/tmp vs /private/tmp on macOS): entries use real paths, while
+    // reducer state keeps the user-chosen root spelling.
+    const cached: Record<string, FileEntry[]> = Object.fromEntries(cache)
+    setChildren(cached)
+    let nextExpanded: Record<string, boolean> = {}
+    if (rootChanged) {
+      nextExpanded = {}
+    } else if (previousRoot === null) {
+      for (const path of uiRef.current?.filesExpandedPaths ?? []) {
+        nextExpanded[path] = true
+      }
+    } else {
+      nextExpanded = { ...expandedRef.current }
+    }
+    previousRootRef.current = root
+    expandedRef.current = nextExpanded
+    setExpanded(nextExpanded)
     setLoading({})
     setErrors({})
-    if (root) void loadDir(root)
-  }, [root, reloadNonce, loadDir])
+    if (!rootChanged) {
+      scrollValueRef.current = rootChanged ? 0 : (uiRef.current?.filesScrollTop ?? 0)
+    } else {
+      scrollValueRef.current = 0
+    }
+    scrollRestoredRef.current = false
+    if (root) {
+      void loadDir(root)
+      for (const path of Object.keys(nextExpanded)) {
+        if (path !== root) void loadDir(path)
+      }
+    }
+    // `paneUi` is read as a restored snapshot only; live changes are written by
+    // this component and must not trigger a tree reset.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root, reloadNonce, loadDir, paneId])
+
+  useEffect(() => {
+    const anyLoading = Object.values(loading).some(Boolean)
+    if (scrollRestoredRef.current || anyLoading) return
+    const tree = treeRef.current
+    if (!tree) return
+    const saved = scrollValueRef.current
+    const frame = requestAnimationFrame(() => {
+      tree.scrollTop = saved
+      scrollRestoredRef.current = true
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [children, loading, root, reloadNonce])
+
+  useEffect(
+    () => () => {
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current)
+    },
+    [],
+  )
 
   useEffect(() => {
     // The edit draft follows a root switch made elsewhere (for example Undo in
@@ -96,7 +176,18 @@ export function FilesPane({ paneId }: { paneId: string }) {
 
   const toggleDirectory = async (entry: FileEntry) => {
     const open = !!expanded[entry.path]
-    setExpanded((previous) => ({ ...previous, [entry.path]: !open }))
+    const next = { ...expanded, [entry.path]: !open }
+    expandedRef.current = next
+    setExpanded(next)
+    dispatch({
+      type: 'updatePaneUi',
+      paneId,
+      patch: {
+        filesExpandedPaths: Object.keys(next)
+          .filter((path) => next[path])
+          .sort(),
+      },
+    })
     if (!open && children[entry.path] === undefined && !loading[entry.path]) {
       await loadDir(entry.path)
     }
@@ -316,6 +407,20 @@ export function FilesPane({ paneId }: { paneId: string }) {
             role="tree"
             aria-label="文件目录"
             data-testid="files-tree"
+            ref={treeRef}
+            onScroll={(event) => {
+              const value = Math.max(0, Math.round(event.currentTarget.scrollTop))
+              scrollValueRef.current = value
+              if (!scrollRestoredRef.current) return
+              if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current)
+              scrollTimerRef.current = setTimeout(() => {
+                dispatch({
+                  type: 'updatePaneUi',
+                  paneId,
+                  patch: { filesScrollTop: value },
+                })
+              }, 160)
+            }}
             onContextMenu={(event) => {
               event.preventDefault()
               event.stopPropagation()

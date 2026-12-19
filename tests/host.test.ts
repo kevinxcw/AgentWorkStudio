@@ -46,12 +46,12 @@ describe('StateStore', () => {
     delete legacy.modeEnabled
     await fs.writeFile(store.file, JSON.stringify(legacy), 'utf8')
     const loaded = await store.load()
-    expect(loaded).toMatchObject({ schemaVersion: 6, modeEnabled: false })
+    expect(loaded).toMatchObject({ schemaVersion: 7, modeEnabled: false })
     expect(loaded?.pages).toEqual(current.pages)
 
     const v2 = { ...current, schemaVersion: 2, modeEnabled: true }
     await fs.writeFile(store.file, JSON.stringify(v2), 'utf8')
-    expect(await store.load()).toMatchObject({ schemaVersion: 6, modeEnabled: true })
+    expect(await store.load()).toMatchObject({ schemaVersion: 7, modeEnabled: true })
   })
 })
 
@@ -127,6 +127,29 @@ describe('WorkbenchHost transport-neutral API', () => {
       await expect(host.handle('fs/open-external', { path: 'sample.docx' })).resolves.toEqual({ opened: true })
       expect(openedPath).toBe(join(root, 'sample.docx'))
       await expect(host.handle('fs/open-external', { path: 'missing.pdf' })).rejects.toThrow()
+    } finally {
+      host.dispose()
+    }
+  })
+
+  it('finds Obsidian-style basename targets without leaving the workspace root', async () => {
+    const base = await tempDir()
+    const root = join(base, 'vault')
+    await fs.mkdir(join(root, 'daily'), { recursive: true })
+    await fs.mkdir(join(root, 'node_modules', 'pkg'), { recursive: true })
+    await fs.writeFile(join(root, 'daily', 'Note.md'), '# Note\n', 'utf8')
+    await fs.writeFile(join(root, 'node_modules', 'pkg', 'Hidden.md'), '# Hidden\n', 'utf8')
+    const host = new WorkbenchHost({ root, home: root, stateDir: join(base, 'state') })
+    try {
+      expect(await host.handle('fs/find-wiki-file', { root, name: 'Note.md' })).toEqual({
+        path: join(root, 'daily', 'Note.md'),
+      })
+      expect(await host.handle('fs/find-wiki-file', { root, name: 'Hidden.md' })).toEqual({
+        path: null,
+      })
+      await expect(
+        host.handle('fs/find-wiki-file', { root, name: '../escape.md' }),
+      ).rejects.toThrow('只能按文件名')
     } finally {
       host.dispose()
     }

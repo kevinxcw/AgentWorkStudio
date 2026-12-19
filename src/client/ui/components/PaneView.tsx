@@ -202,10 +202,10 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
       <div className="pane-body">
         {app.kind === 'files' && <FilesPane paneId={paneId} />}
         {app.kind === 'editor' && <EditorPane paneId={paneId} appId={app.id} />}
-        {app.kind === 'image' && <ImagePane appId={app.id} />}
+        {app.kind === 'image' && <ImagePane appId={app.id} paneId={paneId} />}
         {app.kind === 'document' && (
           <PaneErrorBoundary resetKey={app.filePath ?? app.id}>
-            <DocumentPane appId={app.id} />
+            <DocumentPane appId={app.id} paneId={paneId} />
           </PaneErrorBoundary>
         )}
         {app.kind === 'terminal' && <TerminalPane appId={app.id} paneId={paneId} />}

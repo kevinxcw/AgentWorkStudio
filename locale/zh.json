@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Work Studio",
-    "description": "把 DSH 右侧主区域切换为可平铺的工作台：真实会话和插件窗口自动放置，支持四向贴靠、统一新建窗口、每窗口独立目录、Markdown 行内实时预览与 LaTeX、PDF/Office/图片只读查看、CSV 编辑、全局编辑器设置、动态终端目录和过渡动画。"
+    "description": "把 DSH 右侧主区域切换为可平铺的工作台：真实会话和插件窗口自动放置，支持四向贴靠、统一新建窗口、窗口视图持久化、Markdown 行内实时预览与 LaTeX、双链/嵌入与 Mermaid、PDF/Office/图片查看与 Ctrl+滚轮缩放、CSV 编辑、全局编辑器设置、终端符号回退与滚动条和动态目录。"
   }
 }

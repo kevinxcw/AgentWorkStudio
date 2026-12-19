@@ -109,6 +109,14 @@ describe('read-only document reading', () => {
     await expect(documents.readPdfAsset('pdfjs/cmaps/not-there.bcmap')).rejects.toThrow()
   })
 
+  it('serves the locally installed Mermaid browser bundle for lazy loading', async () => {
+    const documents = new WorkbenchDocuments(new WorkbenchFiles(fixtures, fixtures))
+    const asset = await documents.readMermaidAsset()
+    expect(asset.contentType).toBe('text/javascript; charset=utf-8')
+    expect(asset.data.length).toBeGreaterThan(500_000)
+    expect(asset.data.toString('utf8')).toContain('mermaid:cdnCopy')
+  })
+
   it('opens a verified file with the platform default application and never a shell', async () => {
     expect(defaultAppCommand('/tmp/a b.pdf', 'darwin')).toEqual({
       command: '/usr/bin/open',

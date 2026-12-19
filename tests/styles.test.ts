@@ -14,4 +14,27 @@ describe('DSH typography compatibility', () => {
     expect(css).toContain('font-family: var(--aws-font);')
     expect(css).toContain('--aws-mono: var(--ds-font-family-code,')
   })
+
+  it('uses a contrasting DSH foreground for filled buttons and the mode switch', () => {
+    expect(css).toContain(
+      '--aws-accent-invert: var(--dsw-alias-label-primary-foreground, light-dark(#fff, #222));',
+    )
+    // DSH defines brand-primary-invert as the same neutral token as
+    // brand-primary, so it is fill-shaped, never text/thumb foreground.
+    expect(css).not.toContain('var(--dsw-alias-brand-primary-invert')
+  })
+
+  it('never hides the labels of primary topbar buttons at narrow widths', () => {
+    const narrow = /@media \(max-width: 1040px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    expect(narrow).not.toContain('window-add-button span')
+    expect(narrow).not.toContain('exit-workbench-button span')
+  })
+
+  it('styles a visible terminal scrollbar and viewer zoom HUD', () => {
+    expect(css).toContain('.aws-root .terminal-scrollbar {')
+    expect(css).toContain('.aws-root .terminal-scrollbar[hidden]')
+    expect(css).toContain('.aws-root .terminal-scrollbar-thumb')
+    expect(css).toContain('.aws-root .viewer-zoom-hud')
+    expect(css).toContain('--aws-sheet-zoom')
+  })
 })

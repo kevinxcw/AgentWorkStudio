@@ -1,6 +1,6 @@
 # Agent Work Studio 项目目标
 
-> 2026-12-19，0.7.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ 当前 0.7.0（行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
+> 2026-12-19，0.8.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ 当前 0.8.0（按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
 
 ## 一句话目标
 
@@ -27,14 +27,17 @@
 - **0.7.0 LaTeX**：本地 MathJax 支持 `$...$`/`$$...$$`，非活动就地渲染，编辑时上方悬浮预览随输入更新，不占布局、不抢焦点；错误留在预览框。代码围栏/行内代码/转义 `$` 不解析。
 - **0.7.0 只读文档**：PDF 本地 PDF.js；DOCX/PPTX 依赖本机 LibreOffice 转 PDF 后只读显示；XLSX 只读工作表网格；CSV/TSV 留在可编辑文本编辑器。文件窗口、图片、只读文档、编辑器均提供默认应用打开（直接到 Excel/Word 等编辑）按钮。无保存按钮/文本缓冲。
 - **0.7.0 编辑器设置**：全局字体/字号/行高/Tab/换行/行号；即时生效，不写文档、不产生 dirty。Markdown 三种模式与非 Markdown 编辑器共享基础字号。
-- **0.7.0 安全与边界**：Markdown 禁 raw HTML、危险链接和 MathJax 外部加载/URL；本地图片/公式/PDF 资源经 Host 只读接口；Office 转换只读原文件的临时副本。无 Obsidian 插件生态、Mermaid/双链/Callout/frontmatter；不是完整 Obsidian WYSIWYG，PDF 无文本层/搜索，XLSX 不处理样式/公式/图表。
+- **0.8.0 稳定性与窗口状态**：schema 7 增加 `paneUi`，文件树展开/滚动、编辑器选区/滚动/阅读滚动、PDF/Office/XLSX/图片缩放与滚动和工作表按 `paneId` 持久化，重挂载与重启恢复。主按钮使用 DSH 配对前景色，窄窗口不隐藏按钮文字。`$$` 公式编辑时以 CodeMirror line decoration 保持上次渲染的最小高度，源码超出时自然撑高，离开后重新测量。终端优先 Nerd Font Mono/CJK/emoji 回退，并提供可拖动 DOM 滚动条。
+- **0.8.0 链接与 Mermaid**：支持 Obsidian `[[双链]]`、别名、`#标题` 与 `![[图片/笔记嵌入]]`（嵌套最多 3 层防循环）。本地 Markdown 链接/双链优先在当前工作区已有同文件窗口聚焦，否则在来源旁新建分屏窗口；`#标题` 在当前文档跳转；不覆盖未保存编辑器。Mermaid 13 本地按需加载，在阅读与行内预览非活动块渲染（strict、禁 HTML labels/脚本/网络、错误保留源码）。
+- **0.8.0 查看器缩放**：仅 PDF/DOCX/PPTX、XLSX 和图片窗口响应 Ctrl+滚轮（阻止整页缩放），按窗口独立持久化；临时百分比 HUD，Ctrl+0 恢复。文本/Markdown/CSV 仍只受全局编辑器设置控制；终端与 Session 不缩放。终端只增强嵌入字体 glyph/符号和滚动条，不声称嵌入原生 Ghostty GUI。
+- **0.8.0 安全与边界**：Markdown 禁 raw HTML、危险链接和 MathJax 外部加载/URL；本地图片/公式/PDF/Mermaid 资源经 Host 只读接口；Office 转换只读原文件的临时副本。无 Obsidian 插件生态、Callout/frontmatter、库级重命名联动；不是完整 Obsidian WYSIWYG，PDF 无文本层/搜索，XLSX 不处理样式/公式/图表；Mermaid 只渲染围栏图表，不执行 click 回调。
 
 ## 必须保留
 
 - DSH 是会话/插件/技能/模型/审批唯一数据源；插件只管理布局、SessionReference、文档缓冲与真实视图宿主。
 - SessionReference 生命周期：app 存在时 retain；窗口关闭/工作区删才 release；拖移或关模式不 release；dispose 全 release。
 - 文件树每窗口独立根、懒加载/刷新、隐藏项过滤；文本编辑器未保存与 Cmd/Ctrl+S 共享绝对路径 buffer；Ghostty 真实 PTY、每终端起始/运行时 cwd、卸载 UI 不杀进程、回放 buffer。
-- 状态持久化与无害迁移：当前 schema6（document app + 全局 editorSettings）可启停、可恢复；schema1/2/3 合法状态保留旧数据并把旧相对路径转绝对，schema4/5 保留原布局/app/文档并补齐最新字段。临时 `expandedPaneId/focusedPaneId/terminalCwds` 不持久化；空 layout 合法；最后工作区不可删除。
+- 状态持久化与无害迁移：当前 schema7（schema6 的 document app + 全局 editorSettings + paneUi）可启停、可恢复；schema1/2/3 合法状态保留旧数据并把旧相对路径转绝对，schema4/5/6 保留原布局/app/文档并补齐最新字段。临时 `expandedPaneId/focusedPaneId/terminalCwds` 不持久化；空 layout 合法；最后工作区不可删除。
 - Host 同源 owner API：POST/header/JSON/8MB、fs/stat；文件窗口允许任意本机用户可读目录（由 OS 权限边界约束），保留空路径/类型/5MB/二进制拒绝；不再把旧 home 边界当安全边界。
 - 文档缓冲是唯一原文：Markdown 模式切换/编辑/阅读不存 HTML、不改未保存内容；CSV 仍是可编辑文档；图片/只读文档不进入 `documents`；本地资源只做视图数据，不写回用户文件。
 - 兼容边界：native bridge、conversation factory、SessionProvider、theme tokens 是当前 DSH `0.3.0-rc.4` 的版本适配，升级需复验。
@@ -104,6 +107,15 @@
 
 未交付/未验证项以 STATUS 为准。
 
+## 0.8.0 验收基线（已交付/已验证部分）
+
+1. 主按钮「创建窗口」「重试启动」文字可见；顶栏按钮在窄宽度不再隐藏文字。文件树展开目录跨窗口重挂载/整页 reload 保持，查看器/图片缩放与滚动写入 schema7 `paneUi` 并恢复。
+2. 单行高显示公式点击进入编辑后，后续锚点段落布局位置不变；源码自然高度超过上次渲染时允许撑高；离开后重新测量。源码仍是唯一文档数据。
+3. 行内预览点击 `[[Other#标题|别名]]` 在来源旁新分屏打开目标并定位标题/光标；重复目标复用已有窗口。`![[图片]]` 与 `![[笔记]]` 实际显示；Mermaid 13 流程图实际渲染。
+4. 图片 1:1 HUD/持久化、PDF 放大/适应宽度、XLSX Ctrl+wheel 缩放与 Ctrl+0 100% 均实机验证；文本/Markdown/编辑器/终端/Session 不响应 Ctrl+滚轮缩放。
+5. 终端 Nerd/Powerline/Box/CJK/emoji 脚本输出显示，DOM 滚动条随输出出现并可拖动到顶部，AX 值与画面相应变化。
+6. 自动测试 **14 文件 130/130**、typecheck/build/strict noUnused/diff/audit 通过；验证后恢复验证前用户状态（schema6→7 自动迁移），删除测试工作区与夹具。
+
 ## 后续方向
 
-在 0.7.0 上优先做真实 IME 组合态与长文档性能回归，把全文解析/decorations 重建改增量或按视口；随后可补 PDF 文本层/搜索、XLSX 样式/合并/列宽、按需拆 MathJax/PDF.js 包体。列表 bullet 的 Live Preview 细节、更多行内/脚注/表格交互可按反馈继续收敛，但不再退回整块源码/渲染切换。任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。
+在 0.8.0 上优先做真实 IME 组合态与长文档性能回归，把全文解析/decorations 重建改增量或按视口；随后可补 PDF 文本层/搜索、XLSX 样式/合并/列宽、按需拆 MathJax/PDF.js 包体。列表 bullet 的 Live Preview 细节、Callout/frontmatter/块引用等 Obsidian 扩展按反馈继续收敛；Mermaid click 交互在明确安全策略前保持禁用。终端仍是 Canvas 渲染，原生 Ghostty 嵌入不可行，可按需求评估把 TUI 链接/图形协议作为外部应用打开。任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。
