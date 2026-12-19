@@ -1,9 +1,9 @@
 {
   "name": "@local/agent-work-studio",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "A DeepSeek Harness plugin that turns the main area into a tiled workbench with real session and plugin views, auto-placement, four-way window snapping across workspaces, files, editing and terminals.",
+  "description": "A DeepSeek Harness plugin that turns the main area into a tiled workbench with real session/plugin views, per-window file roots and directories, a unified new-window dialog, four-way snapping and workspace menus.",
   "main": "./out/host/index.js",
   "exports": {
     ".": "./out/host/index.js",

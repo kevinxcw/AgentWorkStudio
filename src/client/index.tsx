@@ -6,7 +6,7 @@ import { WorkbenchPanel } from './ui/WorkbenchPanel'
 import { WorkbenchModeToggle } from './ui/components/WorkbenchModeToggle'
 import { SessionConversationView } from './ui/windows/SessionConversationView'
 
-export const inject = ['slots', 'layout', 'sessions', 'uiWorkspace']
+export const inject = ['slots', 'layout', 'sessions', 'uiWorkspace', 'workspaces']
 
 export function apply(ctx: any): void {
   const controller = new WorkbenchController(ctx)

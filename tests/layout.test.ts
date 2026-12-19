@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   chooseInsertionSlot,
   dockPaneNode,
+  largestPaneId,
   snapPreviewRect,
   snapZoneAtPoint,
   type ViewportRect,
@@ -109,5 +110,25 @@ describe('automatic Session placement', () => {
   it('contains no fixed pixel assumptions: returning a choice is guaranteed for any nonempty leaf tree', () => {
     const tiny: LayoutNode = { type: 'pane', paneId: 'tiny' }
     expect(chooseInsertionSlot(tiny)).not.toBeNull()
+  })
+
+  it('selects the largest leaf as the no-focus placement target', () => {
+    const tree: LayoutNode = {
+      type: 'split',
+      id: 'root',
+      direction: 'row',
+      ratio: 0.3,
+      first: { type: 'pane', paneId: 'small' },
+      second: {
+        type: 'split',
+        id: 'right',
+        direction: 'column',
+        ratio: 0.6,
+        first: { type: 'pane', paneId: 'largest' },
+        second: { type: 'pane', paneId: 'other' },
+      },
+    }
+    expect(largestPaneId(tree)).toBe('largest')
+    expect(largestPaneId(null)).toBeNull()
   })
 })

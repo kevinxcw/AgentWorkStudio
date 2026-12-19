@@ -1,0 +1,29 @@
+import type { AppKind, WorkbenchState } from '../../../shared/types'
+import { baseName } from './workbench'
+
+const KIND_LABEL: Record<AppKind, string> = {
+  files: '文件目录',
+  editor: '文本编辑器',
+  terminal: 'Ghostty 终端',
+  session: 'DSH 会话',
+  'dsh-page': 'DSH 页面',
+}
+
+/** Automatic title, before honouring a user-defined window rename. */
+export function automaticPaneTitle(state: WorkbenchState, paneId: string, sessions?: any): string {
+  const pane = state.panes[paneId]
+  const app = pane ? state.apps[pane.appId] : undefined
+  if (!app) return '窗口'
+  const override = app.customTitle?.trim()
+  if (override) return override
+  if (app.kind === 'session') {
+    const summary = sessions?.byId?.[app.sessionId ?? '']
+    const live = summary?.displayTitle ?? summary?.title
+    return typeof live === 'string' && live.trim() ? live.trim() : (app.title ?? 'DSH 会话')
+  }
+  if (app.kind === 'dsh-page') return app.title ?? 'DSH 页面'
+  if (app.kind === 'files') return '文件目录'
+  if (app.kind === 'editor') return app.filePath ? baseName(app.filePath) : KIND_LABEL.editor
+  return KIND_LABEL.terminal
+}
+

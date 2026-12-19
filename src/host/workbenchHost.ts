@@ -7,6 +7,7 @@ import type { WorkbenchBootstrap } from '../shared/types.js'
 
 export interface WorkbenchHostOptions {
   root: string
+  home?: string
   stateDir: string
   terminal?: Omit<TerminalManagerOptions, 'cwd'> & { cwd?: string }
 }
@@ -32,6 +33,7 @@ export function hostDefaultsFromEnvironment(
 /** Transport-neutral operations behind the plugin's same-origin HTTP route. */
 export class WorkbenchHost {
   readonly root: string
+  readonly home: string
   readonly stateDir: string
   readonly files: WorkbenchFiles
   readonly store: StateStore
@@ -39,17 +41,26 @@ export class WorkbenchHost {
 
   constructor(options: WorkbenchHostOptions) {
     this.root = resolve(options.root)
+    this.home = resolve(options.home ?? process.env.HOME ?? homedir())
     this.stateDir = resolve(options.stateDir)
-    this.files = new WorkbenchFiles(this.root)
+    this.files = new WorkbenchFiles(this.root, this.home)
     this.store = new StateStore(this.stateDir)
-    this.terminals = new TerminalManager({ ...options.terminal, cwd: options.terminal?.cwd ?? this.root })
+    this.terminals = new TerminalManager({
+      ...options.terminal,
+      cwd: options.terminal?.cwd ?? this.root,
+      home: options.terminal?.home ?? this.home,
+    })
   }
 
   async handle(route: string, input: unknown): Promise<unknown> {
     const body = record(input)
     switch (route) {
       case 'bootstrap': {
-        const response: WorkbenchBootstrap = { root: this.root, state: await this.store.load() }
+        const response: WorkbenchBootstrap = {
+          root: this.root,
+          home: this.home,
+          state: await this.store.load(),
+        }
         return response
       }
       case 'state/save':
@@ -61,6 +72,8 @@ export class WorkbenchHost {
         return this.files.readFile(body.path)
       case 'fs/write-file':
         return this.files.writeFile(body.path, body.content)
+      case 'fs/stat':
+        return this.files.statPath(body.path)
       case 'pty/start':
         return this.terminals.start(body)
       case 'pty/read':

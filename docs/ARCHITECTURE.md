@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-19。版本 `0.4.0`，DSH Desktop `0.3.0-rc.4`。
+更新：2026-12-19。版本 `0.5.0`，DSH Desktop `0.3.0-rc.4`。下面保留 0.4.0 的工作区/拖动基线，并在「0.5.0 窗口上下文与统一新建」补上本版结构。
 
 ## 总览
 
@@ -26,7 +26,7 @@ DSH Desktop / DSH Web Client
 │        └─ 拖动层：跟随标签、四向落点预览
 └─ Host
    ├─ /agent-work-studio/api：bootstrap / state/save / fs / pty
-   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 3）
+   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 4）
    └─ Python PTY bridge
 ```
 
@@ -90,6 +90,42 @@ DSH Desktop / DSH Web Client
 - `nativeBridge.ts` 仍是按当前 DSH 版本适配的 live main entry wrapper：模式关渲染 original props，模式开捕获真实组件/props 后由 `NativePageWindow` 渲染；dispose 只在 entry.component 仍等于 wrapper 时恢复。
 - `SessionWindow` 仍以 `SessionProvider(session=ref)` + `conversation.content(embedded)` 显示真实 DSH 对话；一个工作区现在可同时容纳多个 Session 窗口。
 
+## 0.5.0 窗口上下文与统一新建
+
+### 数据模型（schema 4）
+
+- `AppInstance` 增补：`fileRoot/showHidden`（每个 files 窗口独立）、`directory`（editor/terminal/Session 的目录上下文）、`customTitle`（窗口重命名；空白恢复自动标题）。`filePath` 与 `documents` 的键从旧 home 相对路径改成**绝对路径**。
+- 旧全局 `workspaceRoot` 保留用于 boot 的 root 一致性检查与 schema3→4 迁移，**不再是 UI 的默认根**。旧 schema 的 files/editor/terminal 的根/目录上下文初始化为旧 `workspaceRoot`，旧相对文档键迁移为绝对路径；schema 1/2/3 的布局和 pane/app id 不变。
+- UI 临时状态（不进持久化）：`focusedPaneId`（最近交互窗口，切工作区清空）、`expandedPaneId`、`terminalCwds`（Host 实时回传的 paneId→cwd）。`toPersistedState` 明确剔除三者；schema4 校验要求每个新 files 窗口带绝对 `fileRoot`+boolean `showHidden`，editor/terminal 带绝对 `directory`。
+- `src/shared/paths.ts` 是浏览器和 Host 共用的小型 POSIX 路径工具（`~` 展开、归一化、父目录、home 缩写）；Host 仍用真实 `fs.stat/readdir` 结果做存在性/类型校验，不把客户端字符串当授权。
+
+### 焦点与窗口元数据
+
+- 点击窗口任意区域会 `focusPane`；切换工作区清空焦点。没有焦点时，弹窗用 `largestPaneId(layout)` 选面积最大的窗口作位置目标，但目录默认值仍是 `$HOME`。有焦点时 `paneDirectory(state,paneId,sessions)` 规则：files→自己的 `fileRoot`；editor→`directory`（打开文件时更新成父目录）；terminal→`terminalCwds[paneId] ?? directory`；session→DSH summary `cwd` 再回退 `directory`；dsh-page 一般无目录，返回 undefined 不显示副标题。
+- 标题文字后的 `.pane-directory` 是半透明小字；`formatHomePath` 把 home 替换成 `~`，过长做中间截断，完整绝对路径放 `title`。
+- 左键点击标题在 `beginWindowDrag` 的 pointerup 且距离 `<5px` 时触发 `focusPane` + `toggleExpand`。真正拖动继续用原 5px 阈值和 window pointer 监听；右键 `button!==0` 不开拖拽，只由 `PaneView.onContextMenu` 打开 `ContextMenu`。标题栏原来的拆分下拉移除；移到新工作区/展开/关闭图标保留。
+- 标题右键菜单包含新建窗口…、重命名窗口（内联输入，Enter/失焦提交、Esc 取消、空名恢复）、展开/收起、移到新工作区、关闭。`requestClosePane` 统一处理未保存编辑器确认/终端 kill 和 150ms 淡出延迟，再派发 reducer `closePane`。
+
+### 统一新建弹窗
+
+- `WorkbenchPanel` 顶部只保留一个 `new-window-button`；`openNewWindowDialog(explicitAnchor?)` 在打开时捕获：active 工作区、位置目标（显式右键窗口 > 焦点窗口 > 最大窗口）、默认目录（显式/焦点窗口上下文 > `$HOME`）。`NewWindowDialog` 左栏五种类型，右栏该类型字段和 3×3 方位按钮（上/右/下/左围绕当前目标名称）；空工作区隐藏方位并 `{targetPaneId:null, zone:'fill'}`。
+- reducer 的 `createWindow {spec, placement}` 支持 files/editor/terminal/session/dsh-page；`appSpecIsWellFormed` 只接受绝对路径/非空 id。`createAppInPage` 在空区放唯一叶子；有显式 placement 时用 `dockPaneNode(target, zone, incoming)`（新窗口占所选半边，目标缩另一半）；否则沿用 `chooseInsertionSlot` 自动评分。新建后 `focusedPaneId = 新 paneId`；terminal 同时写入运行时 `terminalCwds`，editor 带 `filePath` 时初始化文档缓冲。
+- 弹窗字段：files=根目录+显示隐藏；editor=空白文档（默认目录）或打开已有文件（内置 `FileChooserDialog` 用 `fs/stat`+`fs/list-dir` 浏览，从默认目录开始）；terminal=起始目录；Session=已有筛选列表或新建模式（工作目录）；DSH 页面=当前 sidebar.panellist 注册项，已打开显示「已打开」。所有字段仅是初始值，例如选 `~/data` 不改变任何原窗口/工作区。
+- Session 新建不自己造会话：`WorkbenchController.createNativeSession(directory)` 调 `ctx.workspaces.create({path})`（对已有目录幂等）再 `ctx.uiWorkspace.connectWorkspace(workspaceId)`，得到 DSH 的 blank Session；窗口用正常 `SessionProvider` 渲染原生新会话界面，不发送消息。已有 Session / DSH 页面仍全局按 id 去重：`createWindow` 遇到已打开时只 `focusExistingApp`，不套用新 placement。
+- 未访问过的 DSH 原生页面没有 live capture：`openNativePageWindow` 记录 `pendingNativeOpen`（含 placement），短暂 `layout.selectPanel(panelId)` 让 bridge 捕获真实 props；bridge effect 调 `openNativeFromMain` 时消费 pending placement 并用 `dockPaneNode` 建窗口，随后选回 `PANEL_KEY`；1.8s 超时回退。已有 capture 时直接 reducer，已打开未捕获时也可这样重捕。
+- `listNativePages()` 从 `sidebar.panellist` 注册项取 id/title/order（排除 conversation 和自身），所以本地弹窗可列出原未打开的「分屏视图/自动化任务」等页面，而不是只列历史 capture。
+
+### 文件根、隐藏项和动态终端 cwd
+
+- `WorkbenchFiles` 改为接受绝对路径或 `~`（相对输入仍以构造时 root 作兼容 fallback），允许旧 home 之外的目录；`listDir` 返回绝对 `FileEntry.path`，新增 `statPath`/route `fs/stat`。读写不再做 home 边界检查（由 OS 同用户权限限制）；5 MB 文本上限、二进制嗅探、目录/普通文件校验保留。Client `WorkbenchPanel` 不把目录/文件选择器结果写回其他窗口，所有路径在 reducer 中以绝对字符串保存。
+- `FilesPane` 的 `.files-root-button` 点开内联路径表单：输入/父目录相对/系统目录选择器（`controller.pickDirectory`→DSH `uiWorkspace.pickDirectory`），校验 `fs/stat` 是目录后派发 `setFilesRoot`；列表 state 以绝对路径为键。列表任意位置右键打开只含可勾选「显示隐藏文件」的菜单，`setFilesShowHidden` 只改该 pane 的 app；渲染时按 `entry.hidden` 过滤并立即更新。
+- `TerminalManager` 每个 PTY 会话记录 `cwd`；`pty/start` 请求新增 `cwd`，新 shell 校验并 `chdir` 到该目录，已有同 pane 会话重连时保留自己的真实 cwd。`resources/pty_bridge.py` 新增 `cwd` 帧：后台线程每约 0.7s 用 `lsof -F0`（macOS）或 `/proc/<pid>/cwd`（Linux）读本地 shell 进程目录，不改 shell rc/Prompt、不注入命令；Host 更新 session.cwd，`pty/read` 返回 `cwd`，`TerminalPane` 派发 `setTerminalCwd`。读不到/退出时用最后已知/起始目录；SSH 远端目录和子进程内部 `cd` 不会反映。
+
+### 工作区菜单与动画
+
+- 工作区 tab 的 `onContextMenu` 只显示三项：新建工作区(`addPage`)、重命名(内联 input，Enter/blur 提交，Esc 取消，不允许空名/上限40)、关闭(`deletePage`，最后一个禁用，仍走脏文档确认+PTY kill)。没有关闭其他/复制。双击 tab 也进入同一内联重命名；「新工作区」按钮保留。
+- `PageSurface` 使用 `useLayoutEffect` 量每个 `.pane-slot` 的 `getBoundingClientRect`，布局/展开状态改变时做 FLIP：已有窗口从旧矩形 `translate+scale` 到新矩形，新窗口淡入/轻微 scale；`takeLayoutOrigin(paneId)` 从拖拽 pointerup 的 preview 矩形提供起始运动原点。窗口关闭先 `is-closing` 150ms 淡出，再删结构，FLIP 让邻窗平滑补位；`split` 分隔线拖动期间 (`body.is-resizing-split`) 不做 FLIP，避免延迟。`prefers-reduced-motion` 跳过 JS 动画并 CSS 关闭过渡；不改变布局/状态逻辑。
+
 ## 视觉、主题与字体
 
 颜色编码保持 0.3.0：`.aws-root` / `.aws-mode-toggle` 下的 `--dsw-alias-*`、`--dsw-specific-sidebar-*`、`--dsh-*` token；CodeMirror `HighlightStyle` 与 Ghostty `ITheme` 由当前 token 派生；主题 snapshot 变化重建 emulator，Host PTY 保留。Ghostty 初始可见的 FitAddon 50 ms guard 仍由 70 ms 后二次 fit 处理，启动 transient 失败仍保留最多 8 次退避和手动重试。
@@ -101,32 +137,34 @@ DSH Desktop / DSH Web Client
 - `.aws-root` 的字体族来自 DSH 已解析的 `--aws-font: var(--dsw-font-family, …)`（以及 `--ds-font-family-code`），内容字号仍是 `--dsh-content-font-size`，与原生页面同源，不再自己拼一套字体回退。
 - `tests/styles.test.ts` 防止以后把高特异性通用按钮 reset 加回来。
 
-## 状态 schema 3 与迁移
+## 状态 schema 4 与旧版本迁移
 
 ```ts
 WorkbenchState {
-  schemaVersion: 3
+  schemaVersion: 4
   workspaceRoot: string
   modeEnabled: boolean
   pages: WorkPage[]          // 工作区；layout: LayoutNode | null
   activePageId: string
-  panes/apps/documents       // 与 schema 2 同形
-  expandedPaneId             // 仅内存，不持久化
+  panes/apps/documents       // apps 增 fileRoot/showHidden/directory/customTitle；路径绝对
+  expandedPaneId             // 仅内存
+  focusedPaneId              // 仅内存
+  terminalCwds               // 仅内存
 }
 ```
 
-- `isValidPersistedState` 要求 schema 3、boolean modeEnabled、至少一个工作区，允许 `layout:null`，其余校验与 schema2一致。
-- `migratePersistedState` 接受合法 schema 1（补 mode=false）和 schema 2（保留 boolean mode），把两者无损升为 schema 3；schema2 的非法 mode 值会被拒绝。Host `StateStore.load` 和 controller boot 都走迁移，保存只接受 schema3。
-- 0.3.0 的合法状态（包括用户已有的多标签状态）升级后页、panes、apps、documents 原样保留；用户下次交互时由 controller 的防抖保存写成 schema3。
-- `toPersistedState` 继续剔除 `expandedPaneId`。root 不匹配时沿用丢弃/新建策略；旧 Electron 状态不导入。
+- 0.5.0 当前为 schema 4；当前 validator 在 schema3 基础上要求 files app 的 `fileRoot`/`showHidden`、editor/terminal 的 `directory`，editor 的 `filePath`/documents 键为绝对路径。`AppInstance.customTitle` 为可选。
+- `migratePersistedState` 接受合法 schema 1（无 mode 或补 false；若带非法 mode 则拒绝）、schema 2/3（保留 boolean mode），把三者无损升为 schema 4；schema2 的非法 mode 值会被拒绝。Host `StateStore.load` 和 controller boot 都走迁移，保存只接受 schema4。
+- schema3 迁移把旧相对 editor.filePath/documents 键转成 `resolve(workspaceRoot, path)` 的绝对路径，给 files/editor/terminal 各窗口补自己的 `fileRoot/showHidden/directory`，保留 pages/layout/panes/apps id 和文本内容；0.3.0 多标签状态同样保留。
+- `toPersistedState` 剔除 `expandedPaneId`、`focusedPaneId`、`terminalCwds`。root 不匹配时沿用丢弃/新建策略；旧 Electron 状态不导入。
 
 ## Host 与包
 
-Host 仍只有同一同源 owner API（POST、请求头、JSON、8 MB、文件 home 边界、PTY 管理），本版没有增加权限或 RPC。`package.json` 版本 **0.4.0**；Vite 输出约 1.95 MB 的 Client bundle，React 由 DSH 提供，Ghostty wasm 内联。`@lezer/highlight` 直接依赖，未再使用 one-dark。
+Host 仍是同一同源 owner API（POST、请求头、JSON、8 MB、PTY/文件操作）；本版新增 `fs/stat`、bootstrap 中的 `home`、PTY cwd 请求/回传，无新增权限或 RPC。`package.json` 版本 **0.5.0**；Vite 输出约 2.0 MB 的 Client bundle，React 由 DSH 提供，Ghostty wasm 内联。
 
 ## 测试、真实验证与风险
 
-- 自动化 **7 个文件 64 项**：`workbench.test.ts` 30（自动放置、空工作区、去重、四向移动、同页重排、移动源码/文档保留、schema 迁移/校验）、`layout.test.ts` 18（点击几何、预览矩形、四向 dock、候选评分）、`controller.test.ts` 3、`host.test.ts` 5、`files.test.ts` 5、`terminals.test.ts` 1、`styles.test.ts` 2（低特异性 reset / 字体 token）。
-- 真实验证见 STATUS：DSH Desktop 0.3.0-rc.4 上实际创建空白工作区、点击两个真实 Session 自动同区堆叠、重复点击只切回原工作区、跨标签拖动并出现右侧预览后落在编辑器右半、反向拖回并按上半区落点、以及「在新工作区打开」按钮。
-- 剩余风险：live main entry 捕获 / `conversation.content(embedded)` / SessionProvider / theme tokens 仍是随 DSH 升级变化的版本适配接口；未做整机冷重启、多平台验证。跨工作区移动不是保活 React 实例，只保证持久数据/会话/PTY 保留。
+- 自动化 **8 个文件 78 项**：`workbench.test.ts`（含窗口设置/焦点/目录上下文、`createWindow` 四向与空区、Session/native 去重、schema1/2/3→4 迁移）、`layout.test.ts`（加 `largestPaneId`）、`controller.test.ts`（加 `pickDirectory`/`createNativeSession`/未捕获 native page）、`host.test.ts`、`files.test.ts`（任意绝对根/~/stat）、`terminals.test.ts`（per-terminal cwd/协议 cwd 帧）、`paths.test.ts`、`styles.test.ts`。
+- 真实验证见 STATUS：DSH Desktop 0.3.0-rc.4 上实际验证了 0.5.0 的文件根切换/隐藏项/两个文件窗口独立设置、标题右键菜单与左键展开、内联重命名、统一弹窗、终端动态 cwd、Session/DSH页面新建与工作区右键菜单；测试后恢复原3工作区。
+- 剩余风险：live main entry 捕获 / `conversation.content(embedded)` / SessionProvider / theme tokens 仍是随 DSH 升级变化的版本适配接口；未做冷重启、多平台验证。跨工作区移动不是保活 React 实例，只保证持久数据/会话/PTY 保留。`lsof` cwd 轮询依赖本地 shell 进程（macOS），SSH 远端/子进程内部 chdir 不覆盖；新窗口切换未捕获 native page 时有短暂 main 面板切换。
 - 仍然没有操作系统级窗口；所有工作区、预览和窗口都在 DSH 右侧主区域内。

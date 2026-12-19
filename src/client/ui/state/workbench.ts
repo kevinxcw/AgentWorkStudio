@@ -4,13 +4,16 @@ import {
   type DocumentState,
   type LayoutNode,
   type LocalAppKind,
+  type NewWindowSpec,
   type WorkPage,
   type Pane,
   type PersistedWorkbenchState,
   type SnapZone,
   type SplitDirection,
   type WorkbenchState,
+  type WindowPlacement,
 } from '../../../shared/types'
+import { parentDirectory } from '../../../shared/paths'
 import { newId } from './ids'
 import {
   chooseInsertionSlot,
@@ -42,26 +45,29 @@ function split(
   return { type: 'split', id: newId('split'), direction, ratio, first, second }
 }
 
-function makePane(store: Store, kind: LocalAppKind, filePath?: string): string {
+function makePane(
+  store: Store,
+  kind: LocalAppKind,
+  extra: Partial<AppInstance> = {},
+): string {
   const appId = newId('app')
   const paneId = newId('pane')
-  store.apps[appId] = { id: appId, kind, ...(filePath ? { filePath } : {}) }
+  store.apps[appId] = { id: appId, kind, ...extra }
   store.panes[paneId] = { id: paneId, appId }
   return paneId
 }
 
 /**
- * Seed layout. Each page owns its pane arrangement, while files, document
- * buffers and the user-level root live once at the WorkbenchState level and
- * are shared by every page.
+ * Seed layout. Each page owns its pane arrangement. Each local window owns its
+ * directory context; documents remain shared workbench buffers.
  */
 export function createInitialState(workspaceRoot: string): WorkbenchState {
   const store: Store = { panes: {}, apps: {} }
   const pages: Page[] = []
 
-  const homeFiles = makePane(store, 'files')
-  const homeEditor = makePane(store, 'editor')
-  const homeTerminal = makePane(store, 'terminal')
+  const homeFiles = makePane(store, 'files', { fileRoot: workspaceRoot, showHidden: false })
+  const homeEditor = makePane(store, 'editor', { directory: workspaceRoot })
+  const homeTerminal = makePane(store, 'terminal', { directory: workspaceRoot })
   pages.push({
     id: newId('page'),
     name: '主页',
@@ -82,6 +88,8 @@ export function createInitialState(workspaceRoot: string): WorkbenchState {
     ...store,
     documents: {},
     expandedPaneId: null,
+    focusedPaneId: null,
+    terminalCwds: {},
   }
 }
 
@@ -92,6 +100,38 @@ export function isDocumentDirty(document: DocumentState): boolean {
 export function baseName(path: string): string {
   const bits = path.replace(/\/+$/, '').split('/')
   return bits[bits.length - 1] || path
+}
+
+/**
+ * The directory a window contributes to its title subtitle and to new-window
+ * defaults. Unknown/not-yet-reported directories return undefined; the caller
+ * uses the home directory when there is no focus context.
+ */
+export function paneDirectory(
+  state: WorkbenchState,
+  paneId: string | null | undefined,
+  sessions?: any,
+): string | undefined {
+  if (!paneId) return undefined
+  const pane = state.panes[paneId]
+  const app = pane ? state.apps[pane.appId] : undefined
+  if (!app) return undefined
+  const absolute = (value: unknown): string | undefined =>
+    typeof value === 'string' && value.startsWith('/') ? value : undefined
+  if (app.kind === 'files') return absolute(app.fileRoot) ?? absolute(state.workspaceRoot)
+  if (app.kind === 'editor') {
+    return absolute(app.directory)
+      ?? (app.filePath ? absolute(parentDirectory(app.filePath)) : undefined)
+      ?? absolute(state.workspaceRoot)
+  }
+  if (app.kind === 'terminal') {
+    return absolute(state.terminalCwds[paneId]) ?? absolute(app.directory) ?? absolute(state.workspaceRoot)
+  }
+  if (app.kind === 'session') {
+    const summary = sessions?.byId?.[app.sessionId ?? '']
+    return absolute(summary?.cwd) ?? absolute(app.directory)
+  }
+  return undefined
 }
 
 function addDocumentIfNeeded(
@@ -125,8 +165,9 @@ export type WorkbenchAction =
   | { type: 'setModeEnabled'; enabled: boolean }
   | { type: 'addPage' }
   | { type: 'addLocalWindow'; kind: LocalAppKind; pageId?: string }
-  | { type: 'openSessionWindow'; sessionId: string; title?: string }
-  | { type: 'openNativeWindow'; panelId: string; title: string }
+  | { type: 'createWindow'; spec: NewWindowSpec; placement?: WindowPlacement }
+  | { type: 'openSessionWindow'; sessionId: string; title?: string; placement?: WindowPlacement }
+  | { type: 'openNativeWindow'; panelId: string; title: string; placement?: WindowPlacement }
   | {
       type: 'movePane'
       paneId: string
@@ -137,6 +178,11 @@ export type WorkbenchAction =
   | { type: 'movePaneToNewWorkspace'; paneId: string; name?: string }
   | { type: 'renamePage'; pageId: string; name: string }
   | { type: 'deletePage'; pageId: string }
+  | { type: 'focusPane'; paneId: string }
+  | { type: 'renameWindow'; paneId: string; title: string }
+  | { type: 'setFilesRoot'; paneId: string; root: string }
+  | { type: 'setFilesShowHidden'; paneId: string; showHidden: boolean }
+  | { type: 'setTerminalCwd'; paneId: string; cwd: string }
   | { type: 'toggleExpand'; paneId: string }
   | { type: 'collapseExpanded' }
   | {
@@ -165,18 +211,24 @@ function splitWithNewApp(
 ): WorkbenchState {
   const page = pageContainingPane(state, targetPaneId)
   if (!page || !page.layout) return state
-  const appId = newId('app')
-  const paneId = newId('pane')
-  const app: AppInstance = { id: appId, kind, ...(filePath ? { filePath } : {}) }
-  const pane: Pane = { id: paneId, appId }
-  const layout = splitPaneNode(page.layout, targetPaneId, direction, paneId, newId('split'))
-  if (!layout) return state
-  return {
-    ...replacePage(state, { ...page, layout }),
-    apps: { ...state.apps, [app.id]: app },
-    panes: { ...state.panes, [pane.id]: pane },
-    documents: filePath ? addDocumentIfNeeded(state.documents, filePath) : state.documents,
+  if (kind === 'files') {
+    return createAppInPage(state, page, appFromSpec({
+      kind: 'files',
+      fileRoot: state.workspaceRoot,
+      showHidden: false,
+    }), { targetPaneId, zone: direction === 'row' ? 'right' : 'bottom' })
   }
+  if (kind === 'editor') {
+    return createAppInPage(state, page, appFromSpec({
+      kind: 'editor',
+      directory: filePath ? parentDirectory(filePath) : state.workspaceRoot,
+      filePath,
+    }), { targetPaneId, zone: direction === 'row' ? 'right' : 'bottom' })
+  }
+  return createAppInPage(state, page, appFromSpec({
+    kind: 'terminal',
+    directory: state.workspaceRoot,
+  }), { targetPaneId, zone: direction === 'row' ? 'right' : 'bottom' })
 }
 
 interface AppLocation {
@@ -203,28 +255,111 @@ function layoutAcceptingNewPane(layout: LayoutNode | null, paneId: string): Layo
   return dockPaneNode(layout, choice.targetPaneId, choice.zone, paneId, newId('split')) ?? leaf(paneId)
 }
 
+function isAbsoluteFileSystemPath(value: string | undefined): value is string {
+  return typeof value === 'string' && value.startsWith('/') && !value.includes('\0')
+}
+
+function appFromSpec(spec: NewWindowSpec): AppInstance {
+  const id = newId('app')
+  if (spec.kind === 'files') {
+    return { id, kind: 'files', fileRoot: spec.fileRoot, showHidden: spec.showHidden === true }
+  }
+  if (spec.kind === 'editor') {
+    return {
+      id,
+      kind: 'editor',
+      directory: spec.directory,
+      ...(spec.filePath ? { filePath: spec.filePath } : {}),
+    }
+  }
+  if (spec.kind === 'terminal') return { id, kind: 'terminal', directory: spec.directory }
+  if (spec.kind === 'session') {
+    return {
+      id,
+      kind: 'session',
+      sessionId: spec.sessionId,
+      title: spec.title?.trim() || '会话',
+      ...(spec.directory ? { directory: spec.directory } : {}),
+    }
+  }
+  return { id, kind: 'dsh-page', panelId: spec.panelId, title: spec.title.trim() || 'DSH 页面' }
+}
+
+function appSpecIsWellFormed(spec: NewWindowSpec): boolean {
+  if (spec.kind === 'files') return isAbsoluteFileSystemPath(spec.fileRoot)
+  if (spec.kind === 'editor') {
+    return isAbsoluteFileSystemPath(spec.directory)
+      && (spec.filePath === undefined || isAbsoluteFileSystemPath(spec.filePath))
+  }
+  if (spec.kind === 'terminal') return isAbsoluteFileSystemPath(spec.directory)
+  if (spec.kind === 'session') {
+    return spec.sessionId.length > 0
+      && (spec.directory === undefined || isAbsoluteFileSystemPath(spec.directory))
+  }
+  return spec.panelId.length > 0
+}
+
 /**
  * Open a new window as a tiled sibling in the supplied workspace. Empty
- * workspaces are filled; otherwise the geometric placement heuristic chooses
- * one of the existing windows and splits it on a comfortable edge.
+ * workspaces are filled. With an explicit placement the incoming window takes
+ * the requested half of a target; without one the geometric heuristic chooses
+ * a comfortable edge.
  */
-function insertNewApp(state: WorkbenchState, page: Page, app: AppInstance): WorkbenchState {
+function createAppInPage(
+  state: WorkbenchState,
+  page: Page,
+  app: AppInstance,
+  placement?: WindowPlacement,
+): WorkbenchState {
   const paneId = newId('pane')
   const pane: Pane = { id: paneId, appId: app.id }
-  const layout = layoutAcceptingNewPane(page.layout, paneId)
+  let layout: LayoutNode | null
+  if (page.layout === null) {
+    layout = leaf(paneId)
+  } else if (!placement) {
+    layout = layoutAcceptingNewPane(page.layout, paneId)
+  } else {
+    if (placement.zone === 'fill' || !placement.targetPaneId) return state
+    layout = dockPaneNode(
+      page.layout,
+      placement.targetPaneId,
+      placement.zone,
+      paneId,
+      newId('split'),
+    )
+    if (!layout) return state
+  }
+  const terminalCwds = app.kind === 'terminal' && app.directory
+    ? { ...state.terminalCwds, [paneId]: app.directory }
+    : state.terminalCwds
   return {
     ...state,
     pages: state.pages.map((candidate) => (candidate.id === page.id ? { ...candidate, layout } : candidate)),
     panes: { ...state.panes, [pane.id]: pane },
     apps: { ...state.apps, [app.id]: app },
+    documents: app.kind === 'editor' && app.filePath
+      ? addDocumentIfNeeded(state.documents, app.filePath)
+      : state.documents,
+    terminalCwds,
     activePageId: page.id,
     expandedPaneId: null,
+    focusedPaneId: paneId,
   }
 }
 
-function focusPage(state: WorkbenchState, pageId: string): WorkbenchState {
-  if (state.activePageId === pageId) return state
-  return { ...state, activePageId: pageId, expandedPaneId: null }
+function insertNewApp(state: WorkbenchState, page: Page, app: AppInstance): WorkbenchState {
+  return createAppInPage(state, page, app)
+}
+
+function focusExistingApp(state: WorkbenchState, existing: AppLocation): WorkbenchState {
+  const pageChanged = state.activePageId !== existing.page.id
+  if (!pageChanged && state.focusedPaneId === existing.paneId) return state
+  return {
+    ...state,
+    activePageId: existing.page.id,
+    focusedPaneId: existing.paneId,
+    expandedPaneId: pageChanged ? null : state.expandedPaneId,
+  }
 }
 
 /**
@@ -240,7 +375,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
     case 'setActivePage': {
       if (action.pageId === state.activePageId) return state
       if (!state.pages.some((page) => page.id === action.pageId)) return state
-      return { ...state, activePageId: action.pageId, expandedPaneId: null }
+      return { ...state, activePageId: action.pageId, focusedPaneId: null, expandedPaneId: null }
     }
 
     case 'setModeEnabled':
@@ -252,7 +387,13 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         name: `工作区 ${state.pages.length + 1}`,
         layout: null,
       }
-      return { ...state, pages: [...state.pages, page], activePageId: page.id, expandedPaneId: null }
+      return {
+        ...state,
+        pages: [...state.pages, page],
+        activePageId: page.id,
+        focusedPaneId: null,
+        expandedPaneId: null,
+      }
     }
 
     case 'addLocalWindow': {
@@ -260,30 +401,51 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         ? state.pages.find((candidate) => candidate.id === action.pageId)
         : state.pages.find((candidate) => candidate.id === state.activePageId)
       if (!page || !['files', 'editor', 'terminal'].includes(action.kind)) return state
-      const app: AppInstance = { id: newId('app'), kind: action.kind }
+      const app = appFromSpec(
+        action.kind === 'files'
+          ? { kind: 'files', fileRoot: state.workspaceRoot, showHidden: false }
+          : { kind: action.kind, directory: state.workspaceRoot },
+      )
       return insertNewApp(state, page, app)
+    }
+
+    case 'createWindow': {
+      const spec = action.spec
+      if (!appSpecIsWellFormed(spec)) return state
+      if (spec.kind === 'session') {
+        const existing = locateApp(
+          state,
+          (app) => app.kind === 'session' && app.sessionId === spec.sessionId,
+        )
+        if (existing) return focusExistingApp(state, existing)
+      }
+      if (spec.kind === 'dsh-page') {
+        const existing = locateApp(
+          state,
+          (app) => app.kind === 'dsh-page' && app.panelId === spec.panelId,
+        )
+        if (existing) return focusExistingApp(state, existing)
+      }
+      const page = state.pages.find((candidate) => candidate.id === state.activePageId) ?? state.pages[0]
+      return createAppInPage(state, page, appFromSpec(spec), action.placement)
     }
 
     case 'openSessionWindow': {
       const existing = locateApp(state, (app) => app.kind === 'session' && app.sessionId === action.sessionId)
-      if (existing) {
-        return focusPage(state, existing.page.id)
-      }
+      if (existing) return focusExistingApp(state, existing)
       const title = action.title?.trim() || '会话'
       const page = state.pages.find((candidate) => candidate.id === state.activePageId) ?? state.pages[0]
       const app: AppInstance = { id: newId('app'), kind: 'session', sessionId: action.sessionId, title }
-      return insertNewApp(state, page, app)
+      return createAppInPage(state, page, app, action.placement)
     }
 
     case 'openNativeWindow': {
       const existing = locateApp(state, (app) => app.kind === 'dsh-page' && app.panelId === action.panelId)
-      if (existing) {
-        return focusPage(state, existing.page.id)
-      }
+      if (existing) return focusExistingApp(state, existing)
       const title = action.title.trim() || 'DSH 页面'
       const page = state.pages.find((candidate) => candidate.id === state.activePageId) ?? state.pages[0]
       const app: AppInstance = { id: newId('app'), kind: 'dsh-page', panelId: action.panelId, title }
-      return insertNewApp(state, page, app)
+      return createAppInPage(state, page, app, action.placement)
     }
 
     case 'movePane': {
@@ -325,7 +487,13 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
               if (page.id === targetPage.id) return { ...page, layout: targetLayout }
               return page
             })
-      return { ...state, pages, activePageId: targetPage.id, expandedPaneId: null }
+      return {
+        ...state,
+        pages,
+        activePageId: targetPage.id,
+        focusedPaneId: action.paneId,
+        expandedPaneId: null,
+      }
     }
 
     case 'movePaneToNewWorkspace': {
@@ -346,6 +514,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
           page,
         ],
         activePageId: page.id,
+        focusedPaneId: action.paneId,
         expandedPaneId: null,
       }
     }
@@ -353,9 +522,52 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
     case 'renamePage': {
       const name = action.name.trim().slice(0, 40)
       if (!name) return state
+      if (state.pages.find((page) => page.id === action.pageId)?.name === name) return state
       return {
         ...state,
         pages: state.pages.map((page) => (page.id === action.pageId ? { ...page, name } : page)),
+      }
+    }
+
+    case 'focusPane': {
+      if (state.focusedPaneId === action.paneId || !state.panes[action.paneId]) return state
+      if (pageContainingPane(state, action.paneId)?.id !== state.activePageId) return state
+      return { ...state, focusedPaneId: action.paneId }
+    }
+
+    case 'renameWindow': {
+      const pane = state.panes[action.paneId]
+      const app = pane ? state.apps[pane.appId] : undefined
+      if (!app) return state
+      const title = action.title.trim().slice(0, 40)
+      const { customTitle: _previous, ...plain } = app
+      const next = title ? { ...plain, customTitle: title } : plain
+      return { ...state, apps: { ...state.apps, [app.id]: next } }
+    }
+
+    case 'setFilesRoot': {
+      if (!action.root.startsWith('/') || action.root.includes('\0')) return state
+      const pane = state.panes[action.paneId]
+      const app = pane ? state.apps[pane.appId] : undefined
+      if (!app || app.kind !== 'files' || app.fileRoot === action.root) return state
+      return { ...state, apps: { ...state.apps, [app.id]: { ...app, fileRoot: action.root } } }
+    }
+
+    case 'setFilesShowHidden': {
+      const pane = state.panes[action.paneId]
+      const app = pane ? state.apps[pane.appId] : undefined
+      if (!app || app.kind !== 'files' || app.showHidden === action.showHidden) return state
+      return { ...state, apps: { ...state.apps, [app.id]: { ...app, showHidden: action.showHidden } } }
+    }
+
+    case 'setTerminalCwd': {
+      if (!action.cwd.startsWith('/') || action.cwd.includes('\0')) return state
+      const pane = state.panes[action.paneId]
+      const app = pane ? state.apps[pane.appId] : undefined
+      if (!app || app.kind !== 'terminal' || state.terminalCwds[action.paneId] === action.cwd) return state
+      return {
+        ...state,
+        terminalCwds: { ...state.terminalCwds, [action.paneId]: action.cwd },
       }
     }
 
@@ -376,13 +588,22 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         Object.entries(state.documents).filter(([path]) => usedPaths.has(path)),
       )
       const pages = state.pages.filter((candidate) => candidate.id !== action.pageId)
+      const terminalCwds = Object.fromEntries(
+        Object.entries(state.terminalCwds).filter(([paneId]) => !removedPaneIds.has(paneId)),
+      )
+      const activeRemoved = state.activePageId === action.pageId
       return {
         ...state,
         pages,
         panes,
         apps,
         documents,
-        activePageId: state.activePageId === action.pageId ? pages[0].id : state.activePageId,
+        terminalCwds,
+        activePageId: activeRemoved ? pages[0].id : state.activePageId,
+        focusedPaneId:
+          activeRemoved || (state.focusedPaneId && removedPaneIds.has(state.focusedPaneId))
+            ? null
+            : state.focusedPaneId,
         expandedPaneId:
           state.expandedPaneId && removedPaneIds.has(state.expandedPaneId) ? null : state.expandedPaneId,
       }
@@ -393,6 +614,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       return {
         ...state,
         expandedPaneId: state.expandedPaneId === action.paneId ? null : action.paneId,
+        focusedPaneId: action.paneId,
       }
     }
 
@@ -420,12 +642,16 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       const documents = Object.fromEntries(
         Object.entries(state.documents).filter(([path]) => stillUsedPaths.has(path)),
       )
+      const terminalCwds = { ...state.terminalCwds }
+      delete terminalCwds[action.paneId]
       return {
         ...state,
         ...replacePage(state, { ...page, layout }),
         panes,
         apps,
         documents,
+        terminalCwds,
+        focusedPaneId: state.focusedPaneId === action.paneId ? null : state.focusedPaneId,
         expandedPaneId: state.expandedPaneId === action.paneId ? null : state.expandedPaneId,
       }
     }
@@ -446,10 +672,15 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       const pane = state.panes[action.paneId]
       const app = pane ? state.apps[pane.appId] : undefined
       if (!app || app.kind !== 'editor') return state
+      if (!action.path.startsWith('/') || action.path.includes('\0')) return state
       return {
         ...state,
-        apps: { ...state.apps, [app.id]: { ...app, filePath: action.path } },
+        apps: {
+          ...state.apps,
+          [app.id]: { ...app, filePath: action.path, directory: parentDirectory(action.path) },
+        },
         documents: addDocumentIfNeeded(state.documents, action.path),
+        focusedPaneId: action.paneId,
       }
     }
 
@@ -460,15 +691,21 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         .map((paneId) => ({ paneId, pane: state.panes[paneId] }))
         .find(({ pane }) => pane && state.apps[pane.appId]?.kind === 'editor')
       if (target) {
-        return workbenchReducer(state, {
+        const opened = workbenchReducer(state, {
           type: 'openFile',
           paneId: target.paneId,
           path: action.path,
         })
+        return opened === state ? state : { ...opened, focusedPaneId: target.paneId }
       }
       const appId = newId('app')
       const paneId = newId('pane')
-      const app: AppInstance = { id: appId, kind: 'editor', filePath: action.path }
+      const app: AppInstance = {
+        id: appId,
+        kind: 'editor',
+        filePath: action.path,
+        directory: parentDirectory(action.path),
+      }
       const pane: Pane = { id: paneId, appId }
       const layout = splitPaneNode(page.layout, action.fromPaneId, 'row', paneId, newId('split'), 0.42)
       if (!layout) return state
@@ -478,6 +715,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         apps: { ...state.apps, [app.id]: app },
         panes: { ...state.panes, [pane.id]: pane },
         documents: addDocumentIfNeeded(state.documents, action.path),
+        focusedPaneId: paneId,
       }
     }
 
@@ -573,12 +811,17 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
 }
 
 export function toPersistedState(state: WorkbenchState): PersistedWorkbenchState {
-  const { expandedPaneId: _expandedPaneId, ...persisted } = state
+  const {
+    expandedPaneId: _expandedPaneId,
+    focusedPaneId: _focusedPaneId,
+    terminalCwds: _terminalCwds,
+    ...persisted
+  } = state
   return persisted
 }
 
 export function fromPersistedState(persisted: PersistedWorkbenchState): WorkbenchState {
-  return { ...persisted, expandedPaneId: null }
+  return { ...persisted, expandedPaneId: null, focusedPaneId: null, terminalCwds: {} }
 }
 
 export { isValidPersistedState, migratePersistedState } from '../../../shared/validateState'

@@ -1,16 +1,102 @@
-import { useRef, type PointerEvent as ReactPointerEvent, type KeyboardEvent } from 'react'
-import { FileCode2, FolderTree, PanelsTopLeft, SquareTerminal } from 'lucide-react'
+import {
+  useLayoutEffect,
+  useRef,
+  type PointerEvent as ReactPointerEvent,
+  type KeyboardEvent,
+} from 'react'
+import { PanelsTopLeft } from 'lucide-react'
 import type { LayoutNode } from '../../../shared/types'
 import { clampRatio } from '../state/layout'
 import { useWorkbench } from './WorkbenchContext'
 import { PaneView } from './PaneView'
 
 export function PageSurface({ pageId, active }: { pageId: string; active: boolean }) {
-  const { state } = useWorkbench()
+  const { state, takeLayoutOrigin } = useWorkbench()
   const page = state.pages.find((candidate) => candidate.id === pageId)
+  const surfaceRef = useRef<HTMLElement>(null)
+  const previousRects = useRef(new Map<string, DOMRect>())
+  const wasActive = useRef(false)
+
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current
+    if (!surface) return
+    const current = new Map<string, DOMRect>()
+    const elements = new Map<string, HTMLElement>()
+    for (const element of surface.querySelectorAll<HTMLElement>('.pane-slot[data-snap-pane-id]')) {
+      const paneId = element.dataset.snapPaneId
+      if (!paneId) continue
+      current.set(paneId, element.getBoundingClientRect())
+      elements.set(paneId, element)
+    }
+    const becameActive = active && !wasActive.current
+    wasActive.current = active
+    const resizing = document.body.classList.contains('is-resizing-split')
+    if (!active || becameActive || resizing || typeof Element.prototype.animate !== 'function') {
+      previousRects.current = current
+      return
+    }
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+    if (!reduceMotion) {
+      for (const [paneId, element] of elements) {
+        const next = current.get(paneId)
+        if (!next || next.width < 1 || next.height < 1) continue
+        const preview = takeLayoutOrigin(paneId)
+        const previous = preview
+          ? {
+              left: preview.left,
+              top: preview.top,
+              width: preview.width,
+              height: preview.height,
+            }
+          : previousRects.current.get(paneId)
+        if (!previous) {
+          const animation = element.animate(
+            [
+              { opacity: 0.3, transform: 'scale(0.985)' },
+              { opacity: 1, transform: 'scale(1)' },
+            ],
+            { duration: 170, easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)' },
+          )
+          animation.finished.catch(() => undefined)
+          continue
+        }
+        if (previous.width < 1 || previous.height < 1) continue
+        const moved =
+          Math.abs(previous.left - next.left) > 0.5
+          || Math.abs(previous.top - next.top) > 0.5
+          || Math.abs(previous.width - next.width) > 0.5
+          || Math.abs(previous.height - next.height) > 0.5
+        if (!moved) continue
+        const dx = previous.left - next.left
+        const dy = previous.top - next.top
+        const sx = previous.width / next.width
+        const sy = previous.height / next.height
+        const oldZ = element.style.zIndex
+        element.style.zIndex = '32'
+        const animation = element.animate(
+          [
+            {
+              transformOrigin: 'top left',
+              transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
+            },
+            { transformOrigin: 'top left', transform: 'translate(0px, 0px) scale(1, 1)' },
+          ],
+          { duration: 190, easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)' },
+        )
+        animation.finished
+          .catch(() => undefined)
+          .finally(() => {
+            element.style.zIndex = oldZ
+          })
+      }
+    }
+    previousRects.current = current
+  }, [active, pageId, state.expandedPaneId, page?.layout, takeLayoutOrigin])
+
   if (!page) return null
   return (
     <section
+      ref={surfaceRef}
       className={`page-surface ${active ? 'is-active' : ''}`}
       data-testid={`page-${page.name}`}
       data-page-id={page.id}
@@ -21,7 +107,7 @@ export function PageSurface({ pageId, active }: { pageId: string; active: boolea
       {page.layout ? (
         <LayoutNodeView node={page.layout} pageId={page.id} />
       ) : (
-        <EmptyWorkspace pageId={page.id} />
+        <EmptyWorkspace />
       )}
     </section>
   )
@@ -31,8 +117,7 @@ export function PageSurface({ pageId, active }: { pageId: string; active: boolea
  * A freshly created workspace starts as a real empty canvas. A sidebar click
  * fills it with its first window; existing windows can also be dropped here.
  */
-function EmptyWorkspace({ pageId }: { pageId: string }) {
-  const { dispatch } = useWorkbench()
+function EmptyWorkspace() {
   return (
     <div className="workspace-empty" data-testid="workspace-empty">
       <div className="workspace-empty-icon" aria-hidden="true">
@@ -40,39 +125,10 @@ function EmptyWorkspace({ pageId }: { pageId: string }) {
       </div>
       <h2>空白工作区</h2>
       <p>
-        在左侧点击一个 Session 或插件，它会直接占满这个工作区；
+        使用上方「新建窗口」选择内容和初始设置，它会占满这个工作区；
         <br />
-        也可以把其他工作区里的窗口拖到这里，或先添加一个本地窗口。
+        也可以点击左侧的 Session/插件，或把其他工作区里的窗口拖到这里。
       </p>
-      <div className="workspace-empty-actions">
-        <button
-          type="button"
-          className="workspace-empty-action"
-          data-testid="add-empty-files"
-          onClick={() => dispatch({ type: 'addLocalWindow', pageId, kind: 'files' })}
-        >
-          <FolderTree size={14} aria-hidden="true" />
-          文件目录
-        </button>
-        <button
-          type="button"
-          className="workspace-empty-action"
-          data-testid="add-empty-editor"
-          onClick={() => dispatch({ type: 'addLocalWindow', pageId, kind: 'editor' })}
-        >
-          <FileCode2 size={14} aria-hidden="true" />
-          文本编辑器
-        </button>
-        <button
-          type="button"
-          className="workspace-empty-action"
-          data-testid="add-empty-terminal"
-          onClick={() => dispatch({ type: 'addLocalWindow', pageId, kind: 'terminal' })}
-        >
-          <SquareTerminal size={14} aria-hidden="true" />
-          Ghostty 终端
-        </button>
-      </div>
     </div>
   )
 }

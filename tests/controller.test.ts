@@ -4,7 +4,10 @@ import { workbenchApi } from '../src/client/api'
 import { WorkbenchController } from '../src/client/workbenchController'
 import { createInitialState, toPersistedState } from '../src/client/ui/state/workbench'
 
-function makeHarness(activePanelId: string | null = null) {
+function makeHarness(
+  activePanelId: string | null = null,
+  slotEntries: Record<string, any[]> = {},
+) {
   let active = activePanelId
   const selected: (string | null)[] = []
   const releases: Array<() => void> = []
@@ -26,6 +29,18 @@ function makeHarness(activePanelId: string | null = null) {
       return { release }
     }),
   }
+  const workspaces = {
+    create: vi.fn(async (input: { path: string }) => ({
+      workspaceId: 'workspace-new',
+      path: input.path,
+      title: input.path,
+      sessionIds: [],
+    })),
+  }
+  const uiWorkspace = {
+    connectWorkspace: vi.fn(async () => 'session-new'),
+    pickDirectory: vi.fn(async () => '/tmp/data'),
+  }
   const ctx = {
     layout: {
       panelInfo: { getSnapshot: () => ({ activePanelId: active }) },
@@ -35,19 +50,29 @@ function makeHarness(activePanelId: string | null = null) {
       }),
     },
     slots: {
-      entries: () => [],
-      entriesOfSlot: () => [],
+      entries: (slot: string) => slotEntries[slot] ?? [],
+      entriesOfSlot: (slot: string) => slotEntries[slot] ?? [],
       subscribe: () => () => undefined,
     },
     sessions,
+    workspaces,
+    uiWorkspace,
   }
-  return { ctx, sessions, selected, releases, active: () => active }
+  return { ctx, sessions, workspaces, uiWorkspace, selected, releases, active: () => active }
 }
 
-async function bootedController(activePanelId: string | null, modeEnabled: boolean) {
-  const harness = makeHarness(activePanelId)
+async function bootedController(
+  activePanelId: string | null,
+  modeEnabled: boolean,
+  slotEntries: Record<string, any[]> = {},
+) {
+  const harness = makeHarness(activePanelId, slotEntries)
   const initial = { ...createInitialState('/tmp/home'), modeEnabled }
-  vi.spyOn(workbenchApi, 'bootstrap').mockResolvedValue({ root: '/tmp/home', state: toPersistedState(initial) })
+  vi.spyOn(workbenchApi, 'bootstrap').mockResolvedValue({
+    root: '/tmp/home',
+    home: '/tmp/home',
+    state: toPersistedState(initial),
+  })
   vi.spyOn(workbenchApi, 'saveState').mockResolvedValue({ saved: true })
   const controller = new WorkbenchController(harness.ctx)
   controller.start()
@@ -114,6 +139,56 @@ describe('WorkbenchController', () => {
     expect(focused.activePageId).toBe(focused.pages[0].id)
     expect(focused.pages.find((page) => page.id === blankId)?.layout).toBeNull()
     expect(Object.values(focused.apps).filter((app) => app.kind === 'session')).toHaveLength(1)
+    booted.controller.dispose()
+  })
+
+  it('creates a DSH-native blank Session through workspace membership and picks directories on request', async () => {
+    const booted = await bootedController(null, true)
+    expect(await booted.controller.pickDirectory()).toBe('/tmp/data')
+    expect(booted.uiWorkspace.pickDirectory).toHaveBeenCalled()
+    const sessionId = await booted.controller.createNativeSession('/tmp/data')
+    expect(sessionId).toBe('session-new')
+    expect(booted.workspaces.create).toHaveBeenCalledWith({ path: '/tmp/data' })
+    expect(booted.uiWorkspace.connectWorkspace).toHaveBeenCalledWith('workspace-new')
+    const state = booted.controller.getSnapshot().state!
+    const target = Object.values(state.panes).find((pane) => state.apps[pane.appId].kind === 'editor')!
+    booted.controller.dispatch({
+      type: 'createWindow',
+      spec: { kind: 'session', sessionId, title: '新会话', directory: '/tmp/data' },
+      placement: { targetPaneId: target.id, zone: 'right' },
+    })
+    const next = booted.controller.getSnapshot().state!
+    const app = Object.values(next.apps).find((candidate) => candidate.sessionId === sessionId)!
+    expect(app).toMatchObject({ kind: 'session', directory: '/tmp/data' })
+    expect(next.focusedPaneId).not.toBeNull()
+    expect(booted.sessions.retain).toHaveBeenCalledWith('session-new', {
+      source: 'agentWorkStudio',
+      facets: { conversation: true },
+    })
+    booted.controller.dispose()
+  })
+
+  it('captures an unvisited native page via main selection and applies the dialog placement', async () => {
+    const slotEntries = {
+      main: [{ options: { key: 'plugins' } }],
+      'sidebar.panellist': [{ options: { id: 'plugins', order: 1, label: '插件' } }],
+    }
+    const booted = await bootedController(null, true, slotEntries)
+    expect(booted.controller.listNativePages()).toEqual([{ panelId: 'plugins', title: '插件' }])
+    const state = booted.controller.getSnapshot().state!
+    const target = Object.values(state.panes).find((pane) => state.apps[pane.appId].kind === 'editor')!
+    expect(
+      booted.controller.openNativePageWindow('plugins', '插件', { targetPaneId: target.id, zone: 'left' }),
+    ).toBe(true)
+    expect(booted.active()).toBe('plugins')
+    expect(Object.values(booted.controller.getSnapshot().state!.apps).some((app) => app.kind === 'dsh-page'))
+      .toBe(false)
+    booted.controller.captureNative('plugins', () => null, {})
+    booted.controller.openNativeFromMain('plugins')
+    expect(booted.active()).toBe(PANEL_KEY)
+    const next = booted.controller.getSnapshot().state!
+    expect(Object.values(next.apps).filter((app) => app.kind === 'dsh-page')).toHaveLength(1)
+    expect(Object.values(next.panes).some((pane) => next.apps[pane.appId].kind === 'dsh-page')).toBe(true)
     booted.controller.dispose()
   })
 })

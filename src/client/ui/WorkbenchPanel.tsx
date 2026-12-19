@@ -12,8 +12,11 @@ import {
   LoaderCircle,
   LogOut,
   PanelsTopLeft,
+  Pencil,
   Plus,
   RefreshCw,
+  SquarePlus,
+  Trash2,
   TriangleAlert,
   X,
 } from 'lucide-react'
@@ -21,10 +24,19 @@ import type { SnapZone, WorkPage } from '../../shared/types'
 import { SESSION_SLOT } from '../constants'
 import type { WorkbenchController } from '../workbenchController'
 import { workbenchApi } from '../api'
-import { collectPaneIds, snapPreviewRect, snapZoneAtPoint, type ViewportRect } from './state/layout'
-import { baseName, isDocumentDirty } from './state/workbench'
+import {
+  collectPaneIds,
+  largestPaneId,
+  snapPreviewRect,
+  snapZoneAtPoint,
+  type ViewportRect,
+} from './state/layout'
+import { isDocumentDirty, paneDirectory } from './state/workbench'
+import { automaticPaneTitle } from './state/windowPresentation'
 import { WorkbenchContext, type WorkbenchContextValue } from './components/WorkbenchContext'
 import { PageSurface } from './components/PageSurface'
+import { ContextMenu } from './components/ContextMenu'
+import { NewWindowDialog } from './components/NewWindowDialog'
 
 export interface WorkbenchPanelProps {
   controller: WorkbenchController
@@ -67,25 +79,6 @@ const SNAP_LABEL: Record<SnapZone, string> = {
 
 function workspaceLabel(page: WorkPage): string {
   return page.name.trim() || '未命名工作区'
-}
-
-function windowTitle(
-  state: WorkbenchContextValue['state'],
-  paneId: string,
-  sessions: any,
-): string {
-  const pane = state.panes[paneId]
-  const app = pane ? state.apps[pane.appId] : undefined
-  if (!app) return '窗口'
-  if (app.kind === 'session') {
-    const summary = sessions?.byId?.[app.sessionId ?? '']
-    const live = summary?.displayTitle ?? summary?.title
-    return typeof live === 'string' && live.trim() ? live.trim() : (app.title ?? 'DSH 会话')
-  }
-  if (app.kind === 'dsh-page') return app.title ?? 'DSH 页面'
-  if (app.kind === 'files') return '文件目录'
-  if (app.kind === 'editor') return app.filePath ? baseName(app.filePath) : '文本编辑器'
-  return 'Ghostty 终端'
 }
 
 /**
@@ -179,18 +172,51 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
   const rootRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<WorkspaceDragState | null>(null)
+  const [newWindow, setNewWindow] = useState<{
+    pageId: string
+    anchorPaneId: string | null
+    defaultDirectory: string
+  } | null>(null)
+  const [pageMenu, setPageMenu] = useState<{ pageId: string; x: number; y: number } | null>(null)
+  const [renamingPageId, setRenamingPageId] = useState<string | null>(null)
+  const [pageRenameDraft, setPageRenameDraft] = useState('')
+  const pageRenameCancelRef = useRef(false)
+  const [renamingPaneId, setRenamingPaneId] = useState<string | null>(null)
+  const [closingPaneIds, setClosingPaneIds] = useState<ReadonlySet<string>>(new Set())
+  const closingRef = useRef<Set<string>>(new Set())
+  const closeTimersRef = useRef<number[]>([])
+  const layoutOriginsRef = useRef(new Map<string, ViewportRect>())
   const useSessions = dsh?.useSessions
   const useTheme = dsh?.useTheme
   const sessions = typeof useSessions === 'function' ? useSessions((value: any) => value) : undefined
   const theme = typeof useTheme === 'function' ? useTheme((value: any) => value) : undefined
   const state = snapshot.state
+  const home = snapshot.home ?? '/'
 
   useEffect(
     () => () => {
       document.body.classList.remove('is-moving-window')
+      for (const timer of closeTimersRef.current) window.clearTimeout(timer)
+      closeTimersRef.current = []
     },
     [],
   )
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      const live = controller.getSnapshot().state
+      if (!live?.expandedPaneId) return
+      const target = event.target
+      if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) {
+        return
+      }
+      if (document.querySelector('.aws-menu-layer, .aws-dialog-layer')) return
+      controller.dispatch({ type: 'collapseExpanded' })
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [controller])
 
   const beginWindowDrag = useCallback(
     (paneId: string, event: ReactPointerEvent<HTMLElement>) => {
@@ -288,6 +314,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
         const wasStarted = started
         cleanup()
         if (wasStarted && target) {
+          layoutOriginsRef.current.set(paneId, target.preview)
           controller.dispatch({
             type: 'movePane',
             paneId,
@@ -295,6 +322,10 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
             targetPaneId: target.paneId,
             zone: target.zone,
           })
+          window.setTimeout(() => layoutOriginsRef.current.delete(paneId), 400)
+        } else if (!wasStarted) {
+          controller.dispatch({ type: 'focusPane', paneId })
+          controller.dispatch({ type: 'toggleExpand', paneId })
         }
       }
 
@@ -320,23 +351,120 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     [controller],
   )
 
+  const openNewWindowDialog = useCallback(
+    (explicitAnchor?: string | null) => {
+      const live = controller.getSnapshot().state
+      if (!live) return
+      const active = live.pages.find((page) => page.id === live.activePageId) ?? live.pages[0]
+      if (!active) return
+      const activePanes = collectPaneIds(active.layout)
+      const validExplicit =
+        typeof explicitAnchor === 'string'
+        && live.panes[explicitAnchor]
+        && activePanes.includes(explicitAnchor)
+          ? explicitAnchor
+          : null
+      const validFocus =
+        live.focusedPaneId && activePanes.includes(live.focusedPaneId) ? live.focusedPaneId : null
+      const anchorPaneId = validExplicit ?? validFocus ?? largestPaneId(active.layout)
+      // No focus means a home-directory default even though the largest window
+      // is used as the visible placement target. A right-clicked window and a
+      // real focused window supply their own directory context.
+      const contextPaneId = validExplicit ?? validFocus
+      const defaultDirectory =
+        (contextPaneId ? paneDirectory(live, contextPaneId, sessions) : undefined)
+        ?? controller.getSnapshot().home
+        ?? '/'
+      setPageMenu(null)
+      setNewWindow({ pageId: active.id, anchorPaneId, defaultDirectory })
+    },
+    [controller, sessions],
+  )
+
+  const requestClosePane = useCallback(
+    (paneId: string) => {
+      const live = controller.getSnapshot().state
+      const pane = live?.panes[paneId]
+      const app = pane && live ? live.apps[pane.appId] : undefined
+      if (!live || !app || closingRef.current.has(paneId)) return
+      if (app.kind === 'editor' && app.filePath) {
+        const doc = live.documents[app.filePath]
+        if (doc && isDocumentDirty(doc)) {
+          if (!window.confirm(`“${doc.name}”有未保存的修改，关闭窗口会丢弃它。确定关闭吗？`)) return
+        }
+      }
+      closingRef.current.add(paneId)
+      setClosingPaneIds(new Set(closingRef.current))
+      if (app.kind === 'terminal') void workbenchApi.ptyKill(paneId).catch(() => undefined)
+      const timer = window.setTimeout(() => {
+        closingRef.current.delete(paneId)
+        setClosingPaneIds(new Set(closingRef.current))
+        closeTimersRef.current = closeTimersRef.current.filter((candidate) => candidate !== timer)
+        controller.dispatch({ type: 'closePane', paneId })
+      }, 150)
+      closeTimersRef.current.push(timer)
+    },
+    [controller],
+  )
+
+  const beginRenameWindow = useCallback((paneId: string) => {
+    setRenamingPaneId(paneId)
+  }, [])
+
+  const finishRenameWindow = useCallback(
+    (paneId: string, title: string | null) => {
+      if (title !== null) controller.dispatch({ type: 'renameWindow', paneId, title })
+      setRenamingPaneId((current) => (current === paneId ? null : current))
+    },
+    [controller],
+  )
+
+  const takeLayoutOrigin = useCallback((paneId: string) => {
+    const origin = layoutOriginsRef.current.get(paneId)
+    if (origin) layoutOriginsRef.current.delete(paneId)
+    return origin
+  }, [])
+
   const contextValue = useMemo<WorkbenchContextValue | null>(() => {
     if (!state) return null
     const renderSlot = dsh?.renderSlot
     return {
       state,
+      home,
       dispatch: controller.dispatch,
       controller,
       sessions,
       theme,
       SessionProvider: dsh?.SessionProvider,
       beginWindowDrag,
+      requestClosePane,
+      openNewWindowDialog,
+      beginRenameWindow,
+      finishRenameWindow,
+      renamingPaneId,
+      closingPaneIds,
+      takeLayoutOrigin,
       renderSession:
         typeof renderSlot === 'function'
           ? (owner?: Record<string, unknown>) => renderSlot(SESSION_SLOT, owner ?? {})
           : undefined,
     }
-  }, [beginWindowDrag, controller, dsh, sessions, state, theme])
+  }, [
+    beginRenameWindow,
+    beginWindowDrag,
+    closingPaneIds,
+    controller,
+    dsh,
+    finishRenameWindow,
+    home,
+    openNewWindowDialog,
+    renamingPaneId,
+    requestClosePane,
+    sessions,
+    state,
+    takeLayoutOrigin,
+    theme,
+  ])
 
   if (snapshot.booting) {
     return (
@@ -366,9 +494,17 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
 
   const activePage = state.pages.find((page) => page.id === state.activePageId) ?? state.pages[0]
 
-  const renamePage = (pageId: string, current: string) => {
-    const next = window.prompt('工作区名称', current)
-    if (next && next.trim()) controller.dispatch({ type: 'renamePage', pageId, name: next })
+  const beginPageRename = (pageId: string, current: string) => {
+    setPageMenu(null)
+    pageRenameCancelRef.current = false
+    setRenamingPageId(pageId)
+    setPageRenameDraft(current)
+  }
+
+  const commitPageRename = (pageId: string) => {
+    const next = pageRenameDraft.trim().slice(0, 40)
+    if (next) controller.dispatch({ type: 'renamePage', pageId, name: next })
+    setRenamingPageId(null)
   }
 
   const closeWorkspace = (pageId: string) => {
@@ -433,23 +569,62 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
                 const dropPending = drag?.pendingPageId === page.id
                 return (
                   <div
-                    className={`page-tab-shell ${selected ? 'is-active' : ''} ${dropPending ? 'is-drop-pending' : ''}`}
+                    className={`page-tab-shell ${selected ? 'is-active' : ''} ${
+                      dropPending ? 'is-drop-pending' : ''
+                    } ${renamingPageId === page.id ? 'is-renaming' : ''}`}
                     data-window-id={page.id}
                     data-workspace-tab-id={page.id}
                     key={page.id}
+                    onContextMenu={(event) => {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      setPageMenu({ pageId: page.id, x: event.clientX, y: event.clientY })
+                    }}
                   >
-                    <button
-                      className="page-tab"
-                      type="button"
-                      aria-current={selected ? 'page' : undefined}
-                      aria-label={`${label}${selected ? '，当前工作区' : ''}${dropPending ? '，停留后切换' : ''}`}
-                      title="单击切换工作区，双击重命名"
-                      data-testid={`page-tab-${page.id}`}
-                      onClick={() => controller.dispatch({ type: 'setActivePage', pageId: page.id })}
-                      onDoubleClick={() => renamePage(page.id, page.name)}
-                    >
-                      {label}
-                    </button>
+                    {renamingPageId === page.id ? (
+                      <input
+                        className="page-tab-rename-input"
+                        value={pageRenameDraft}
+                        autoFocus
+                        spellCheck={false}
+                        aria-label={`重命名工作区：${label}`}
+                        data-testid="page-tab-rename-input"
+                        onFocus={(event) => event.currentTarget.select()}
+                        onChange={(event) => setPageRenameDraft(event.target.value)}
+                        onBlur={() => {
+                          if (pageRenameCancelRef.current) {
+                            pageRenameCancelRef.current = false
+                            return
+                          }
+                          commitPageRename(page.id)
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            commitPageRename(page.id)
+                          } else if (event.key === 'Escape') {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            pageRenameCancelRef.current = true
+                            setRenamingPageId(null)
+                          }
+                        }}
+                      />
+                    ) : (
+                      <button
+                        className="page-tab"
+                        type="button"
+                        aria-current={selected ? 'page' : undefined}
+                        aria-label={`${label}${selected ? '，当前工作区' : ''}${dropPending ? '，停留后切换' : ''}`}
+                        title="单击切换工作区，双击或右键重命名"
+                        data-testid={`page-tab-${page.id}`}
+                        onClick={() => controller.dispatch({ type: 'setActivePage', pageId: page.id })}
+                        onDoubleClick={() => beginPageRename(page.id, page.name)}
+                      >
+                        {label}
+                      </button>
+                    )}
                     <button
                       className="page-tab-close"
                       type="button"
@@ -476,10 +651,18 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
               <Plus size={14} />
               <span>新工作区</span>
             </button>
+            <button
+              className="window-add-button new-window-button"
+              type="button"
+              aria-label="新建窗口"
+              title="选择窗口类型、初始设置和相对 focus 窗口的位置"
+              data-testid="new-window-button"
+              onClick={() => openNewWindowDialog()}
+            >
+              <SquarePlus size={14} aria-hidden="true" />
+              <span>新建窗口</span>
+            </button>
             <span className="topbar-spacer" />
-            <span className="home-pagehint" title={state.workspaceRoot}>
-              根目录 · {state.workspaceRoot}
-            </span>
             <span
               className={`plugin-save-state ${snapshot.saveError ? 'is-error' : ''}`}
               title={saveTitle}
@@ -523,7 +706,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
             <div className="aws-drag-ghost" data-testid="window-drag-ghost" style={ghostStyle}>
               <GripVertical size={13} aria-hidden="true" />
               <span className="aws-drag-ghost-title">
-                {windowTitle(state, drag.paneId, sessions)}
+                {automaticPaneTitle(state, drag.paneId, sessions)}
               </span>
               {!drag.drop && (
                 <span className="aws-drag-ghost-hint">
@@ -532,6 +715,53 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
               )}
             </div>
           </div>
+        )}
+
+        {pageMenu && (() => {
+          const page = state.pages.find((candidate) => candidate.id === pageMenu.pageId)
+          if (!page) return null
+          const label = workspaceLabel(page)
+          return (
+            <ContextMenu
+              x={pageMenu.x}
+              y={pageMenu.y}
+              label={`${label} 工作区菜单`}
+              onClose={() => setPageMenu(null)}
+              items={[
+                {
+                  id: 'new-workspace',
+                  label: '新建工作区',
+                  icon: Plus,
+                  onSelect: () => controller.dispatch({ type: 'addPage' }),
+                },
+                {
+                  id: 'rename',
+                  label: '重命名',
+                  icon: Pencil,
+                  separatorBefore: true,
+                  onSelect: () => beginPageRename(page.id, page.name),
+                },
+                {
+                  id: 'close',
+                  label: '关闭',
+                  icon: Trash2,
+                  danger: true,
+                  disabled: state.pages.length <= 1,
+                  separatorBefore: true,
+                  onSelect: () => closeWorkspace(page.id),
+                },
+              ]}
+            />
+          )
+        })()}
+
+        {newWindow && (
+          <NewWindowDialog
+            pageId={newWindow.pageId}
+            anchorPaneId={newWindow.anchorPaneId}
+            defaultDirectory={newWindow.defaultDirectory}
+            onClose={() => setNewWindow(null)}
+          />
         )}
       </div>
     </WorkbenchContext.Provider>

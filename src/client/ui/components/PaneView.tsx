@@ -1,23 +1,26 @@
+import { useEffect, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import {
   FileCode2,
   FolderTree,
   GripVertical,
+  Maximize2,
   MessageSquareText,
+  Minimize2,
   PanelsTopLeft,
   SquareArrowOutUpRight,
   SquareTerminal,
   X,
-  Maximize2,
-  Minimize2,
   type LucideIcon,
 } from 'lucide-react'
-import type { AppKind, LocalAppKind } from '../../../shared/types'
-import { baseName, isDocumentDirty } from '../state/workbench'
+import type { AppKind } from '../../../shared/types'
+import { formatHomePath } from '../../../shared/paths'
+import { isDocumentDirty, paneDirectory } from '../state/workbench'
+import { automaticPaneTitle } from '../state/windowPresentation'
 import { useWorkbench } from './WorkbenchContext'
+import { ContextMenu } from './ContextMenu'
 import { FilesPane } from '../panes/FilesPane'
 import { EditorPane } from '../panes/EditorPane'
 import { TerminalPane } from '../panes/TerminalPane'
-import { workbenchApi } from '../../api'
 import { SessionWindow } from './SessionWindow'
 import { NativePageWindow } from './NativePageWindow'
 
@@ -28,103 +31,134 @@ const KIND_ICON: Record<AppKind, LucideIcon> = {
   session: MessageSquareText,
   'dsh-page': PanelsTopLeft,
 }
-
-const KIND_LABEL: Record<AppKind, string> = {
-  files: '文件',
-  editor: '编辑器',
-  terminal: 'Ghostty 终端',
-  session: 'DSH 会话',
-  'dsh-page': 'DSH 页面',
-}
-
-const KIND_ORDER: LocalAppKind[] = ['files', 'editor', 'terminal']
-
 export function PaneView({ paneId, pageId }: { paneId: string; pageId: string }) {
-  const { state, dispatch, sessions, beginWindowDrag } = useWorkbench()
+  const {
+    state,
+    home,
+    dispatch,
+    sessions,
+    beginWindowDrag,
+    requestClosePane,
+    openNewWindowDialog,
+    beginRenameWindow,
+    finishRenameWindow,
+    renamingPaneId,
+    closingPaneIds,
+  } = useWorkbench()
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
   const page = state.pages.find((candidate) => candidate.id === pageId)
   const pane = state.panes[paneId]
   const app = pane ? state.apps[pane.appId] : undefined
+
+  useEffect(() => {
+    if (renamingPaneId !== paneId) return
+    setRenameDraft(automaticPaneTitle(state, paneId, sessions))
+    // Only reset the draft when this window actually enters rename mode.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneId, renamingPaneId])
+
   if (!page || !pane || !app) return null
 
   const expanded = state.expandedPaneId === paneId
+  const focused = state.focusedPaneId === paneId
+  const closing = closingPaneIds.has(paneId)
+  const renaming = renamingPaneId === paneId
   const Icon = KIND_ICON[app.kind]
   const doc = app.kind === 'editor' && app.filePath ? state.documents[app.filePath] : undefined
+  const title = automaticPaneTitle(state, paneId, sessions)
+  const directory = paneDirectory(state, paneId, sessions)
 
-  let title = KIND_LABEL[app.kind]
-  if (app.kind === 'editor') title = app.filePath ? baseName(app.filePath) : '文本编辑器'
-  if (app.kind === 'files') title = '文件目录'
-  if (app.kind === 'session') {
-    const summary = sessions?.byId?.[app.sessionId ?? '']
-    title = summary?.displayTitle ?? summary?.title ?? app.title ?? 'DSH 会话'
+  const commitRename = () => {
+    finishRenameWindow(paneId, renameDraft)
   }
-  if (app.kind === 'dsh-page') title = app.title ?? 'DSH 页面'
 
-  const closePane = () => {
-    if (doc && isDocumentDirty(doc)) {
-      if (!window.confirm(`“${doc.name}”有未保存的修改，关闭窗口会丢弃它。确定关闭吗？`)) return
+  const onRenameKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      event.stopPropagation()
+      commitRename()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      finishRenameWindow(paneId, null)
     }
-    if (app.kind === 'terminal') void workbenchApi.ptyKill(paneId).catch(() => undefined)
-    dispatch({ type: 'closePane', paneId })
-  }
-
-  const onAddPane = (value: string) => {
-    if (!value) return
-    const [direction, kind] = value.split(':') as ['row' | 'column', LocalAppKind]
-    if (!KIND_ORDER.includes(kind)) return
-    dispatch({ type: 'splitPane', targetPaneId: paneId, direction, kind })
   }
 
   return (
     <section
-      className={`pane-slot ${expanded ? 'is-expanded' : ''}`}
+      className={`pane-slot ${expanded ? 'is-expanded' : ''} ${focused ? 'is-focused' : ''} ${
+        closing ? 'is-closing' : ''
+      }`}
       data-testid={`pane-${app.kind}`}
       data-pane-id={paneId}
       data-app-kind={app.kind}
       data-expanded={expanded ? 'true' : undefined}
+      data-focused={focused ? 'true' : undefined}
       data-snap-pane-id={paneId}
       aria-label={`${title} 窗口`}
+      onPointerDownCapture={() => {
+        if (!closing) dispatch({ type: 'focusPane', paneId })
+      }}
     >
       <header className="pane-header">
         <div
-          className="pane-drag-handle"
-          title="拖动这个窗口：移到其他工作区，或停靠到目标窗口的上、下、左、右半区"
+          className={`pane-drag-handle ${renaming ? 'is-renaming' : ''}`}
+          title={renaming ? undefined : '单击展开/收起；拖动可移动或四向贴靠；右键打开窗口菜单'}
           data-testid={`pane-drag-${paneId}`}
-          onPointerDown={(event) => beginWindowDrag(paneId, event)}
+          onPointerDown={(event) => {
+            if (renaming || closing) return
+            beginWindowDrag(paneId, event)
+          }}
+          onContextMenu={(event) => {
+            if (renaming || closing) return
+            event.preventDefault()
+            event.stopPropagation()
+            setMenu({ x: event.clientX, y: event.clientY })
+          }}
         >
-          <GripVertical className="pane-drag-grip" size={13} aria-hidden="true" />
-          <Icon className={`pane-icon kind-${app.kind}`} size={14} strokeWidth={1.8} aria-hidden="true" />
-          <span className="pane-title-text">{title}</span>
-          {app.kind === 'editor' && doc && isDocumentDirty(doc) && (
-            <span className="pane-dirty-dot" title="有未保存的修改" aria-label="有未保存的修改" />
+          {renaming ? (
+            <input
+              className="pane-title-input"
+              value={renameDraft}
+              autoFocus
+              aria-label={`重命名窗口：${title}`}
+              placeholder="留空恢复自动标题"
+              spellCheck={false}
+              onChange={(event: ChangeEvent<HTMLInputElement>) => setRenameDraft(event.target.value)}
+              onKeyDown={onRenameKeyDown}
+              onBlur={commitRename}
+              onClick={(event) => event.stopPropagation()}
+            />
+          ) : (
+            <>
+              <GripVertical className="pane-drag-grip" size={13} aria-hidden="true" />
+              <Icon
+                className={`pane-icon kind-${app.kind}`}
+                size={14}
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <span className="pane-title-group">
+                <span className="pane-title-text">{title}</span>
+                {directory && (
+                  <span
+                    className="pane-directory"
+                    title={directory}
+                    data-testid={`pane-directory-${paneId}`}
+                  >
+                    {formatHomePath(directory, home)}
+                  </span>
+                )}
+              </span>
+              {app.kind === 'editor' && doc && isDocumentDirty(doc) && (
+                <span className="pane-dirty-dot" title="有未保存的修改" aria-label="有未保存的修改" />
+              )}
+            </>
           )}
         </div>
 
         <div className="pane-actions">
-          <select
-            className="pane-split-select"
-            aria-label="拆分此窗口并添加应用"
-            title="拆分此窗口并添加应用"
-            value=""
-            onChange={(event) => onAddPane(event.target.value)}
-          >
-            <option value="" disabled>
-              ＋ 拆分
-            </option>
-            <optgroup label="向右拆分">
-              {KIND_ORDER.map((kind) => (
-                <option key={`row-${kind}`} value={`row:${kind}`}>
-                  {KIND_LABEL[kind]}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="向下拆分">
-              {KIND_ORDER.map((kind) => (
-                <option key={`column-${kind}`} value={`column:${kind}`}>
-                  {KIND_LABEL[kind]}
-                </option>
-              ))}
-            </optgroup>
-          </select>
           <button
             className="icon-button pane-icon-button"
             type="button"
@@ -151,7 +185,7 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
             aria-label="关闭窗口"
             title="关闭窗口"
             data-testid={`close-button-${paneId}`}
-            onClick={closePane}
+            onClick={() => requestClosePane(paneId)}
           >
             <X size={15} />
           </button>
@@ -159,12 +193,51 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
       </header>
 
       <div className="pane-body">
-      {app.kind === 'files' && <FilesPane paneId={paneId} />}
-      {app.kind === 'editor' && <EditorPane paneId={paneId} appId={app.id} />}
-      {app.kind === 'terminal' && <TerminalPane appId={app.id} paneId={paneId} />}
-      {app.kind === 'session' && <SessionWindow app={app} />}
-      {app.kind === 'dsh-page' && <NativePageWindow app={app} />}
+        {app.kind === 'files' && <FilesPane paneId={paneId} />}
+        {app.kind === 'editor' && <EditorPane paneId={paneId} appId={app.id} />}
+        {app.kind === 'terminal' && <TerminalPane appId={app.id} paneId={paneId} />}
+        {app.kind === 'session' && <SessionWindow app={app} />}
+        {app.kind === 'dsh-page' && <NativePageWindow app={app} />}
       </div>
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label={`${title} 窗口菜单`}
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              id: 'new',
+              label: '新建窗口…',
+              onSelect: () => openNewWindowDialog(paneId),
+            },
+            {
+              id: 'rename',
+              label: '重命名窗口',
+              separatorBefore: true,
+              onSelect: () => beginRenameWindow(paneId),
+            },
+            {
+              id: 'expand',
+              label: expanded ? '收起窗口' : '展开窗口',
+              onSelect: () => dispatch({ type: 'toggleExpand', paneId }),
+            },
+            {
+              id: 'new-workspace',
+              label: '移到新工作区',
+              onSelect: () => dispatch({ type: 'movePaneToNewWorkspace', paneId, name: title }),
+            },
+            {
+              id: 'close',
+              label: '关闭窗口',
+              danger: true,
+              separatorBefore: true,
+              onSelect: () => requestClosePane(paneId),
+            },
+          ]}
+        />
+      )}
     </section>
   )
 }

@@ -173,6 +173,17 @@ export function collectPaneRects(
   return [...collectPaneRects(node.first, first), ...collectPaneRects(node.second, second)]
 }
 
+/** The leaf with the most normalized area, used only as the no-focus target. */
+export function largestPaneId(node: LayoutNode | null): string | null {
+  let best: PaneRect | null = null
+  for (const candidate of collectPaneRects(node)) {
+    const area = candidate.rect.width * candidate.rect.height
+    const bestArea = best ? best.rect.width * best.rect.height : -1
+    if (!best || area > bestArea + 1e-12) best = candidate
+  }
+  return best?.paneId ?? null
+}
+
 export type InsertionZone = Exclude<SnapZone, 'fill'>
 
 export interface InsertionChoice {

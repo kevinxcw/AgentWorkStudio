@@ -1,13 +1,17 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import type { PtyOutputChunk, PtyReadResult, PtyStartResult } from '../shared/types.js'
+import { expandHomePath } from '../shared/paths.js'
 
 const MAX_BUFFER_BYTES = 2 * 1024 * 1024
 
 export interface TerminalManagerOptions {
   cwd: string
+  home?: string
   bridgeScript?: string
   python?: string
   shell?: string
@@ -22,6 +26,7 @@ interface PtySession {
   output: PtyOutputChunk[]
   outputBytes: number
   nextSeq: number
+  cwd: string
   killTimer?: NodeJS.Timeout
   error?: string
 }
@@ -49,6 +54,7 @@ function defaultBridge(): string {
 export class TerminalManager {
   private readonly sessions = new Map<string, PtySession>()
   private readonly cwd: string
+  private readonly home: string
   private readonly bridgeScript: string
   private readonly python: string
   private readonly shell: string
@@ -56,6 +62,7 @@ export class TerminalManager {
 
   constructor(options: TerminalManagerOptions) {
     this.cwd = options.cwd
+    this.home = resolve(options.home ?? homedir())
     this.bridgeScript = options.bridgeScript ?? defaultBridge()
     this.python = options.python ?? process.env.WORKBENCH_PYTHON ?? defaultPython()
     this.shell = options.shell ?? process.env.SHELL ?? '/bin/zsh'
@@ -80,7 +87,21 @@ export class TerminalManager {
     }
   }
 
-  start(request: { key?: unknown; cols?: unknown; rows?: unknown }): PtyStartResult {
+  private startCwd(value: unknown): string {
+    if (typeof value !== 'string' || !value.trim()) return this.cwd
+    const input = value.trim()
+    const expanded = expandHomePath(input, this.home)
+    const cwd = expanded ?? (isAbsolute(input) ? resolve(input) : null)
+    if (!cwd) throw new Error('终端起始目录必须是绝对路径或 ~ 路径。')
+    try {
+      if (!statSync(cwd).isDirectory()) throw new Error('not a directory')
+    } catch {
+      throw new Error(`终端起始目录不存在或不是目录：${cwd}`)
+    }
+    return cwd
+  }
+
+  start(request: { key?: unknown; cols?: unknown; rows?: unknown; cwd?: unknown }): PtyStartResult {
     const key = typeof request.key === 'string' && request.key.length <= 200 ? request.key : ''
     if (!key) throw new Error('终端缺少稳定的窗格标识。')
     const cols = clampInteger(request.cols, 2, 500, 80)
@@ -88,12 +109,13 @@ export class TerminalManager {
     const existing = this.sessions.get(key)
     if (existing && !existing.ended) {
       this.sendInput(existing, { type: 'resize', cols, rows })
-      return { id: key, shell: this.shell, cwd: this.cwd }
+      return { id: key, shell: this.shell, cwd: existing.cwd }
     }
     if (existing) this.sessions.delete(key)
+    const cwd = this.startCwd(request.cwd)
 
-    const child = spawn(this.python, [this.bridgeScript, this.cwd, String(cols), String(rows), this.shell], {
-      cwd: this.cwd,
+    const child = spawn(this.python, [this.bridgeScript, cwd, String(cols), String(rows), this.shell], {
+      cwd,
       env: { ...this.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
@@ -105,12 +127,19 @@ export class TerminalManager {
       output: [],
       outputBytes: 0,
       nextSeq: 0,
+      cwd,
     }
     this.sessions.set(key, session)
 
     const lines = createInterface({ input: child.stdout })
     lines.on('line', (line) => {
-      let frame: { type?: string; data?: string; error?: string; code?: number | null } | null = null
+      let frame: {
+        type?: string
+        data?: string
+        error?: string
+        code?: number | null
+        cwd?: string
+      } | null = null
       try {
         frame = JSON.parse(line)
       } catch {
@@ -119,6 +148,13 @@ export class TerminalManager {
       if (!frame) return
       if (frame.type === 'data' && typeof frame.data === 'string') {
         this.appendOutput(session, frame.data)
+      } else if (
+        frame.type === 'cwd'
+        && typeof frame.cwd === 'string'
+        && frame.cwd.startsWith('/')
+        && !frame.cwd.includes('\0')
+      ) {
+        session.cwd = frame.cwd
       } else if (frame.type === 'fatal' && typeof frame.error === 'string') {
         session.error = frame.error.slice(-1500)
         this.appendOutput(
@@ -156,7 +192,7 @@ export class TerminalManager {
       }
     })
 
-    return { id: key, shell: this.shell, cwd: this.cwd }
+    return { id: key, shell: this.shell, cwd }
   }
 
   private markExited(session: PtySession, code: number | null): void {
@@ -176,6 +212,7 @@ export class TerminalManager {
       next: session.nextSeq,
       exited: session.ended,
       code: session.exitCode,
+      cwd: session.cwd,
       ...(session.error ? { error: session.error } : {}),
     }
   }

@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.4.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.5.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -15,7 +15,7 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
 ### 工作区与窗口
 
 - **工作区**是顶部标签；一个工作区可以在同一屏幕上平铺多个**窗口**（Session、插件页、文件目录、编辑器、终端）。非活动工作区保持挂载，切换标签不销毁内部状态。
-- **顶部标签**可切换、双击重命名、关闭。至少保留一个工作区。「新工作区」创建一个真正的空白工作区并把它设为当前；之后在左侧点击 Session/插件，第一个窗口会占满它。空工作区也可通过引导按钮添加本地窗口，或把别处的窗口拖进来。
+- **顶部标签**可单击切换、双击原地重命名；右键标签提供「新建工作区 / 重命名 / 关闭」三个操作。至少保留一个工作区。「新工作区」创建一个真正的空白工作区并把它设为当前；之后在左侧点击 Session/插件，第一个窗口会占满它，也可以使用顶部「新建窗口」或把别处的窗口拖进来。
 - **默认点击 Session 不再新建工作区**：如果同一 Session 已打开，只切回它所在的工作区，不重复创建。否则把它作为一个新窗口放入**当前工作区**，按几何评分选择一个现有窗口的一侧并压缩它。之后分隔线可拖动调整比例。
 - **插件等原页面同样处理**：现有 `main` 页（如「插件」「分屏视图」等）第一次点击会平铺进当前工作区；重复点击只聚焦已有工作区，不再新增重复窗口。generic main bridge 仍在。
 - **显式新工作区**：每个窗口标题栏右侧有「移到新工作区」按钮（方框外箭头图标）；它把该窗口从原工作区取出并创建只含此窗口的新工作区。顶部也可先点「新工作区」再点击 Session/插件。
@@ -26,6 +26,18 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **拖动的保留范围**：窗口身份、真实 Session 绑定、Host PTY、已加载的文档/未保存文本和原生视图捕获都保留。因为窗口从一棵布局树移动到另一棵，React 子树会重新挂载：终端会回放 Host 输出缓冲，CodeMirror 的光标/撤销历史等组件瞬态可能重置，但文档内容不会丢。
+
+### 0.5.0：窗口菜单、目录上下文与统一新建
+
+- **左键标题快速展开/收起**：移动不足 5px 的单击切换该窗口的全屏/平铺状态；拖动仍从同一标题区域开始。右键标题只打开菜单，不切换展开；标题栏的移到新工作区、展开/收起、关闭按钮保留，旧拆分下拉已删除。按 `Esc` 可收起展开窗口（编辑输入、菜单或弹窗打开时不会误触）。
+- **窗口标题右键菜单**：新建窗口…、重命名窗口、展开/收起、移到新工作区、关闭窗口。重命名为自定义标题，留空恢复自动标题；目录副标题仍显示真实目录。
+- **统一「新建窗口」入口**：顶部工具栏只有一个全局入口（不随窗口数增加）。弹窗左侧选择文件目录、编辑器、终端、Session 或 DSH 页面，右侧填写该类型的初始设置，并选择相对 focus 窗口的上/下/左/右半区。新窗口占所选半边，原焦点窗口缩到另一半；空工作区直接占满。没有 focus 时用面积最大的窗口作为位置目标，但默认目录仍回退到 `~`。从某窗口右键菜单打开时，以被右键窗口为位置目标。
+- **初始设置**：文件目录可选自己的根目录与是否显示隐藏文件；编辑器可选空白文档（保存默认目录）或打开已有文件，并提供从默认目录出发的文件浏览器；终端可设起始目录；Session 可选已有 Session 或新建原生 Session（选择工作目录，不存在对应 DSH Workspace 时自动注册）；DSH 页面列出当前可用原生页面。所有字段都可以在弹窗中改，只是初始值，不会改写 focus 窗口。
+- **Session / DSH 页面**：继续使用 DSH 原生机制。已有 Session 或已打开的 DSH 页面重复选择时只聚焦原窗口。新建 Session 通过 `workspaces.create` + `uiWorkspace.connectWorkspace` 取得 DSH 的空白原生会话，显示 DSH 原生新会话界面，不发送任何消息。未访问过的 DSH 页面窗口会短暂让 DSH main 渲染一次以捕获真实组件/props，再回到工作台并应用所选位置。
+- **目录副标题**：标题后以较小的半透明文字显示窗口目录（home 前缀缩写为 `~`，过长截断，悬停看完整路径）。文件目录显示当前根；编辑器显示文件所在目录/空白文档默认目录；终端显示起始目录，并尽量跟踪本地 shell 实时 cwd；Session 从 DSH 摘要读取 cwd；DSH 页面无目录上下文时不显示。
+- **文件目录独立设置**：每个文件目录窗口分别保存根目录和「显示隐藏文件」开关，随工作区状态恢复，不是全局设置。点击文件窗口顶部路径可输入绝对路径、`~/...` 或相对当前根的路径，并用系统目录选择器；确认后仅改变这个窗口的根。文件列表内右键菜单勾选「显示隐藏文件」，立即刷新列表。
+- **终端动态目录**：每终端创建时使用自己的起始目录。Python PTY 桥在不修改 shell 配置/Prompt 的情况下查询本地 shell 进程 cwd（macOS 用 lsof，Linux 试 `/proc`），用 `cwd` 协议帧送回；标题与后续新建窗口的默认目录随之更新。取不到、SSH 远端目录或进程退出时回退到最后已知/起始目录。实时 cwd 是运行时状态，不写入磁盘。
+- **过渡动画**：标题点击展开/收起、新窗口插入、关闭淡出、拖拽落位后的布局调整使用 150–190ms 的 FLIP/淡入过渡；菜单/弹窗有轻量出现动画；`prefers-reduced-motion` 时关闭。动画不改变 reducer 提交顺序，也不延迟输入。
 
 ### 自动放置选择
 
@@ -47,11 +59,11 @@ widthFit/heightFit 重罚低于 19% 宽 / 27% 高的候选
 
 ### 文件、编辑器与终端
 
-- **用户级根目录**：默认根为 `os.homedir()`；文件树懒加载 home 内目录，目录优先，支持刷新和隐藏标记。相对路径始终以 home 为根。
-- **文本编辑器**：CodeMirror；支持纯文本、Markdown、代码和配置文件，未保存状态、保存按钮与 Cmd/Ctrl+S；同一路径的窗口共享文档缓冲区。
-- **终端**：Ghostty VT/WASM 渲染真实 Host PTY，支持输入输出、尺寸变化和重启。终端由插件 Host 管理，以窗口的稳定 pane id 识别；模式关/开、拖动/重排只卸载和重挂 UI，不杀终端进程；重新打开后接管同一 shell 并回放输出。关闭对应窗口或删除工作区才释放 PTY。
+- **文件目录**：每个窗口有自己的根目录（默认取 focus 窗口的目录上下文；无 focus 时为 home）；懒加载目录、目录优先、刷新与隐藏标记保留。可以切换任意本机可读目录（如 `~/data`、`/tmp/...`），不再被旧 home 根限制；隐藏文件开关按窗口保存。
+- **文本编辑器**：CodeMirror；支持纯文本、Markdown、代码和配置文件，未保存状态、保存按钮与 Cmd/Ctrl+S；同一绝对路径的窗口共享文档缓冲区。文档路径是绝对路径；空白编辑器保留自己的默认目录上下文，打开文件后跟随其父目录。
+- **终端**：Ghostty VT/WASM 渲染真实 Host PTY，支持输入输出、尺寸变化和重启。终端由插件 Host 管理，以窗口的稳定 pane id 识别；模式关/开、拖动/重排只卸载和重挂 UI，不杀终端进程；重新打开后接管同一 shell 并回放输出。每个终端的起始目录独立，`cd` 后实时 cwd 会更新标题与默认目录。关闭对应窗口或删除工作区才释放 PTY。
 - **状态保存**：工作区、窗口布局/比例、Session 目标、原生页面标识、文件路径、未保存文档缓冲持久化；临时展开不持久化。状态由插件 Host 原子写入文件。
-- **版本迁移**：状态 schema 为 3。`0.2.0` 的 schema 1 和 `0.3.0` 的 schema 2 合法状态在 Host 读取或 controller boot 时无损迁移到 schema 3；schema 1 没有 mode 字段，默认关闭，schema 2 保留其 mode，已有页面/布局/文档原样保留。
+- **版本迁移**：状态 schema 为 4。`0.2.0` 的 schema 1、`0.3.0` 的 schema 2 和 `0.4.0` 的 schema 3 合法状态在 Host 读取或 controller boot 时无损迁移到 schema 4；schema 1 没有 mode 字段（默认关闭），旧全局 `workspaceRoot` 只在迁移时用于把相对编辑器路径/文档键改成绝对路径，并把每个旧本地窗口的目录上下文初始化为旧根。pane/app 身份、布局、文本内容全部保留。临时 `expandedPaneId/focusedPaneId/terminalCwds` 不持久化。
 
 ### DSH 继续负责的部分
 
@@ -92,7 +104,7 @@ npm run build
 - **主题一致不等于复制 DSH**：插件使用 DSH 的 token；DSH 原生插件页、会话页仍是原生组件。无权限时不读取/改写 DSH 的内部状态。
 - **视图复用依赖当前 DSH client slot 实现**：会话通过 DSH 自己的 `conversation.content` 工厂装入每个窗口的 `SessionProvider`；其它原生 `main` 页面通过按版本适配的 live slot bridge 复用真实组件与授权 props。升级 DSH 后需复验；不是稳定的跨版本公共 SDK。
 - **DSH 身份与权限是唯一边界**：Host route 需要当前 DSH 已认证 owner，不接受其他 peer。文件/终端操作由同用户 Node 进程执行，是产品路径校验而不是 OS 隔离沙箱。
-- **文件边界**：绝对路径、`..` 越出、指向根外的符号链接、悬空写入目标会被拒绝；文本 >5 MB 或二进制不打开。文件树跳过符号链接条目；不是完整文件管理器，没有重命名、移动、删除、搜索、Git。
+- **文件边界**：文件窗口可以浏览任意本机绝对目录，读写由 DSH 同用户 OS 权限控制（不是 OS 沙箱），旧 home 边界不再用于限制新窗口。文本 >5 MB 或二进制不打开；目录条目中的符号链接仍不显示；没有文件重命名、移动、删除、搜索、Git。
 - **多 Session 并发**：多个 Session 窗口可同时打开并平铺在同一工作区或不同工作区，各自保留真实会话/滚动/输入状态；仍不是独立 OS 窗口。
 - **拖动是布局移动，不是 React 实例保活**：移动后持久文档、Session/PTY 与主题/原生捕获保留，但局部临时 UI（光标、撤销栈、折叠状态）可能因重新挂载而重置。窗口内部具体应用若有未持久化的本地表单状态，也可能重置。
 - **终端生命周期**：DSH Host 运行期间，切换模式/面板卸载/拖动不杀终端；关闭最后一个终端窗口、删除工作区、停用插件或 DSH 退出会释放进程。DSH 整进程重启后旧 shell 不跨重启保留，终端窗口会按需启动新 shell。
@@ -107,23 +119,27 @@ locale/{zh,en}.json                    插件显示文本
 icon.svg                               插件图标
 src/host/index.ts                      Host 入口：同源 route、认证/owner gate
 src/host/workbenchHost.ts              无传输依赖的 bootstrap/state/fs/pty 分发
-src/host/files.ts                      home 内文件列目录、读写、越界校验
+src/host/files.ts                      任意绝对/~/相对 fallback 路径的列目录、stat、读写
 src/host/terminals.ts                  PTY 管理、输出缓冲、生命周期
 src/host/stateStore.ts                 原子 JSON 状态存储 + 旧 schema 迁移
-src/shared/types.ts                    schema 3、工作区/窗口/应用、SnapZone、文件、PTY 类型
-src/shared/validateState.ts            结构校验与 schema 1/2 → 3 迁移
+src/shared/types.ts                    schema 4、工作区/窗口/应用、目录/设置、SnapZone、文件、PTY 类型
+src/shared/paths.ts                    前后端共用的 POSIX 路径/~/显示辅助
+src/shared/validateState.ts            结构校验与 schema 1/2/3 → 4 迁移
 src/client/index.tsx                   Client apply：controller、style、bridge、slot 注册
 src/client/workbenchController.ts      全局模式、Session 引用、保存、导航编排
 src/client/nativeBridge.ts             捕获真实 DSH main 页面并转成工作台窗口
-src/client/ui/WorkbenchPanel.tsx       工作区标签、自动/显式创建入口、拖动层、光标预览
-src/client/ui/components/PageSurface.tsx            空工作区与布局树渲染
-src/client/ui/components/PaneView.tsx               窗口标题栏、拖动把手、新工作区/拆分/展开/关闭
+src/client/ui/WorkbenchPanel.tsx       工作区标签与右键菜单、全局新建入口、拖动层、焦点与动画
+src/client/ui/components/NewWindowDialog.tsx       统一新建窗口：类型/设置/四向位置/文件浏览器
+src/client/ui/components/ContextMenu.tsx           通用可访问右键菜单
+src/client/ui/components/PageSurface.tsx            空工作区、布局树、FLIP 过渡
+src/client/ui/components/PaneView.tsx               窗口标题、目录副标题、左键展开、右键菜单
 src/client/ui/components/WorkbenchModeToggle.tsx    左侧栏设置上方的模式开关
 src/client/ui/components/SessionWindow.tsx          每个 Session 的 DSH Provider 窗口
 src/client/ui/components/NativePageWindow.tsx       原生 DSH 页面窗口
 src/client/ui/windows/SessionConversationView.tsx   嵌入式真实会话内容（conversation.content）
 src/client/ui/state/layout.ts          split/移除/四向 dock、自动放置评分、指针落点与预览几何
-src/client/ui/state/workbench.ts       纯 reducer：自动打开、去重、跨工作区 movePane、文档缓冲
+src/client/ui/state/workbench.ts       纯 reducer：目录上下文、窗口设置、焦点、去重、movePane、文档
+src/client/ui/state/windowPresentation.ts          窗口自动标题/自定义标题展示
 src/client/ui/panes/...                文件、CodeMirror、Ghostty 与主题解析
 src/client/ui/styles.css               全量 DSH token 样式 + 零特异性原生排版隔离
 tests/                                 状态、布局算法、样式、控制器、Host、文件、终端协议测试

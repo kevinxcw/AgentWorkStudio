@@ -26,7 +26,9 @@ function messageOf(error: unknown): string {
 }
 
 export function TerminalPane({ appId, paneId }: { appId: string; paneId: string }) {
-  const { state, theme } = useWorkbench()
+  const { state, theme, dispatch } = useWorkbench()
+  const app = state.apps[appId]
+  const startDirectory = app?.kind === 'terminal' ? app.directory : undefined
   const hostRef = useRef<HTMLDivElement>(null)
   const [attempt, setAttempt] = useState(0)
   const [status, setStatus] = useState<'starting' | 'running' | 'exited' | 'failed'>('starting')
@@ -48,7 +50,14 @@ export function TerminalPane({ appId, paneId }: { appId: string; paneId: string 
     let pollTimer = 0
     let startRetryTimer = 0
     let cursor = 0
+    let reportedCwd = ''
     let writeChain: Promise<unknown> = Promise.resolve()
+
+    const reportCwd = (cwd: string | undefined) => {
+      if (!cwd || !cwd.startsWith('/') || cwd === reportedCwd) return
+      reportedCwd = cwd
+      dispatch({ type: 'setTerminalCwd', paneId, cwd })
+    }
 
     setStatus('starting')
     setExitCode(null)
@@ -92,6 +101,7 @@ export function TerminalPane({ appId, paneId }: { appId: string; paneId: string 
         const result = await workbenchApi.ptyRead(paneId, cursor)
         if (disposed) return
         cursor = result.next
+        reportCwd(result.cwd)
         for (const chunk of result.chunks) terminal?.write(decodeBase64(chunk.data))
         if (result.exited) {
           setExitCode(result.code)
@@ -132,8 +142,14 @@ export function TerminalPane({ appId, paneId }: { appId: string; paneId: string 
 
         const cols = Math.max(2, terminal.cols || 80)
         const rows = Math.max(1, terminal.rows || 24)
-        const started = await workbenchApi.ptyStart({ key: paneId, cols, rows })
+        const started = await workbenchApi.ptyStart({
+          key: paneId,
+          cols,
+          rows,
+          ...(startDirectory ? { cwd: startDirectory } : {}),
+        })
         if (disposed) return
+        dispatch({ type: 'setTerminalCwd', paneId, cwd: started.cwd })
         setShellName(started.shell)
         setStatus('running')
 
@@ -180,7 +196,7 @@ export function TerminalPane({ appId, paneId }: { appId: string; paneId: string 
       }
       host.replaceChildren()
     }
-  }, [attempt, state.workspaceRoot, paneId, theme])
+  }, [attempt, dispatch, paneId, startDirectory, theme])
 
   const statusText =
     status === 'running'

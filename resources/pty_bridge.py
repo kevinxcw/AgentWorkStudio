@@ -13,11 +13,14 @@ import json
 import os
 import pty
 import select
+import shutil
 import signal
 import struct
+import subprocess
 import sys
 import threading
 import termios
+import time
 import traceback
 
 
@@ -103,6 +106,59 @@ def exit_code_of(status):
     return 1
 
 
+def process_cwd(pid):
+    """Best-effort local cwd of the shell process, without shell integration.
+
+    macOS has no /proc. lsof is shipped with the system and reports the cwd
+    file descriptor for a same-user process; Linux uses its procfs symlink.
+    A custom prompt or rc file is never modified. Failure simply keeps the
+    last known directory.
+    """
+    if pid <= 0:
+        return None
+    try:
+        return os.readlink("/proc/%d/cwd" % pid)
+    except OSError:
+        pass
+    lsof = shutil.which("lsof") or ("/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else None)
+    if lsof is None:
+        return None
+    try:
+        result = subprocess.run(
+            [lsof, "-a", "-d", "cwd", "-p", str(pid), "-F0"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=1.5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    for field in result.stdout.split(b"\0"):
+        if field.startswith(b"n"):
+            try:
+                value = field[1:].decode("utf-8", "surrogateescape")
+            except Exception:
+                return None
+            return value if value.startswith("/") else None
+    return None
+
+
+def cwd_watcher(pid, initial):
+    last = initial
+    # Polling after the shell has had a chance to consume input keeps the
+    # spawned helper inexpensive while making interactive `cd` visible quickly.
+    while True:
+        time.sleep(0.7)
+        if child_pid != pid:
+            return
+        found = process_cwd(pid)
+        if found and found != last:
+            last = found
+            send({"type": "cwd", "cwd": found})
+
+
 def main():
     global master_fd, child_pid
     try:
@@ -133,6 +189,7 @@ def main():
     set_window_size(cols, rows)
     send({"type": "ready", "shell": shell, "cwd": cwd, "pid": child_pid})
     threading.Thread(target=input_reader, daemon=True).start()
+    threading.Thread(target=cwd_watcher, args=(child_pid, cwd), daemon=True).start()
 
     status = None
     while True:

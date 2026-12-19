@@ -13,7 +13,7 @@ afterEach(async () => {
 })
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'agent-work-studio-host-'))
+  const dir = await fs.realpath(await mkdtemp(join(tmpdir(), 'agent-work-studio-host-')))
   cleanup.push(dir)
   return dir
 }
@@ -45,12 +45,12 @@ describe('StateStore', () => {
     delete legacy.modeEnabled
     await fs.writeFile(store.file, JSON.stringify(legacy), 'utf8')
     const loaded = await store.load()
-    expect(loaded).toMatchObject({ schemaVersion: 3, modeEnabled: false })
+    expect(loaded).toMatchObject({ schemaVersion: 4, modeEnabled: false })
     expect(loaded?.pages).toEqual(current.pages)
 
     const v2 = { ...current, schemaVersion: 2, modeEnabled: true }
     await fs.writeFile(store.file, JSON.stringify(v2), 'utf8')
-    expect(await store.load()).toMatchObject({ schemaVersion: 3, modeEnabled: true })
+    expect(await store.load()).toMatchObject({ schemaVersion: 4, modeEnabled: true })
   })
 })
 
@@ -61,17 +61,20 @@ describe('WorkbenchHost transport-neutral API', () => {
     const stateDir = join(base, 'state')
     await fs.mkdir(join(root, 'notes'), { recursive: true })
     await fs.writeFile(join(root, 'notes', 'a.md'), 'alpha', 'utf8')
-    const host = new WorkbenchHost({ root, stateDir, terminal: { shell: '/bin/zsh' } })
+    const host = new WorkbenchHost({ root, home: root, stateDir, terminal: { shell: '/bin/zsh' } })
     const snapshot = toPersistedState(createInitialState(root))
     await host.handle('state/save', { state: snapshot })
-    expect(await host.handle('bootstrap', {})).toEqual({ root, state: snapshot })
+    expect(await host.handle('bootstrap', {})).toEqual({ root, home: root, state: snapshot })
     expect(await host.handle('fs/list-dir', { path: 'notes' })).toEqual([
-      { name: 'a.md', path: 'notes/a.md', kind: 'file', hidden: false },
+      { name: 'a.md', path: join(root, 'notes', 'a.md'), kind: 'file', hidden: false },
     ])
     expect(await host.handle('fs/read-file', { path: 'notes/a.md' })).toMatchObject({ content: 'alpha', size: 5 })
     await host.handle('fs/write-file', { path: 'notes/a.md', content: 'beta' })
     expect(await fs.readFile(join(root, 'notes', 'a.md'), 'utf8')).toBe('beta')
-    await expect(host.handle('fs/read-file', { path: '../escape' })).rejects.toThrow('路径超出')
+    await expect(host.handle('fs/stat', { path: join(root, 'notes', 'a.md') })).resolves.toMatchObject({
+      kind: 'file',
+    })
+    await expect(host.handle('fs/read-file', { path: join(base, 'missing.md') })).rejects.toThrow()
     await expect(host.handle('missing-route', {})).rejects.toThrow('未知')
     host.dispose()
   })
@@ -80,12 +83,12 @@ describe('WorkbenchHost transport-neutral API', () => {
     const base = await tempDir()
     const root = join(base, 'home')
     await fs.mkdir(root, { recursive: true })
-    const first = new WorkbenchHost({ root, stateDir: join(base, 'state') })
+    const first = new WorkbenchHost({ root, home: root, stateDir: join(base, 'state') })
     const snapshot = toPersistedState(createInitialState(root))
     await first.handle('state/save', { state: snapshot })
     first.dispose()
-    const second = new WorkbenchHost({ root, stateDir: join(base, 'state') })
-    expect(await second.handle('bootstrap', {})).toEqual({ root, state: snapshot })
+    const second = new WorkbenchHost({ root, home: root, stateDir: join(base, 'state') })
+    expect(await second.handle('bootstrap', {})).toEqual({ root, home: root, state: snapshot })
     second.dispose()
   })
 })

@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { fileURLToPath } from 'node:url'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { TerminalManager } from '../src/host/terminals'
 
 const managers: TerminalManager[] = []
+const cleanup: string[] = []
 afterEach(() => {
   for (const manager of managers.splice(0)) manager.dispose()
+})
+afterEach(async () => {
+  await Promise.all(cleanup.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
 
 async function waitFor<T>(probe: () => T | undefined, timeoutMs = 3000): Promise<T> {
@@ -59,5 +66,31 @@ describe('TerminalManager bridge protocol', () => {
     expect(ended.code).toBe(0)
     manager.kill('pane-test')
     expect(() => manager.read('pane-test', 0)).toThrow('不存在')
+  })
+
+  it('starts each new shell in its requested cwd and publishes later cwd protocol frames', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'agent-work-studio-terminal-'))
+    cleanup.push(base)
+    const first = join(base, 'first')
+    const second = join(base, 'second')
+    const manager = new TerminalManager({
+      cwd: process.cwd(),
+      bridgeScript: fileURLToPath(new URL('./fixtures/fake-terminal-bridge.py', import.meta.url)),
+    })
+    managers.push(manager)
+    const started = manager.start({ key: 'custom-cwd', cols: 80, rows: 24, cwd: base })
+    expect(started.cwd).toBe(base)
+    const readStarted = manager.read('custom-cwd', 0)
+    expect(readStarted.cwd).toBe(base)
+    manager.write('custom-cwd', `cwd ${second}\n`)
+    const moved = await waitFor(() => {
+      const result = manager.read('custom-cwd', 0)
+      return result.cwd === second ? result : undefined
+    })
+    expect(moved.cwd).toBe(second)
+    const again = manager.start({ key: 'custom-cwd', cols: 100, rows: 30, cwd: first })
+    expect(again.cwd).toBe(second)
+    expect(() => manager.start({ key: 'bad-cwd', cols: 80, rows: 24, cwd: join(base, 'missing') }))
+      .toThrow('起始目录')
   })
 })

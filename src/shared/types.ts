@@ -1,5 +1,5 @@
-export const SCHEMA_VERSION = 3
-export const LEGACY_SCHEMA_VERSIONS = [1, 2] as const
+export const SCHEMA_VERSION = 4
+export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3] as const
 
 export type LocalAppKind = 'files' | 'editor' | 'terminal'
 /** Session and native DSH-page windows are composed by the Client half. */
@@ -7,6 +7,8 @@ export type AppKind = LocalAppKind | 'session' | 'dsh-page'
 export type SplitDirection = 'row' | 'column'
 /** Four edge snap zones supported by window dragging, plus a whole-workspace drop. */
 export type SnapZone = 'left' | 'right' | 'top' | 'bottom' | 'fill'
+/** Direction used by the new-window dialog for an explicit split. */
+export type InsertionZone = Exclude<SnapZone, 'fill'>
 
 export interface Pane {
   id: string
@@ -43,14 +45,39 @@ export interface WorkPage {
 export interface AppInstance {
   id: string
   kind: AppKind
-  /** Editor windows point at one shared document buffer keyed by home-relative path. */
+  /** User-defined window title. Empty/absent means the automatic/dynamic title. */
+  customTitle?: string
+  /** Files window: the absolute directory currently used as its tree root. */
+  fileRoot?: string
+  /** Files window: whether dotfiles are shown in its tree. */
+  showHidden?: boolean
+  /**
+   * Editor windows point at one shared document buffer keyed by absolute path.
+   * `directory` is the initial/blank-document directory context.
+   */
   filePath?: string
+  /** Directory context for editor and terminal windows (and a new Session's cwd). */
+  directory?: string
   /** Session windows are bound to one durable DSH Session identity. */
   sessionId?: string
   /** Non-conversation windows mirror one registered main-slot page. */
   panelId?: string
   /** Title captured when a native DSH page was opened as a window. */
   title?: string
+}
+
+/** Complete description of a window built by the unified New Window dialog. */
+export type NewWindowSpec =
+  | { kind: 'files'; fileRoot: string; showHidden?: boolean }
+  | { kind: 'editor'; directory: string; filePath?: string }
+  | { kind: 'terminal'; directory: string }
+  | { kind: 'session'; sessionId: string; title?: string; directory?: string }
+  | { kind: 'dsh-page'; panelId: string; title: string }
+
+/** Explicit placement relative to a target window, or filling an empty workspace. */
+export interface WindowPlacement {
+  targetPaneId: string | null
+  zone: SnapZone
 }
 
 export type DocumentStatus = 'loading' | 'ready' | 'error'
@@ -78,16 +105,30 @@ export interface WorkbenchState {
   documents: Record<string, DocumentState>
   /** Temporary presentation state. Deliberately excluded from persistence. */
   expandedPaneId: string | null
+  /** Last window the user interacted with on the visible workspace. */
+  focusedPaneId: string | null
+  /** Runtime directory reported by live local shells, keyed by pane id. */
+  terminalCwds: Record<string, string>
 }
 
-export type PersistedWorkbenchState = Omit<WorkbenchState, 'expandedPaneId'>
+export type PersistedWorkbenchState = Omit<
+  WorkbenchState,
+  'expandedPaneId' | 'focusedPaneId' | 'terminalCwds'
+>
 
 export interface FileEntry {
   name: string
-  /** Path relative to the user-level root, always using `/`. */
+  /** Absolute path using `/`; the files window owns its current root. */
   path: string
   kind: 'file' | 'directory'
   hidden: boolean
+}
+
+export interface PathStatResult {
+  path: string
+  kind: 'file' | 'directory'
+  size: number
+  mtimeMs: number
 }
 
 export interface FileReadResult {
@@ -98,6 +139,7 @@ export interface FileReadResult {
 
 export interface WorkbenchBootstrap {
   root: string
+  home: string
   state: PersistedWorkbenchState | null
 }
 
@@ -106,6 +148,8 @@ export interface PtyStartRequest {
   key: string
   cols: number
   rows: number
+  /** Per-terminal starting directory. An existing shell keeps its live cwd. */
+  cwd?: string
 }
 
 export interface PtyStartResult {
@@ -125,5 +169,7 @@ export interface PtyReadResult {
   next: number
   exited: boolean
   code: number | null
+  /** Local shell's current working directory when the bridge knows it. */
+  cwd?: string
   error?: string
 }

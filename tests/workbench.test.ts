@@ -5,11 +5,21 @@ import {
   isDocumentDirty,
   isValidPersistedState,
   migratePersistedState,
+  paneDirectory,
   toPersistedState,
   workbenchReducer,
 } from '../src/client/ui/state/workbench'
-import { collectPaneIds, collectPaneRects, type LayoutRect } from '../src/client/ui/state/layout'
+import {
+  collectPaneIds,
+  collectPaneRects,
+  largestPaneId,
+  type LayoutRect,
+} from '../src/client/ui/state/layout'
+import { automaticPaneTitle } from '../src/client/ui/state/windowPresentation'
 import type { SnapZone } from '../src/shared/types'
+
+const HOME = '/tmp/home'
+const at = (name: string): string => `${HOME}/${name}`
 
 function homePage(state: ReturnType<typeof createInitialState>) {
   return state.pages.find((page) => page.name === '主页') ?? state.pages[0]
@@ -43,29 +53,41 @@ describe('user-level Workbench canvas', () => {
     expect(state.workspaceRoot).toBe('/Users/example')
     expect(state.pages.map((page) => page.name)).toEqual(['主页'])
     expect(state.expandedPaneId).toBeNull()
-    expect(state.schemaVersion).toBe(3)
+    expect(state.schemaVersion).toBe(4)
     expect(state.modeEnabled).toBe(false)
+    expect(state.focusedPaneId).toBeNull()
+    expect(state.terminalCwds).toEqual({})
     expect(Object.values(state.apps).map((app) => app.kind).sort()).toEqual(['editor', 'files', 'terminal'])
     for (const paneId of collectPaneIds(homePage(state).layout)) {
       expect(state.panes[paneId]).toBeDefined()
       expect(state.apps[state.panes[paneId].appId]).toBeDefined()
     }
+    const apps = Object.values(state.apps)
+    expect(apps.find((app) => app.kind === 'files')).toMatchObject({
+      fileRoot: '/Users/example',
+      showHidden: false,
+    })
+    expect(apps.find((app) => app.kind === 'editor')).toMatchObject({ directory: '/Users/example' })
+    expect(apps.find((app) => app.kind === 'terminal')).toMatchObject({ directory: '/Users/example' })
     expect('dsh' in state).toBe(false)
   })
 
   it('switches pages without touching documents or transient expansion', () => {
     let state = createInitialState('/tmp/home')
     const editor = findPane(state, 'editor')
-    state = workbenchReducer(state, { type: 'openFile', paneId: editor, path: 'notes/draft.md' })
-    state = workbenchReducer(state, { type: 'docLoaded', path: 'notes/draft.md', content: 'hello' })
+    state = workbenchReducer(state, { type: 'openFile', paneId: editor, path: at('notes/draft.md') })
+    state = workbenchReducer(state, { type: 'docLoaded', path: at('notes/draft.md'), content: 'hello' })
     state = workbenchReducer(state, { type: 'toggleExpand', paneId: editor })
     expect(state.expandedPaneId).toBe(editor)
     state = workbenchReducer(state, { type: 'addPage' })
     const added = state.pages[state.pages.length - 1]
     expect(state.activePageId).toBe(added.id)
     expect(state.expandedPaneId).toBeNull()
-    expect(state.documents['notes/draft.md'].content).toBe('hello')
-    expect(state.apps[state.panes[editor].appId].filePath).toBe('notes/draft.md')
+    expect(state.documents[at('notes/draft.md')].content).toBe('hello')
+    expect(state.apps[state.panes[editor].appId]).toMatchObject({
+      filePath: at('notes/draft.md'),
+      directory: at('notes'),
+    })
   })
 
   it('expands and collapses a pane only as temporary view state', () => {
@@ -76,6 +98,239 @@ describe('user-level Workbench canvas', () => {
     expect(state.expandedPaneId).toBe(editor)
     expect(JSON.stringify(state.pages)).toBe(before)
     expect(workbenchReducer(state, { type: 'collapseExpanded' }).expandedPaneId).toBeNull()
+  })
+})
+
+describe('focus, window metadata, and directory contexts', () => {
+  it('tracks the last interacted window per visible workspace and clears it on tab changes', () => {
+    let state = createInitialState(HOME)
+    const files = findPane(state, 'files')
+    const editor = findPane(state, 'editor')
+    expect(state.focusedPaneId).toBeNull()
+    state = workbenchReducer(state, { type: 'focusPane', paneId: files })
+    expect(state.focusedPaneId).toBe(files)
+    state = workbenchReducer(state, { type: 'toggleExpand', paneId: editor })
+    expect(state.focusedPaneId).toBe(editor)
+    expect(state.expandedPaneId).toBe(editor)
+    state = workbenchReducer(state, { type: 'addPage' })
+    expect(state.focusedPaneId).toBeNull()
+    expect(state.expandedPaneId).toBeNull()
+    expect(workbenchReducer(state, { type: 'focusPane', paneId: editor })).toBe(state)
+    expect(state.pages[0].layout).not.toBeNull()
+    expect(largestPaneId(state.pages[0].layout)).toBe(editor)
+  })
+
+  it('uses custom window names without changing the directory subtitle', () => {
+    let state = createInitialState('/Users/example')
+    const files = findPane(state, 'files')
+    state = workbenchReducer(state, { type: 'setFilesRoot', paneId: files, root: '/Users/example/data' })
+    state = workbenchReducer(state, { type: 'renameWindow', paneId: files, title: '  数据目录  ' })
+    expect(automaticPaneTitle(state, files)).toBe('数据目录')
+    expect(paneDirectory(state, files)).toBe('/Users/example/data')
+    state = workbenchReducer(state, { type: 'renameWindow', paneId: files, title: '   ' })
+    expect(state.apps[state.panes[files].appId].customTitle).toBeUndefined()
+    expect(automaticPaneTitle(state, files)).toBe('文件目录')
+  })
+
+  it('keeps file root and hidden preference independent per files window', () => {
+    let state = createInitialState(HOME)
+    const first = findPane(state, 'files')
+    state = workbenchReducer(state, { type: 'setFilesRoot', paneId: first, root: at('data') })
+    state = workbenchReducer(state, { type: 'setFilesShowHidden', paneId: first, showHidden: true })
+    const target = findPane(state, 'editor')
+    state = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: { kind: 'files', fileRoot: at('other'), showHidden: false },
+      placement: { targetPaneId: target, zone: 'right' },
+    })
+    const apps = Object.values(state.apps)
+    const firstApp = state.apps[state.panes[first].appId]
+    const secondPane = collectPaneIds(homePage(state).layout).find((paneId) => {
+      const app = state.apps[state.panes[paneId].appId]
+      return app.kind === 'files' && app.fileRoot === at('other')
+    })!
+    expect(firstApp).toMatchObject({ fileRoot: at('data'), showHidden: true })
+    expect(state.apps[state.panes[secondPane].appId]).toMatchObject({
+      fileRoot: at('other'),
+      showHidden: false,
+    })
+    expect(Object.values(state.apps).filter((app) => app.kind === 'files')).toHaveLength(2)
+    expect(apps).toHaveLength(Object.keys(state.apps).length)
+
+    state = workbenchReducer(state, { type: 'setFilesShowHidden', paneId: first, showHidden: false })
+    expect(state.apps[state.panes[first].appId].showHidden).toBe(false)
+    expect(state.apps[state.panes[secondPane].appId].showHidden).toBe(false)
+    const restored = fromPersistedState(toPersistedState(state))
+    expect(restored.apps[state.panes[first].appId]).toMatchObject({ fileRoot: at('data') })
+  })
+
+  it('derives defaults from file roots, editor paths, terminal runtime cwd, and Session cwd', () => {
+    let state = createInitialState('/Users/example')
+    const files = findPane(state, 'files')
+    const editor = findPane(state, 'editor')
+    const terminal = findPane(state, 'terminal')
+    state = workbenchReducer(state, { type: 'setFilesRoot', paneId: files, root: '/Users/example/data' })
+    state = workbenchReducer(state, { type: 'openFile', paneId: editor, path: '/Users/example/work/main.ts' })
+    state = workbenchReducer(state, { type: 'setTerminalCwd', paneId: terminal, cwd: '/Users/example/work/deep' })
+    expect(paneDirectory(state, files)).toBe('/Users/example/data')
+    expect(paneDirectory(state, editor)).toBe('/Users/example/work')
+    expect(paneDirectory(state, terminal)).toBe('/Users/example/work/deep')
+
+    state = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: { kind: 'session', sessionId: 's-new', title: 'Session', directory: '/Users/example/project' },
+    })
+    const sessionPane = collectPaneIds(homePage(state).layout).find(
+      (paneId) => state.apps[state.panes[paneId].appId].sessionId === 's-new',
+    )!
+    expect(paneDirectory(state, sessionPane, { byId: { 's-new': { cwd: '/Users/example/project' } } }))
+      .toBe('/Users/example/project')
+    expect(paneDirectory(state, sessionPane)).toBe('/Users/example/project')
+
+    state = workbenchReducer(state, { type: 'openNativeWindow', panelId: 'plugins', title: '插件' })
+    const nativePane = paneOfKind(state, homePage(state), 'dsh-page')
+    expect(paneDirectory(state, nativePane)).toBeUndefined()
+    state = workbenchReducer(state, { type: 'closePane', paneId: terminal })
+    expect(state.terminalCwds[terminal]).toBeUndefined()
+  })
+})
+
+describe('unified new-window placement', () => {
+  it('creates a file window with initial settings in the chosen top half and removes it without a duplicate', () => {
+    let state = createInitialState(HOME)
+    const target = findPane(state, 'editor')
+    const before = rectOf(state, target)
+    const count = Object.keys(state.panes).length
+    state = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: { kind: 'files', fileRoot: '/tmp/data', showHidden: true },
+      placement: { targetPaneId: target, zone: 'top' },
+    })
+    expect(Object.keys(state.panes)).toHaveLength(count + 1)
+    const createdPane = state.focusedPaneId!
+    expect(createdPane).not.toBe(target)
+    expect(state.panes[createdPane]).toBeDefined()
+    const created = rectOf(state, createdPane)
+    expect(created.x).toBeCloseTo(before.x, 6)
+    expect(created.y).toBeCloseTo(before.y, 6)
+    expect(created.width).toBeCloseTo(before.width, 6)
+    expect(created.height).toBeCloseTo(before.height / 2, 6)
+    expect(rectOf(state, target).y).toBeCloseTo(before.y + before.height / 2, 6)
+    expect(state.apps[state.panes[createdPane].appId]).toMatchObject({
+      kind: 'files',
+      fileRoot: '/tmp/data',
+      showHidden: true,
+    })
+    expect(state.activePageId).toBe(homePage(state).id)
+  })
+
+  it('creates editor and terminal windows at all four sides with their requested directory context', () => {
+    const zones = ['left', 'right', 'top', 'bottom'] as const
+    for (const zone of zones) {
+      let state = createInitialState(HOME)
+      const target = findPane(state, 'editor')
+      const before = rectOf(state, target)
+      state = workbenchReducer(state, {
+        type: 'createWindow',
+        spec: {
+          kind: 'terminal',
+          directory: '/tmp/custom/terminal',
+        },
+        placement: { targetPaneId: target, zone },
+      })
+      const createdPane = state.focusedPaneId!
+      expect(state.apps[state.panes[createdPane].appId]).toMatchObject({
+        kind: 'terminal',
+        directory: '/tmp/custom/terminal',
+      })
+      expect(state.terminalCwds[createdPane]).toBe('/tmp/custom/terminal')
+      const created = rectOf(state, createdPane)
+      const original = rectOf(state, target)
+      if (zone === 'left') {
+        expect(created).toMatchObject({ x: before.x, y: before.y, width: before.width / 2, height: before.height })
+        expect(original.x).toBeCloseTo(before.x + before.width / 2, 6)
+      } else if (zone === 'right') {
+        expect(original.x).toBeCloseTo(before.x, 6)
+        expect(created).toMatchObject({ y: before.y, width: before.width / 2, height: before.height })
+        expect(created.x).toBeCloseTo(before.x + before.width / 2, 6)
+      } else if (zone === 'top') {
+        expect(created).toMatchObject({ x: before.x, y: before.y, width: before.width, height: before.height / 2 })
+        expect(original.y).toBeCloseTo(before.y + before.height / 2, 6)
+      } else {
+        expect(original.y).toBeCloseTo(before.y, 6)
+        expect(created).toMatchObject({ x: before.x, width: before.width, height: before.height / 2 })
+        expect(created.y).toBeCloseTo(before.y + before.height / 2, 6)
+      }
+    }
+  })
+
+  it('fills an empty workspace and accepts editor file plus Session and native-page specs', () => {
+    let state = createInitialState(HOME)
+    state = workbenchReducer(state, { type: 'addPage' })
+    const blank = state.activePageId
+    state = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: {
+        kind: 'editor',
+        filePath: '/tmp/data/config.toml',
+        directory: '/tmp/data',
+      },
+      placement: { targetPaneId: null, zone: 'fill' },
+    })
+    expect(state.pages.find((page) => page.id === blank)?.layout?.type).toBe('pane')
+    expect(state.pages.find((page) => page.id === blank)?.layout).toEqual({
+      type: 'pane',
+      paneId: state.focusedPaneId,
+    })
+    expect(state.documents['/tmp/data/config.toml']).toBeDefined()
+    expect(state.focusedPaneId).not.toBeNull()
+    const editorPane = state.focusedPaneId!
+
+    state = workbenchReducer(state, { type: 'addPage' })
+    const sessionPage = state.activePageId
+    state = workbenchReducer(state, {
+      type: 'openSessionWindow',
+      sessionId: 'session-a',
+      title: 'Session A',
+    })
+    const sessionPane = state.focusedPaneId!
+    const layoutBefore = state.pages.find((page) => page.id === sessionPage)?.layout
+    const paneCountBefore = Object.keys(state.panes).length
+
+    state = workbenchReducer(state, { type: 'setActivePage', pageId: homePage(state).id })
+    const duplicate = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: { kind: 'session', sessionId: 'session-a', title: 'Session A' },
+      placement: { targetPaneId: editorPane, zone: 'left' },
+    })
+    expect(duplicate.activePageId).toBe(sessionPage)
+    expect(duplicate.focusedPaneId).toBe(sessionPane)
+    expect(duplicate.pages.find((page) => page.id === sessionPage)?.layout).toBe(layoutBefore)
+    expect(Object.keys(duplicate.panes)).toHaveLength(paneCountBefore)
+
+    state = workbenchReducer(state, { type: 'addPage' })
+    state = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: { kind: 'session', sessionId: 'session-new', title: '新会话', directory: '/tmp/data' },
+      placement: { targetPaneId: null, zone: 'fill' },
+    })
+    expect(state.apps[state.panes[state.focusedPaneId!].appId]).toMatchObject({
+      kind: 'session',
+      sessionId: 'session-new',
+      directory: '/tmp/data',
+    })
+    state = workbenchReducer(state, { type: 'addPage' })
+    const thirdPage = state.activePageId
+    state = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: { kind: 'dsh-page', panelId: 'plugins', title: '插件' },
+      placement: { targetPaneId: null, zone: 'fill' },
+    })
+    expect(state.pages.find((page) => page.id === thirdPage)?.layout?.type).toBe('pane')
+    expect(state.apps[state.panes[state.focusedPaneId!].appId]).toMatchObject({
+      kind: 'dsh-page',
+      panelId: 'plugins',
+    })
   })
 })
 
@@ -115,11 +370,11 @@ describe('splitting, resizing, and closing panes', () => {
     let state = createInitialState('/tmp/home')
     const editor = findPane(state, 'editor')
     const appId = state.panes[editor].appId
-    state = workbenchReducer(state, { type: 'openFile', paneId: editor, path: 'one.md' })
+    state = workbenchReducer(state, { type: 'openFile', paneId: editor, path: at('one.md') })
     state = workbenchReducer(state, { type: 'closePane', paneId: editor })
     expect(state.panes[editor]).toBeUndefined()
     expect(state.apps[appId]).toBeUndefined()
-    expect(state.documents['one.md']).toBeUndefined()
+    expect(state.documents[at('one.md')]).toBeUndefined()
 
     state = workbenchReducer(state, { type: 'addPage' })
     const blank = state.pages[state.pages.length - 1]
@@ -145,58 +400,59 @@ describe('shared document buffers', () => {
   it('tracks edits and keeps content chosen at save time', () => {
     let state = createInitialState('/tmp/home')
     const pane = findPane(state, 'editor')
-    state = workbenchReducer(state, { type: 'openFile', paneId: pane, path: 'docs/note.md' })
-    state = workbenchReducer(state, { type: 'docLoaded', path: 'docs/note.md', content: 'one' })
-    expect(isDocumentDirty(state.documents['docs/note.md'])).toBe(false)
-    state = workbenchReducer(state, { type: 'docChange', path: 'docs/note.md', content: 'two' })
-    expect(isDocumentDirty(state.documents['docs/note.md'])).toBe(true)
-    state = workbenchReducer(state, { type: 'docChange', path: 'docs/note.md', content: 'three' })
-    state = workbenchReducer(state, { type: 'docSaved', path: 'docs/note.md', savedContent: 'two', savedAt: 1 })
-    expect(state.documents['docs/note.md'].content).toBe('three')
-    expect(isDocumentDirty(state.documents['docs/note.md'])).toBe(true)
+    const note = at('docs/note.md')
+    state = workbenchReducer(state, { type: 'openFile', paneId: pane, path: note })
+    state = workbenchReducer(state, { type: 'docLoaded', path: note, content: 'one' })
+    expect(isDocumentDirty(state.documents[note])).toBe(false)
+    state = workbenchReducer(state, { type: 'docChange', path: note, content: 'two' })
+    expect(isDocumentDirty(state.documents[note])).toBe(true)
+    state = workbenchReducer(state, { type: 'docChange', path: note, content: 'three' })
+    state = workbenchReducer(state, { type: 'docSaved', path: note, savedContent: 'two', savedAt: 1 })
+    expect(state.documents[note].content).toBe('three')
+    expect(isDocumentDirty(state.documents[note])).toBe(true)
   })
 
   it('opens files in an existing editor or splits a new editor when none exists', () => {
     let state = createInitialState('/tmp/home')
     const editor = findPane(state, 'editor')
     const files = findPane(state, 'files')
-    state = workbenchReducer(state, { type: 'openFileSmart', fromPaneId: files, path: 'first.md' })
-    expect(state.apps[state.panes[editor].appId].filePath).toBe('first.md')
+    state = workbenchReducer(state, { type: 'openFileSmart', fromPaneId: files, path: at('first.md') })
+    expect(state.apps[state.panes[editor].appId].filePath).toBe(at('first.md'))
 
     state = workbenchReducer(state, { type: 'addPage' })
     const added = state.pages[state.pages.length - 1]
     state = workbenchReducer(state, { type: 'addLocalWindow', pageId: added.id, kind: 'files' })
     const filesOnly = collectPaneIds(state.pages[state.pages.length - 1].layout)[0]
     const before = Object.keys(state.panes).length
-    state = workbenchReducer(state, { type: 'openFileSmart', fromPaneId: filesOnly, path: 'second.md' })
+    state = workbenchReducer(state, { type: 'openFileSmart', fromPaneId: filesOnly, path: at('second.md') })
     expect(Object.keys(state.panes)).toHaveLength(before + 1)
-    expect(Object.values(state.apps).some((app) => app.kind === 'editor' && app.filePath === 'second.md')).toBe(true)
+    expect(Object.values(state.apps).some((app) => app.kind === 'editor' && app.filePath === at('second.md'))).toBe(true)
   })
 
   it('shares one buffer across editor panes and only refreshes clean buffers', () => {
     let state = createInitialState('/tmp/home')
     const editor = findPane(state, 'editor')
-    state = workbenchReducer(state, { type: 'openFile', paneId: editor, path: 'shared.md' })
-    state = workbenchReducer(state, { type: 'docLoaded', path: 'shared.md', content: 'initial' })
+    state = workbenchReducer(state, { type: 'openFile', paneId: editor, path: at('shared.md') })
+    state = workbenchReducer(state, { type: 'docLoaded', path: at('shared.md'), content: 'initial' })
     state = workbenchReducer(state, { type: 'splitPane', targetPaneId: editor, direction: 'row', kind: 'editor' })
     const second = Object.keys(state.panes).find(
       (id) => id !== editor && state.apps[state.panes[id].appId]?.kind === 'editor',
     )!
-    state = workbenchReducer(state, { type: 'openFile', paneId: second, path: 'shared.md' })
-    state = workbenchReducer(state, { type: 'docChange', path: 'shared.md', content: 'changed' })
-    expect(state.documents['shared.md'].content).toBe('changed')
-    expect(workbenchReducer(state, { type: 'docRefresh', path: 'shared.md', content: 'external' })).toBe(state)
+    state = workbenchReducer(state, { type: 'openFile', paneId: second, path: at('shared.md') })
+    state = workbenchReducer(state, { type: 'docChange', path: at('shared.md'), content: 'changed' })
+    expect(state.documents[at('shared.md')].content).toBe('changed')
+    expect(workbenchReducer(state, { type: 'docRefresh', path: at('shared.md'), content: 'external' })).toBe(state)
   })
 
   it('retries a failed load', () => {
     let state = createInitialState('/tmp/home')
     const pane = findPane(state, 'editor')
-    state = workbenchReducer(state, { type: 'openFile', paneId: pane, path: 'x.bin' })
-    state = workbenchReducer(state, { type: 'docLoadError', path: 'x.bin', error: 'binary' })
-    expect(state.documents['x.bin'].status).toBe('error')
-    state = workbenchReducer(state, { type: 'docRetry', path: 'x.bin' })
-    expect(state.documents['x.bin'].status).toBe('loading')
-    expect(state.documents['x.bin'].error).toBeUndefined()
+    state = workbenchReducer(state, { type: 'openFile', paneId: pane, path: at('x.bin') })
+    state = workbenchReducer(state, { type: 'docLoadError', path: at('x.bin'), error: 'binary' })
+    expect(state.documents[at('x.bin')].status).toBe('error')
+    state = workbenchReducer(state, { type: 'docRetry', path: at('x.bin') })
+    expect(state.documents[at('x.bin')].status).toBe('loading')
+    expect(state.documents[at('x.bin')].error).toBeUndefined()
   })
 })
 
@@ -341,9 +597,9 @@ describe('moving windows between workspaces', () => {
     const home = homePage(state)
     const editor = findPane(state, 'editor')
     const editorAppId = state.panes[editor].appId
-    state = workbenchReducer(state, { type: 'openFile', paneId: editor, path: 'draft.md' })
-    state = workbenchReducer(state, { type: 'docLoaded', path: 'draft.md', content: 'saved text' })
-    state = workbenchReducer(state, { type: 'docChange', path: 'draft.md', content: 'unsaved draft' })
+    state = workbenchReducer(state, { type: 'openFile', paneId: editor, path: at('draft.md') })
+    state = workbenchReducer(state, { type: 'docLoaded', path: at('draft.md'), content: 'saved text' })
+    state = workbenchReducer(state, { type: 'docChange', path: at('draft.md'), content: 'unsaved draft' })
     state = workbenchReducer(state, { type: 'toggleExpand', paneId: editor })
 
     state = workbenchReducer(state, { type: 'addPage' })
@@ -362,9 +618,9 @@ describe('moving windows between workspaces', () => {
     expect(state.activePageId).toBe(targetId)
     expect(state.expandedPaneId).toBeNull()
     expect(state.panes[editor].appId).toBe(editorAppId)
-    expect(state.apps[editorAppId]).toMatchObject({ kind: 'editor', filePath: 'draft.md' })
-    expect(state.documents['draft.md'].content).toBe('unsaved draft')
-    expect(isDocumentDirty(state.documents['draft.md'])).toBe(true)
+    expect(state.apps[editorAppId]).toMatchObject({ kind: 'editor', filePath: at('draft.md') })
+    expect(state.documents[at('draft.md')].content).toBe('unsaved draft')
+    expect(isDocumentDirty(state.documents[at('draft.md')])).toBe(true)
     expect(collectPaneIds(state.pages.find((page) => page.id === home.id)!.layout)).not.toContain(editor)
 
     const rects = collectPaneRects(state.pages.find((page) => page.id === targetId)!.layout)
@@ -497,12 +753,21 @@ describe('persistence contract', () => {
   it('round-trips only durable canvas fields and drops temporary expansion', () => {
     let state = createInitialState('/tmp/home')
     state = workbenchReducer(state, { type: 'toggleExpand', paneId: findPane(state, 'editor') })
+    state = workbenchReducer(state, {
+      type: 'setTerminalCwd',
+      paneId: findPane(state, 'terminal'),
+      cwd: '/tmp/elsewhere',
+    })
     state = workbenchReducer(state, { type: 'addPage' })
     const snapshot = toPersistedState(state)
     expect('expandedPaneId' in snapshot).toBe(false)
+    expect('focusedPaneId' in snapshot).toBe(false)
+    expect('terminalCwds' in snapshot).toBe(false)
     expect(isValidPersistedState(snapshot)).toBe(true)
     const restored = fromPersistedState(snapshot)
     expect(restored.expandedPaneId).toBeNull()
+    expect(restored.focusedPaneId).toBeNull()
+    expect(restored.terminalCwds).toEqual({})
     expect(restored.pages).toEqual(state.pages)
     expect(restored.pages[1].layout).toBeNull()
     expect(restored.documents).toEqual(state.documents)
@@ -519,22 +784,73 @@ describe('persistence contract', () => {
     expect(isValidPersistedState({ ...state, dsh: { url: null }, windows: [], activeWindowId: 'home' })).toBe(true)
   })
 
-  it('migrates valid schema 1 and schema 2 states to schema 3 without dropping layouts', () => {
+  it('migrates schema 3 per-window settings to schema 4 absolute paths and preserves documents', () => {
+    let state = createInitialState('/Users/example')
+    const editor = findPane(state, 'editor')
+    const editorAppId = state.panes[editor].appId
+    const absolute = '/Users/example/notes/draft.md'
+    state = workbenchReducer(state, { type: 'openFile', paneId: editor, path: absolute })
+    state = workbenchReducer(state, { type: 'docLoaded', path: absolute, content: '# draft\n' })
+    const legacy = JSON.parse(JSON.stringify(toPersistedState(state))) as Record<string, any>
+    legacy.schemaVersion = 3
+    for (const app of Object.values(legacy.apps) as Array<Record<string, any>>) {
+      delete app.customTitle
+      if (app.kind === 'files') {
+        delete app.fileRoot
+        delete app.showHidden
+      }
+      if (app.kind === 'editor') {
+        delete app.directory
+        if (app.filePath === absolute) app.filePath = 'notes/draft.md'
+      }
+      if (app.kind === 'terminal' || app.kind === 'session') delete app.directory
+    }
+    const legacyDocument = legacy.documents[absolute]
+    delete legacyDocument.path
+    legacy.documents = { 'notes/draft.md': { ...legacyDocument, path: 'notes/draft.md' } }
+
+    const migrated = migratePersistedState(legacy)!
+    expect(migrated.schemaVersion).toBe(4)
+    expect(migrated.apps[editorAppId]).toMatchObject({
+      kind: 'editor',
+      filePath: absolute,
+      directory: '/Users/example/notes',
+    })
+    expect(migrated.documents[absolute]).toMatchObject({
+      path: absolute,
+      content: '# draft\n',
+      status: 'ready',
+    })
+    expect(migrated.documents['notes/draft.md']).toBeUndefined()
+    expect(Object.values(migrated.apps).find((app) => app.kind === 'files')).toMatchObject({
+      fileRoot: '/Users/example',
+      showHidden: false,
+    })
+    expect(Object.values(migrated.apps).find((app) => app.kind === 'terminal')).toMatchObject({
+      directory: '/Users/example',
+    })
+    expect(isValidPersistedState(migrated)).toBe(true)
+  })
+
+  it('migrates valid schema 1, schema 2 and schema 3 states to schema 4 without dropping layouts', () => {
     const current = toPersistedState(createInitialState('/tmp/home'))
     const v2: Record<string, unknown> = { ...current, schemaVersion: 2 }
     const migrated2 = migratePersistedState(v2)
-    expect(migrated2).toMatchObject({ schemaVersion: 3, modeEnabled: false })
+    expect(migrated2).toMatchObject({ schemaVersion: 4, modeEnabled: false })
     expect(migrated2?.pages).toEqual(current.pages)
     expect(migrated2?.documents).toEqual(current.documents)
 
     const v2on: Record<string, unknown> = { ...v2, modeEnabled: true }
-    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 3, modeEnabled: true })
+    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 4, modeEnabled: true })
 
     const v1: Record<string, unknown> = { ...current, schemaVersion: 1 }
     delete v1.modeEnabled
     const migrated1 = migratePersistedState(v1)
-    expect(migrated1).toMatchObject({ schemaVersion: 3, modeEnabled: false })
+    expect(migrated1).toMatchObject({ schemaVersion: 4, modeEnabled: false })
     expect(migrated1?.pages).toEqual(current.pages)
+
+    const v3 = { ...current, schemaVersion: 3 }
+    expect(migratePersistedState(v3)).toMatchObject({ schemaVersion: 4 })
 
     expect(migratePersistedState({ ...v2, workspaceRoot: 42 })).toBeNull()
     expect(migratePersistedState({ ...v2, apps: { broken: { kind: 'session' } } })).toBeNull()

@@ -28,6 +28,9 @@ for line in sys.stdin:
         if raw == b"exit\n":
             send("exit", code=0)
             break
+        if raw.startswith(b"cwd "):
+            send("cwd", cwd=raw[4:].decode("utf-8").strip())
+            continue
         send("data", data=base64.b64encode(b"echo:" + raw).decode("ascii"))
     elif kind == "resize":
         send("data", data=base64.b64encode(("resize:%sx%s\n" % (message.get("cols"), message.get("rows"))).encode("ascii")).decode("ascii"))

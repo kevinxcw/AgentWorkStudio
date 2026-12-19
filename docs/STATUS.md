@@ -1,29 +1,35 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-19。DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证，不把设计意图写成已实现。
+> 更新：2026-12-19。版本 `0.5.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证，不把设计意图写成已实现。
 
 ## 结论
 
-`0.4.0` 把 0.3.0 的「每次点击 Session 新建一个顶层窗口」改成**工作区 + 窗口两层的平铺模型**：
+`0.5.0` 在 0.4.0 的工作区/窗口平铺、四向拖动和自动放置之上，补齐了窗口级目录上下文与操作入口：
 
-- 顶部标签现在是**工作区**；每个工作区有可嵌套的布局树，里面同时显示多个 Session、插件页或本地窗口。
-- 点击 Session / 插件默认在**当前工作区**自动选位平铺；已有目标则只聚焦，不重复。`新工作区` 显式创建空白工作区并在下一次点击时被填满；窗口标题栏也有「移到新工作区」。
-- 拖动窗口标题栏把手可以跨工作区（或同工作区）移动窗口。停在目标窗口的右/左/上/下半区会出现预览；松开后目标窗口保留并压到另一半，被拖窗口占所选半区。切工作区的拖动会先停在标签上约 340 ms。
-- 原生 DSH 文字被工作台 CSS 覆盖字体的根因已修：通用控制 reset 变为零特异性，字体族来自 DSH 自己的解析变量。
+- 文件目录窗口有自己的根目录与隐藏文件开关；路径栏可输入 `/...`、`~/...` 或相对当前根的路径，并由 DSH/系统目录选择器选目录。两个文件窗口可以有不同根目录并各自保存。
+- 左键单击窗口标题快速展开/收起；右键标题打开「新建窗口… / 重命名窗口 / 展开或收起 / 移到新工作区 / 关闭窗口」。标题栏原有三个按钮保留，旧「＋ 拆分」下拉删除。
+- 顶部只有一个独立「新建窗口」按钮。弹窗左侧是窗口类型，右侧是初始设置和相对 focus 窗口的上/下/左/右半区：文件、编辑器、终端、Session（已有/新建）、DSH 页面。新窗口占所选半边，目标缩到另一半；空工作区占满。
+- 每个窗口标题后显示自己的目录副标题。默认目录从 focus 窗口自身上下文取（文件根、编辑器目录、终端实时 cwd、Session cwd），无 focus 时回退 `~`，所有字段都只是可改的初始值。
+- 工作区标签右键只有「新建工作区 / 重命名 / 关闭」；重命名为原地编辑。
+- 展开、新建、关闭、拖拽落位加入过渡动画，尊重系统减少动态效果。
 
 ## 已完成
 
-- [x] `WorkPage` 正式作为工作区；`layout: LayoutNode | null` 允许真正的空白工作区。顶部「新工作区」创建空画布，可点击 Session/插件、点引导内的本地窗口按钮，或拖入窗口。
-- [x] `chooseInsertionSlot` 自动放置：所有窗口四边候选，按 `area × shape × widthFit² × heightFit²` 评分；保护过窄小区域，平局偏好右/下，不因拥挤自动新建工作区。
-- [x] `openSessionWindow` / `openNativeWindow` 改为在当前工作区自动插入；仍按 sessionId/panelId 全局去重并切到已有工作区。
-- [x] `dockPaneNode` 四向 dock：目标叶子保留，旧内容在另一半；同一 `paneId/appId` 被移动，不复制。
-- [x] `movePane` reducer：跨工作区、同工作区重排、空白工作区 fill；先删源再插入，校验 self/未知/非法落点；源变空后保留工作区。
-- [x] `movePaneToNewWorkspace`：显式把窗口移到只含它的新工作区；`addLocalWindow` 用于空工作区引导 / 自动平铺本地窗口；`closePane` 允许关闭最后一个窗口留下空工作区。
-- [x] 指针拖动层：标题栏拖动把手；5 px 阈值；window-level pointermove/up/cancel、Esc、blur 清理；工作区标签停留 340 ms 切换；中心归一化方向判定；四向预览矩形 + 跟随标签。
-- [x] 目标工作区预览/落点完全由指针位置决定；四向都是目标窗口的一半，不把标签当落点，不覆盖在原窗口上方；源布局与目标布局原子 commit。
-- [x] 原生排版：删去 `.aws-root button/input/select { font: inherit }` 的高特异性覆盖；改零特异性 `:where(...)`；`--aws-font` 用 `--dsw-font-family`；focus/cursor 也降特异性，去掉全局 `code`/`::selection` 覆盖。
-- [x] `schemaVersion:3`：validator 允许空 layout；schema 1（mode 默认关）、schema 2（保留合法 boolean mode）无损迁移；schema2 非法 mode 拒绝。
-- [x] 版本/描述/文档更新为 0.4.0；旧主题、会话引用生命周期、native bridge、终端等 0.3.0 能力保留。
+- [x] schema 4：`fileRoot/showHidden/directory/customTitle`；editor `filePath` 与 documents 键改为绝对路径；schema 1/2/3 合法旧状态无损迁移；`focusedPaneId/terminalCwds/expandedPaneId` 不持久化。
+- [x] `src/shared/paths.ts`：`~` 展开、路径归一化、相对目录输入、父目录、home 缩写。`WorkbenchFiles` 接受任意本机绝对/`~` 路径，列目录返回绝对路径；新增 `fs/stat`；5MB、二进制、目录/文件类型校验保留。
+- [x] 独立文件设置：点击根路径内联切换（校验目录后 `setFilesRoot`），列表右键勾选「显示隐藏文件」（`setFilesShowHidden`）；两个设置都按 pane 的 app 保存，切换立即重绘。
+- [x] `TerminalManager` per-terminal 起始 cwd；PTY 桥用 lsof/`/proc` 查询本地 shell 真实 cwd 并回传 `PtyReadResult.cwd`；`terminalCwds` 进临时状态，标题与新建弹窗默认目录跟随 `cd`。重连已有 shell 保持自己的 cwd，重启/新终端回到起始目录。
+- [x] 焦点：点击窗口设 `focusedPaneId`，切工作区清空；新建/移动后获得焦点；新窗口弹窗无焦点时用 `largestPaneId` 作视觉位置目标但默认目录仍是 home。
+- [x] 标题后目录副标题（`paneDirectory` + `formatHomePath`）：files/editor/terminal/session 各有来源，DSH 页无来源时隐藏；长路径截断、title 完整路径。
+- [x] 标题左键：在原拖动阈值内（`<5px`）pointerup 同时 focus + toggleExpand；拖动/右键/操作按钮不会误触。`Esc` 可收起 expanded（有菜单、弹窗或可编辑焦点时不触发）。
+- [x] 标题右键菜单 + 自定义标题（内联输入，空名恢复自动标题）；`requestClosePane` 统一脏文档确认、终端 kill、150ms 淡出后删除。
+- [x] 统一 `NewWindowDialog`：五种类型、初始设置、文件浏览器、已有 Session 搜索选择、新建 Session 工作目录、DSH 页面列表、上下左右 3×3 位置控件、空区占满、错误提示与禁用。
+- [x] reducer `createWindow {spec,placement}`：绝对路径校验、空区叶子、`dockPaneNode` 所选半区、自动放置 fallback、所有新窗 focus；Session/DSH 页面先按 id 全局去重，再决定创建。
+- [x] 原生 Session 新建：`workspaces.create`（对已有路径幂等）→ `uiWorkspace.connectWorkspace` 得 DSH blank Session；窗口用正常 SessionProvider 显示原生新会话界面，不发送消息。
+- [x] 原生 DSH 页面列表来自 `sidebar.panellist`（插件/分屏视图/自动化任务/代码评审/Agents 等），没有历史 capture 的未访问页面通过短暂 main 选择捕获 live props，再应用待用 placement 回工作台。
+- [x] 工作区 tab 右键三项；原地重命名 Enter/blur 提交、Esc 取消、忽略空名；关闭继续保护最后工作区并沿用确认。
+- [x] `PageSurface` FLIP + `takeLayoutOrigin` 拖拽预览到最终布局；新窗淡入、关闭淡出、邻窗补位；弹窗/菜单/关闭过渡；`prefers-reduced-motion` 降级。
+- [x] 版本/描述/文档统一为 0.5.0；源码不含运行时外部依赖注入或第二套权限模型。
 
 ## 自动验证
 
@@ -32,49 +38,55 @@
 | 命令 | 结果 |
 |---|---|
 | `npm run typecheck` | 通过：Client + Host |
-| `npm test` | **7 个测试文件，64/64 通过** |
-| `npm run build` | 通过：Host ESM、Client 1.95 MB（gzip 0.61 MB）、wrapper 成功 |
-| `tsc --noEmit --noUnusedLocals --noUnusedParameters -p tsconfig.json` | 通过 |
+| `npm test` | **8 个测试文件，78/78 通过** |
+| `npm run build` | 通过：Host ESM、Client 约 2.0 MB（gzip 约 0.62 MB）、wrapper 成功 |
+| `tsc --noEmit --noUnusedLocals --noUnusedParameters -p tsconfig.json`、host 同参数 | 通过 |
 | `git diff --check` | 通过 |
 
-测试构成：
+测试覆盖：
 
-- `tests/workbench.test.ts` 30：原有画布/文档/拆分/关闭保护；新增空白工作区点击填充、默认自动放置到编辑器下半区、拥挤仍不新开、native 页面同区自动插入、跨区去重、本地窗口入口、四向 movePane（identity/unsaved buffer 保留、几何各半）、同区重排、自落点 no-op、移出唯一窗口留空、fill 空区、movePaneToNewWorkspace；schema1/2→3。
-- `tests/layout.test.ts` 18：指针四向命中及对角规则、四向预览矩形、四向 dock 的 first/second/direction/ratio、missing target、自动放置（单窗、默认主页最佳候选、宽矮窗口选左右、无空结果）。
-- `tests/controller.test.ts` 3：boot/enable/disable/retain/release；重复打开 Session/native 同工作区不递增；空白工作区被重复 Session 点击时只聚焦旧工作区、空区保持空。
-- `tests/host.test.ts` 5：原子读写/拒绝非法、损坏 JSON、旧 schema1/2 加载、bootstrap/fs、重载；`tests/files.test.ts` 5；`tests/terminals.test.ts` 1（fake PTY 协议，不占真实 PTY）。
-- `tests/styles.test.ts` 2：断言通用 button/input reset 是零特异性、禁止高特异性 `.aws-root button|input|select|textarea|code` 回归、断言字体族来自 DSH 变量。
+- `workbench.test.ts`：0.4.0 的自动放置/空区/四向 movePane/文档测试保留；新增焦点生命周期、自定义窗口名不改目录、两个文件窗口根与隐藏开关互不影响、`paneDirectory` 各种来源与运行时 terminal cwd、`largestPaneId`、`createWindow` 四向/空区/五类 spec、Session dedupe、schema3→4 相对路径迁移、临时字段剔除。
+- `layout.test.ts`：四向命中和预览、dock、自动放置保留，新增 `largestPaneId`。
+- `controller.test.ts`：boot/mode/retain 保留；新增 `pickDirectory`、`createNativeSession` 的 workspaces.create+connectWorkspace 调用、retain 新 Session、未捕获 DSH 页面 main 选择→`openNativeFromMain` 的 placement。
+- `files.test.ts`：任意绝对根与 `~`、绝对 `FileEntry.path`、`fs/stat`、读写旧根外目录、非法/二进制/大文件拒绝。
+- `terminals.test.ts` + fake bridge：原有流/输入/resize/exit；新增 per-terminal 起始 cwd、已有会话保持 cwd、cwd 协议帧更新、无效目录拒绝。
+- `host.test.ts`：schema1/2→4、bootstrap `home`、fs/stat、绝对路径 list、重载。
+- `paths.test.ts`：归一化、`~`/相对 resolve、legacy 路径、显示缩写与截断。
+- `styles.test.ts`：原有零特异性字体与 token 防回归。
 
 ## 真实 DSH Desktop 验证
 
-方式：本地仓库已经链接进当前 Desktop profile；改完 build 后通过 `plugin_manager set_plugin include:agent-work-studio false → true` 重载。CUA 读 AX/截图，系统指针（窗口已激活到前台）做真实拖动。验证前备份了原工作台状态，专用测试夹具只用于验证；验证结束后已恢复原状态。
+方式：本地仓库已链接到 Desktop profile；最终 build 后重新启用插件并等 Client/Host 都装载新 bundle。CUA 读 AX/截图并用鼠标键盘操作；开始时备份原状态。**注意：热构建后的第一次 Client HMR 曾让旧 controller 缓存 schema3 导致保存校验失败；等待 Host 完整卸载再启用（中间等 2 秒）后，新 client/host 正常把状态写为 schema4。** 最终恢复原状态后再次启用也成功迁移并显示「已保存」。
 
 已验证（2026-12-19）：
 
-1. **旧状态恢复**：重载前有 3 个工作区（主页 + 两个 Session），模式开。重载后新 bundle 正常读回，所有已有工作区/pane/app/document 完整；持久化从 schema2 升为 schema3。测试结束后恢复的原始状态也是 schema3，3 个工作区、活动工作区仍为原会话，pages/panes/apps/documents 与备份逐项相同。
-2. **空白工作区**：写临时夹具（主页 files/editor/terminal，无 session）后重载；点顶部「新工作区」，出现「工作区 2」当前标签与空白引导（文件目录 / 文本编辑器 / Ghostty 终端按钮），原主页布局未变。
-3. **点击 Session 填满空区**：从侧栏点真实 Session「示例会话 A」→ 同一「工作区 2」出现真实会话窗口（完整宽度，有真实对话/输入框/环境侧栏），工作区数仍为 2，主页未变。
-4. **默认自动平铺**：在已有一个 Session 的同一工作区再点真实 Session「示例会话 B」→ 顶部仍是 2 个工作区；工作区内自动分成上下两个完整真实会话窗口（各半高），都是 DSH 自己的 UI，未新增第三个工作区。
-5. **跨区去重**：切回主页后再次点击已打开的「示例会话 B」→ 活动工作区回到「工作区 2」，仍为原两个 Session 窗口，主页未插入额外窗口；符合 controller/reducer 去重测试。
-6. **跨工作区拖动 + 右半区预览**：从工作区 2 下方窗口的拖动把手按下，拖到「主页」标签停留，成功切到主页（标签有 pending 高亮 + ghost 提示）；拖到主页编辑器窗口右侧，截图看到右半蓝色预览矩形 + 「放入右半区」；松开后实际布局为 文件目录(19%) | 编辑器(23.5%) | 被拖 Session(23.5%) | 终端(34%)。目标编辑器从整列压成左半，Session 占原目标右半；持久化 paneId 相同，工作区 2 只剩另一个 Session 并占满。
-7. **跨工作区拖动 + 上半区**：再把该 Session 的窗口从主页拖回到「工作区 2」标签停留，移入原 Session 窗口上半区，截图看到上半预览（标「放入上半区」）；松开后持久化几何为 incoming `{0,0,1,.5}`、原目标 `{0,.5,1,.5}`，工作区仍为 2，主页编辑器恢复原列宽。**上下支持在真实指针操作中已验证 top，四向由同几何单测覆盖 left/right/top/bottom 与 reducer 全部四向。**
-8. **显式新工作区**：点当前上方 Session 的「在新工作区打开」按钮 → 新第三个工作区出现并以该 Session 为名，只有它一个满区窗口，原工作区剩下方那个 Session。顶部「新工作区」空白路径也已在第 2 点实测。
-9. **字体修复**：对比修改前后截图，模型选择行「DeepSeek V4.1 Flash 1017 Default」和权限选择行「工作区内修改」的字体大小/字重/行高从继承的工作台 14ish 变回 DSH 的 13/20 regular 层级，随原生布局对齐。此处「展开」等原生按钮由同一条被覆盖的 `.button/.trigger` 规则修复；对「展开」没有单独做像素对照。
-10. **其他**：真实 Session 都只打开/浏览，未发送任何消息；测试夹具未编辑或写入用户源文件；测试结束已恢复原 3 工作区，外部临时状态副本已删除。
+1. **旧状态恢复**：原状态 3 工作区（主页 files+terminal、用户会话、文件目录 Agents 页）、schema3、mode 开启；完整重载后正常迁移到 schema4 并保存，原工作区/pane/app id、标题与文档信息保持一致；最终恢复并重载后仍是原 3 工作区（schema4，活动工作区为用户原会话）。
+2. **文件根切换**：主页点击根路径按钮，输入 `/tmp/agent-work-studio-ui-fixture` → 切换。实际界面仅列 `other/subdir/alpha.txt`；标题栏副标题也立刻变为该目录；持久化该 files app 的 `fileRoot`。文件列表未显示 `.hidden-note.txt`。
+3. **隐藏文件右键开关**：在列表右键打开菜单，只有可勾选的「显示隐藏文件」；点击后出现半透明的 `.hidden-note.txt`；持久化 `showHidden:true`。这是该文件窗口的 app 字段。
+4. **统一新建 + 下方位置 + 文件独立设置**：点顶部唯一「新建窗口」，标题明确“占据‘文件目录’的下方半边”，默认根是 focus 文件窗口当前 `/tmp/.../ui-fixture`。把根改为 `/tmp/.../ui-fixture/other`、勾显示隐藏、选下方，创建后底部出现第二个文件窗口；它读 `other/.keep` 与 `other.txt`，顶部窗口仍读原根，终端仍占右列。持久化几何：左列 column ratio=.5（原 files 在上、新 files 在下）；两个 files app 分别保存 `{root,other,showHidden:true}` / `{root:ui-fixture,showHidden:true}`。
+5. **标题栏左键展开/收起 + 右键菜单**：在新文件窗口标题上右键，菜单准确有五项；选「重命名窗口」进入内联输入，输入「数据目录」回车后标题更新而副标题仍是 `/tmp/.../other`，`customTitle` 持久化。左键点击「数据目录」标题 → 窗口展开覆盖整工作区；再点一次收起回原底部半区。`Esc` 收起代码路径也已存在。
+6. **工作区右键菜单**：右键「主页」见「新建工作区 / 重命名 / 关闭」；新建后出现「工作区 4」空画布，引导中已去掉原来的三枚本地窗口按钮且没有 focus；右键新标签选重命名，内联输入「临时测试工作区」回车生效；右键再选关闭后回到原 3 个工作区。新建/重命名/关闭均实际走通。
+7. **无 focus 的默认目录/空区**：在「临时测试工作区」空区点「新建窗口」，弹窗显示“当前工作区为空，新窗口会占满整个工作区”，根目录默认 `~`（不是旧全局 root 的显示值，实际就是 home），位置选择隐藏。切到「终端」，起始目录同样默认 home。
+8. **终端起始目录 + 实时 cwd**：在空区创建终端，起始目录输入 `/tmp/.../ui-fixture/subdir`。创建后占满空区，标题副标题显示实际 cwd（macOS `/tmp` 解析为 `/private/tmp/...`）；在终端输入 `cd /tmp\n` 后，标题在轮询后更新为 `/private/tmp`。再次打开弹窗时默认根目录已是 `/private/tmp`、位置目标是 focus 的「Ghostty 终端」——证明动态 cwd 同时驱动标题和默认配置。`terminalCwds` 未写入持久化文件。
+9. **编辑器初始设置 + 文件浏览器**：同一弹窗切「编辑器」，默认目录仍 `/private/tmp`；切「打开已有文件」，点「浏览文件」打开内置文件选择器，从 `/private/tmp` 进入 `agent-work-studio-ui-fixture` → `subdir` → 选择 `note.md`；弹窗文件路径显示真实绝对路径。选择右侧创建后，编辑器出现在终端右半区并真实显示 `hello from editor fixture` 内容；标题 `note.md`、目录副标题 `.../subdir`。
+10. **DSH 页面分类与未访问捕获**：弹窗「DSH 页面」列出 插件、分屏视图、自动化任务、代码评审、Agents(已打开)。选择「自动化任务」并创建：短暂经过 main 捕获后回到工作台，新窗口落在刚建编辑器右半区并真实渲染 DSH「自动化任务」页面（有任务列表/按钮），不是占位图。
+11. **Session 分类与 DSH 原生新建**：Session 右栏先显示真实已有会话列表（搜索框、选中项、cwd 提示）；切「新建 Session」，工作目录字段默认 home（因为 focus 是无目录的 DSH 页）。改为 `~/Projects/AgentWorkStudio` 并创建后，右侧出现真实 DSH 新会话窗口（hero「探索未至之境」+ composer），已落位；没有发送任何消息。DSH 的 `connectWorkspace` 复用了该 workspace 已有的空白 Session（文件创建时间为测试前 12-18），没有新建会话记录。
+12. **清理**：恢复备份状态并完整重载后最终为 schema4 的原 3 工作区/原窗口安排，页面名仍是「主页 / 示例工作区 D / 文件目录」；所有临时文件目录、临时窗口、临时重命名/根/显示隐藏设置均不在状态中；没有发送真实消息或编辑用户源文件。
 
-### 没做到或没验证
+### 没做到或未验证
 
-- **没有整机/DSH 进程冷重启**：只做了 bundle reload + bootstrap 恢复、状态迁移、真实 UI 验证；没有退出再重开 DSH Desktop。
-- **没有逐个真实指针测试全部四向**：真实指针只验证了右、上两个落点区；左、下由纯几何/ reducer 全量单测覆盖。也没有真实指针验证「同一工作区拖到另一个窗口重排」和「拖进空白工作区任意位置 fill」；两者 reducer/geometry 单测通过。
-- **拖动后组件瞬态不保证**：实际拖动 Session 成功保留真实会话内容；持久文档、SessionReference、PTY、capture 在结构上保留。未逐个实测移动 CodeMirror 编辑器后的 undo 栈/光标、原生插件页的局部折叠状态，文档明确标为可能重置。
-- **0.4.0 未重新手测模式开关后的即时恢复、插件页面窗口、分屏视图、终端输入输出**；这些 0.3.0 已实测且本轮改动没有改 native bridge/会话 provider/终端代码。本轮插件多次 reload 时终端曾显示 405 transient 失败，待 DSH 前台恢复/重试后运行；不再把热重载竞态写成已彻底解决。
-- **未重新手工拖动 split 分隔线/双击 reset/拆分下拉**；沿用 0.3.0 代码与 reducer 测试。
-- **没有在 Windows/Linux、DSH Web profile、其他 DSH 版本实测**；未做完整卸载/退出清理。
-- **仍没有 OS 独立窗口**；多 Session 是同一 DSH 主区域内的平铺窗口，这是产品边界。
+- **未做整机/DSH 进程冷重启**：验证的是 host/client 插件 reload + bootstrap 迁移 + 真实 UI；主应用进程未退出。
+- **动画未逐帧录屏验证**：代码中 `.animate`/FLIP、`is-closing`、dialog/menu keyframes 存在且交互后最终布局正确；屏幕截图无法可靠量测 150–190ms 的中间帧，因此不宣称做过逐帧视觉验收。
+- **不是每个菜单项都真实点击**：窗口菜单的5项已打开核对，实际点了「重命名窗口」；其余新建/展开/移到新工作区/关闭分别由现有按钮、全局弹窗和 reducer/单元测试覆盖；工作区菜单三项都实际走通。未手测「有未保存修改时关闭」的确认对话框，但代码路径沿用原0.4逻辑并保留未保存保护。
+- **未真实操作**：标题栏点击以外的键盘辅助操作、相对路径/`~` 输入（仅纯函数单测）、空白编辑器创建（真实只建了打开已有文件）、已有 Session 的再次选择只聚焦（单测覆盖 reducer），以及原生 DSH 页已打开后的重捕获聚焦。未逐个手测四个方向（真实了下方、右侧；左/上由同 `dockPaneNode` 几何与 reducer 测试覆盖）。
+- **终端 cwd 的边界**：只验证了本地 zsh 执行 `cd /tmp`；未测 SSH 进入远端、sudo 新 shell、shell 内运行改变自身 cwd 的子进程。桥用 lsof 轮询是 best-effort；读不到会保留上次/起始目录。极端目录名/权限拒绝未在真实 UI 覆盖。
+- **原生 Page 创建会短暂切换 DSH main**：新页面窗口第一次打开时有一小段工作台→原生页→工作台切换；最终窗口渲染正确，未做低端机器性能/闪烁量测。
+- **0.5.0 未重做 0.4.0 的跨区真实拖动和旧 Session 点击自动平铺全套手测**；相关 reducer/geometry 测试保留通过，0.4.0 的实测记录仍在历史提交中。未在 Windows/Linux、DSH Web profile、其他 DSH 版本验证；未做完整卸载/退出清理。
 
 ## 主要风险
 
-1. **DSH 内部 client slot 合约**：live `main` entry component/props 捕获、`conversation.content(embedded)` factory、session-scoped child 的 SessionProvider、theme tokens 都是版本适配；DSH 升级需重验。拖动跨越子树会 remount 原生组件，若未来某原生页有仅存在组件本地、未写回 store 的状态，移动后可能丢。
-2. **字体规则 must stay low-specificity**：任何重新加入 `.aws-root button { font: ... }` 的普通选择器都会再次覆盖 DSH `.button/.trigger`；`styles.test.ts` 防回归。DSH 未来若把文字放在非 button 且依赖继承的元素上，需按实际渲染样式复验。
-3. **Host 权限/终端轮询**：仍是同用户 Node 进程与产品级路径校验，非 OS 沙箱；终端 80ms 轮询、2MB buffer，热重载 route 切换偶发 405，保留手动重试。
-4. **状态兼容性**：schema3 含空 layout；新状态不能被旧 0.3.0 校验接受。文档/读取不会改写真实 DSH session 历史。
+1. **DSH 内部 slot 合约**：live main entry 捕获/props、conversation.content(embedded)、SessionProvider、theme tokens、`uiWorkspace.connectWorkspace`、`workspaces.create` 都按 DSH 0.3.0-rc.4 适配；升级后需复验。新建 Session 在目录没有 DSH Workspace 时会写入一个真实 Workspace 注册（这是原生机制要求，已在弹窗提示）。
+2. **路径权限变更**：0.5.0 有意允许文件窗口浏览/读写任意本机可读目录（由 OS 同用户权限约束），不再有旧 home 边界；不能再把旧边界当安全控制。列表仍不展示符号链接，文本有5MB/二进制限制。
+3. **终端轮询/动态 cwd**：终端仍 80ms 输出轮询、2MB 输出缓冲、热重载 route 切换偶发 405 并保留手动重试；新增每约0.7s 的 cwd 探测会 spawn lsof，macOS 高频终端多时有一定成本；只读得到本地 shell 进程 cwd。
+4. **旧状态与热重载**：schema4 不能被旧0.4校验接受；开发时若 HMR 只换 Client 未换 Host 会出现保存校验失败，完整 reload/等卸载完成即可（本轮已遇到并确认根因）。正常用户重启/启用不会走半加载状态。
+5. **FLIP/原生视图**：布局变化是 DOM 的 transform 过渡，不改变状态逻辑；但极低性能环境/大量终端同时重排未做压力测试。用户在 `prefers-reduced-motion` 下直接跳转最终布局。

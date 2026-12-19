@@ -1,6 +1,6 @@
 # Agent Work Studio 项目目标
 
-> 2026-12-19，0.4.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ 当前 0.4.0（自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
+> 2026-12-19，0.5.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ 当前 0.5.0（窗口目录上下文/右键菜单、统一新建窗口、每窗口文件根与隐藏开关、动态终端 cwd、工作区菜单、过渡动画）。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
 
 ## 一句话目标
 
@@ -19,14 +19,17 @@
 - **真实视图**：Session 使用 DSH SessionReference + SessionProvider + `conversation.content(embedded)`；插件页用捕获的真实 main 组件/props。不是截图、iframe 或自绘聊天。
 - **主题与排版与 DSH 同款**：颜色走 DSH token（含 CodeMirror/Ghostty）；原生按钮字体不能再被工作台高特异性 CSS 覆盖，使用零特异性通用 reset 与 DSH 解析后的字体变量。
 - 文件、编辑器、终端、嵌套 split、拖动比例、双击重置、临时展开/Esc 保留。
+- **0.5.0 窗口上下文**：每个文件窗口独立保存根目录与隐藏开关；编辑器/终端有各自目录；标题后显示半透明目录副标题；无 focus 默认 `~`，有 focus 从该窗口上下文取默认；新窗口默认值只是初始值。路径切换不会改全局根（旧 `workspaceRoot` 仅迁移/兼容）。
+- **0.5.0 操作入口**：标题左键展开/收起，右键菜单（新建窗口/重命名/展开收起/移到新工作区/关闭）；顶部唯一「新建窗口」弹窗（五类窗口 + 初始设置 + 相对 focus 的上下左右）；DSH Session 原生新建、DSH 页面独立栏；工作区右键只有新建/重命名/关闭。旧标题拆分下拉移除。
+- **0.5.0 动态性**：终端查询本地 shell 进程 cwd 并更新标题与默认目录（best-effort）；展开、创建、关闭、拖拽落位用 FLIP/淡入过渡，尊重减少动态效果。
 
 ## 必须保留
 
 - DSH 是会话/插件/技能/模型/审批唯一数据源；插件只管理布局、SessionReference、文档缓冲与真实视图宿主。
 - SessionReference 生命周期：app 存在时 retain；窗口关闭/工作区删才 release；拖移或关模式不 release；dispose 全 release。
-- 文件树 home 根、懒加载/刷新；文本编辑器未保存与 Cmd/Ctrl+S 共享 buffer；Ghostty 真实 PTY、卸载 UI 不杀进程、回放 buffer。
-- 状态持久化与无害迁移：schema3 可启停、可恢复；schema1/2 合法状态保留旧数据。空 layout 合法；最后工作区不可删除。
-- Host 同源 owner API：POST/header/JSON/8MB；文件路径边界（越界、符号链接、5MB 文本、二进制拒绝）。
+- 文件树每窗口独立根、懒加载/刷新、隐藏项过滤；文本编辑器未保存与 Cmd/Ctrl+S 共享绝对路径 buffer；Ghostty 真实 PTY、每终端起始/运行时 cwd、卸载 UI 不杀进程、回放 buffer。
+- 状态持久化与无害迁移：当前 schema4 可启停、可恢复；schema1/2/3 合法状态保留旧数据并把旧相对路径转绝对。临时 `expandedPaneId/focusedPaneId/terminalCwds` 不持久化；空 layout 合法；最后工作区不可删除。
+- Host 同源 owner API：POST/header/JSON/8MB、fs/stat；文件窗口允许任意本机用户可读目录（由 OS 权限边界约束），保留空路径/类型/5MB/二进制拒绝；不再把旧 home 边界当安全边界。
 - 兼容边界：native bridge、conversation factory、SessionProvider、theme tokens 是当前 DSH `0.3.0-rc.4` 的版本适配，升级需复验。
 
 ## 明确不做
@@ -57,6 +60,18 @@
 6. 自动测试 **7 文件 64/64**、typecheck、build、noUnused 检查通过；真实结果/未测项写入 STATUS；文档、版本号一致。
 7. 测试后恢复用户原始工作台状态，不修改真实会话消息或源文件。
 
+## 0.5.0 验收基线（已交付/验证）
+
+在 DSH Desktop 0.3.0-rc.4：
+
+1. schema3 的原 3 工作区无损迁移到 schema4 并正常保存；恢复后仍是原 3 工作区和原窗口安排。
+2. 文件窗口可切换根到 `/tmp/...` 等任意目录，标题副标题和列表跟随；隐藏文件右键开关生效；新建第二个文件窗口独立使用自己的 root/showHidden，且按所选下方半区插入。
+3. 标题左键单击展开/收起；右键菜单含新建/重命名/展开收起/移到新工作区/关闭；自定义标题不影响目录副标题。
+4. 工作区菜单只有新建、重命名、关闭；空区通过统一「新建窗口」占满，无 focus 时默认路径为 home。
+5. 终端按配置 subdir 启动；真实 `cd /tmp` 后标题与新建弹窗默认路径跟随；编辑器从默认路径浏览并打开已有文件，创建到所选右半区；DSH 页面未访问时也能捕获并落入所选半区；新建 Session 展示 DSH 原生新会话且不发消息/复用已有 blank。
+6. 自动测试 **8 文件 78/78**、typecheck、build、noUnused 检查通过；真实结果/未测项写入 STATUS；文档与版本号一致（0.5.0）。
+7. 测试后恢复原始 state（迁移成 schema4），临时夹具/窗口/重命名全部清除；未发送真实消息或改用户源文件。
+
 ## 后续方向
 
-补真实指针 left/bottom 与同区重排/空区拖入的 smoke；整机冷启动与卸载清理；升级 DSH 回归套。可能的性能/可访问性改进：拖动中降低 re-render、键盘移动/停靠替代、从拆分菜单选择已打开 Session。任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。
+补本轮未逐个真点的菜单/方向/空编辑器/已有 Session 聚焦的 smoke 与动画逐帧验收；0.4.0 的真实指针 left/bottom 与同区重排/空区拖入也可回归；整机冷启动与卸载清理；升级 DSH 回归套。可能的性能/可访问性改进：拖动中降低 re-render、键盘移动/停靠替代、统一弹窗键盘导航与原生对话框无障碍、终端 cwd 探测成本。任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。

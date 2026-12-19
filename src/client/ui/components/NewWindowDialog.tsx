@@ -1,0 +1,771 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronUp,
+  File,
+  FileCode2,
+  Folder,
+  FolderTree,
+  LoaderCircle,
+  MessageSquareText,
+  PanelsTopLeft,
+  Search,
+  SquareTerminal,
+  X,
+} from 'lucide-react'
+import type { InsertionZone, NewWindowSpec, WindowPlacement } from '../../../shared/types'
+import { formatHomePath, parentDirectory, resolveUserPath } from '../../../shared/paths'
+import { errorMessage, workbenchApi } from '../../api'
+import { useWorkbench } from './WorkbenchContext'
+import { automaticPaneTitle } from '../state/windowPresentation'
+
+type NewWindowCategory = 'files' | 'editor' | 'terminal' | 'session' | 'dsh-page'
+
+const CATEGORIES: Array<{
+  id: NewWindowCategory
+  label: string
+  hint: string
+  Icon: typeof FolderTree
+}> = [
+  { id: 'files', label: '文件目录', hint: '浏览一个本地根目录', Icon: FolderTree },
+  { id: 'editor', label: '编辑器', hint: '空白文档或已有文件', Icon: FileCode2 },
+  { id: 'terminal', label: '终端', hint: '在指定目录启动本地 shell', Icon: SquareTerminal },
+  { id: 'session', label: 'Session', hint: '选择已有会话或新建', Icon: MessageSquareText },
+  { id: 'dsh-page', label: 'DSH 页面', hint: '一个原生插件页面', Icon: PanelsTopLeft },
+]
+
+const DIRECTIONS: Array<{ id: InsertionZone; label: string; Icon: typeof ArrowUp }> = [
+  { id: 'top', label: '上方', Icon: ArrowUp },
+  { id: 'right', label: '右侧', Icon: ArrowRight },
+  { id: 'bottom', label: '下方', Icon: ArrowDown },
+  { id: 'left', label: '左侧', Icon: ArrowLeft },
+]
+
+function sessionTitle(summary: any, id: string): string {
+  const title = summary?.displayTitle ?? summary?.title
+  return typeof title === 'string' && title.trim() ? title.trim() : id
+}
+
+function PathRow({
+  label,
+  value,
+  onChange,
+  onBrowse,
+  browseLabel = '选择',
+  placeholder = '~/data 或 /绝对路径',
+  testId,
+}: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  onBrowse?: () => void
+  browseLabel?: string
+  placeholder?: string
+  testId?: string
+}) {
+  return (
+    <label className="aws-form-row aws-path-row">
+      <span className="aws-form-label">{label}</span>
+      <span className="aws-path-control">
+        <input
+          className="aws-text-input"
+          value={value}
+          placeholder={placeholder}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          onChange={(event) => onChange(event.target.value)}
+          data-testid={testId}
+        />
+        {onBrowse && (
+          <button className="aws-secondary-button" type="button" onClick={onBrowse}>
+            {browseLabel}
+          </button>
+        )}
+      </span>
+    </label>
+  )
+}
+
+export interface NewWindowDialogProps {
+  pageId: string
+  anchorPaneId: string | null
+  /** Directory context captured from the focus window at open time; home when no focus. */
+  defaultDirectory: string
+  onClose: () => void
+}
+
+/**
+ * Unified creation dialog. Its left side chooses the kind of window; the right
+ * side contains that kind's initial settings and the four-way placement
+ * relative to the target/focus window. All fields are initial values only.
+ */
+export function NewWindowDialog({
+  pageId,
+  anchorPaneId,
+  defaultDirectory,
+  onClose,
+}: NewWindowDialogProps) {
+  const { state, home, dispatch, controller, sessions } = useWorkbench()
+  const page = state.pages.find((candidate) => candidate.id === pageId)
+  const emptyWorkspace = page?.layout === null
+  const target = anchorPaneId ? state.panes[anchorPaneId] : undefined
+  const targetTitle = anchorPaneId ? automaticPaneTitle(state, anchorPaneId, sessions) : ''
+  const pages = useMemo(() => controller.listNativePages(), [controller])
+  const sessionIds: string[] = Array.isArray(sessions?.ids) ? sessions.ids : []
+  const [category, setCategory] = useState<NewWindowCategory>('files')
+  const [direction, setDirection] = useState<InsertionZone>('right')
+
+  const [filesRoot, setFilesRoot] = useState(defaultDirectory)
+  const [showHidden, setShowHidden] = useState(false)
+  const [editorMode, setEditorMode] = useState<'blank' | 'file'>('blank')
+  const [editorDirectory, setEditorDirectory] = useState(defaultDirectory)
+  const [editorFile, setEditorFile] = useState('')
+  const [terminalDirectory, setTerminalDirectory] = useState(defaultDirectory)
+  const [sessionMode, setSessionMode] = useState<'existing' | 'new'>(
+    sessionIds.length > 0 ? 'existing' : 'new',
+  )
+  const [selectedSessionId, setSelectedSessionId] = useState(sessionIds[0] ?? '')
+  const [sessionQuery, setSessionQuery] = useState('')
+  const [newSessionDirectory, setNewSessionDirectory] = useState(defaultDirectory)
+  const [selectedPanelId, setSelectedPanelId] = useState(pages[0]?.panelId ?? '')
+  const [chooserOpen, setChooserOpen] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [browsing, setBrowsing] = useState(false)
+  const titleId = 'aws-new-window-title'
+
+  useEffect(() => {
+    if (!selectedSessionId && sessionIds.length > 0) setSelectedSessionId(sessionIds[0])
+  }, [selectedSessionId, sessionIds])
+
+  useEffect(() => {
+    if (sessionIds.length === 0 && sessionMode === 'existing') setSessionMode('new')
+  }, [sessionIds.length, sessionMode])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (chooserOpen) setChooserOpen(false)
+      else if (!submitting) onClose()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [chooserOpen, onClose, submitting])
+
+  if (!page) return null
+
+  const resolveDirectory = (raw: string, base = defaultDirectory): string => {
+    const resolved = resolveUserPath(raw, home, base)
+    if (!resolved) throw new Error('请输入绝对路径、~/ 开头的路径，或相对于默认目录的路径。')
+    return resolved
+  }
+
+  const checkDirectory = async (path: string): Promise<void> => {
+    const info = await workbenchApi.statPath(path)
+    if (info.kind !== 'directory') throw new Error(`这不是一个目录：${path}`)
+  }
+
+  const pickDirectory = async (apply: (path: string) => void) => {
+    if (browsing) return
+    setBrowsing(true)
+    setError(null)
+    try {
+      const selected = await controller.pickDirectory()
+      if (selected) apply(selected)
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBrowsing(false)
+    }
+  }
+
+  const filteredSessions = sessionIds.filter((id) => {
+    const query = sessionQuery.trim().toLowerCase()
+    if (!query) return true
+    return sessionTitle(sessions?.byId?.[id], id).toLowerCase().includes(query) || id.toLowerCase().includes(query)
+  })
+
+  const submit = async () => {
+    if (submitting) return
+    setError(null)
+    let placement: WindowPlacement
+    if (emptyWorkspace) {
+      placement = { targetPaneId: null, zone: 'fill' }
+    } else {
+      if (!anchorPaneId || !target) {
+        setError('没有可用的定位窗口。请先点击一个窗口，再打开新建窗口。')
+        return
+      }
+      placement = { targetPaneId: anchorPaneId, zone: direction }
+    }
+
+    setSubmitting(true)
+    try {
+      let spec: NewWindowSpec
+      if (category === 'files') {
+        const root = resolveDirectory(filesRoot)
+        await checkDirectory(root)
+        spec = { kind: 'files', fileRoot: root, showHidden }
+      } else if (category === 'editor') {
+        if (editorMode === 'blank') {
+          const directory = resolveDirectory(editorDirectory)
+          await checkDirectory(directory)
+          spec = { kind: 'editor', directory }
+        } else {
+          const base = resolveUserPath(editorDirectory, home, defaultDirectory) ?? defaultDirectory
+          const path = resolveDirectory(editorFile, base)
+          const info = await workbenchApi.statPath(path)
+          if (info.kind !== 'file') throw new Error(`请选择已有文件，而不是目录：${path}`)
+          spec = { kind: 'editor', filePath: path, directory: parentDirectory(path) }
+        }
+      } else if (category === 'terminal') {
+        const directory = resolveDirectory(terminalDirectory)
+        await checkDirectory(directory)
+        spec = { kind: 'terminal', directory }
+      } else if (category === 'session') {
+        if (sessionMode === 'new') {
+          const directory = resolveDirectory(newSessionDirectory)
+          await checkDirectory(directory)
+          const sessionId = await controller.createNativeSession(directory)
+          spec = {
+            kind: 'session',
+            sessionId,
+            title: controller.sessionTitle(sessionId),
+            directory,
+          }
+        } else {
+          if (!selectedSessionId) throw new Error('请选择一个 Session，或切换到“新建 Session”。')
+          const summary = sessions?.byId?.[selectedSessionId]
+          spec = {
+            kind: 'session',
+            sessionId: selectedSessionId,
+            title: sessionTitle(summary, selectedSessionId),
+            ...(typeof summary?.cwd === 'string' && summary.cwd.startsWith('/')
+              ? { directory: summary.cwd }
+              : {}),
+          }
+        }
+      } else {
+        const nativePage = pages.find((candidate) => candidate.panelId === selectedPanelId)
+        if (!nativePage) throw new Error('请选择一个 DSH 页面。')
+        if (!controller.openNativePageWindow(nativePage.panelId, nativePage.title, placement)) {
+          throw new Error('这个 DSH 页面现在无法打开。')
+        }
+        onClose()
+        return
+      }
+      dispatch({ type: 'createWindow', spec, placement })
+      onClose()
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const selectedSummary = sessions?.byId?.[selectedSessionId]
+  return (
+    <>
+      <div
+        className="aws-dialog-layer"
+        onPointerDown={(event) => {
+          if (event.target === event.currentTarget && !submitting) onClose()
+        }}
+      >
+        <section
+          className="aws-dialog new-window-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <header className="aws-dialog-header">
+            <div>
+              <h2 id={titleId}>新建窗口</h2>
+              <p>
+                {emptyWorkspace
+                  ? '当前工作区为空，新窗口会占满整个工作区。'
+                  : target
+                    ? `新窗口将占据“${targetTitle}”的${DIRECTIONS.find((item) => item.id === direction)?.label ?? ''}半边`
+                    : '请选择新窗口的设置。'}
+              </p>
+            </div>
+            <button
+              className="aws-dialog-close"
+              type="button"
+              aria-label="关闭新建窗口弹窗"
+              onClick={onClose}
+              disabled={submitting}
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          </header>
+
+          <div className="new-window-dialog-body">
+            <nav className="new-window-categories" aria-label="窗口类型">
+              {CATEGORIES.map(({ id, label, hint, Icon }) => (
+                <button
+                  key={id}
+                  className={`new-window-category ${category === id ? 'is-active' : ''}`}
+                  type="button"
+                  aria-pressed={category === id}
+                  onClick={() => {
+                    setCategory(id)
+                    setError(null)
+                  }}
+                  data-testid={`new-window-category-${id}`}
+                >
+                  <span className="new-window-category-icon" aria-hidden="true">
+                    <Icon size={17} strokeWidth={1.65} />
+                  </span>
+                  <span>
+                    <strong>{label}</strong>
+                    <small>{hint}</small>
+                  </span>
+                </button>
+              ))}
+            </nav>
+
+            <div className="new-window-settings">
+              <div className="new-window-settings-scroll">
+                {category === 'files' && (
+                  <section className="aws-form-section" aria-label="文件目录初始设置">
+                    <h3>初始设置</h3>
+                    <PathRow
+                      label="根目录"
+                      value={filesRoot}
+                      onChange={setFilesRoot}
+                      onBrowse={() => void pickDirectory(setFilesRoot)}
+                      testId="new-window-files-root"
+                    />
+                    <p className="aws-form-hint">只影响这个新窗口的浏览范围，不会改变其他窗口或工作区。</p>
+                    <label className="aws-check-row">
+                      <input
+                        type="checkbox"
+                        checked={showHidden}
+                        onChange={(event) => setShowHidden(event.target.checked)}
+                      />
+                      <span>显示隐藏文件</span>
+                    </label>
+                  </section>
+                )}
+
+                {category === 'editor' && (
+                  <section className="aws-form-section" aria-label="编辑器初始设置">
+                    <h3>初始设置</h3>
+                    <div className="aws-segmented" role="radiogroup" aria-label="编辑器打开方式">
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={editorMode === 'blank'}
+                        className={editorMode === 'blank' ? 'is-active' : ''}
+                        onClick={() => setEditorMode('blank')}
+                      >
+                        空白文档
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={editorMode === 'file'}
+                        className={editorMode === 'file' ? 'is-active' : ''}
+                        onClick={() => setEditorMode('file')}
+                      >
+                        打开已有文件
+                      </button>
+                    </div>
+                    {editorMode === 'blank' ? (
+                      <>
+                        <PathRow
+                          label="默认目录"
+                          value={editorDirectory}
+                          onChange={setEditorDirectory}
+                          onBrowse={() => void pickDirectory(setEditorDirectory)}
+                          testId="new-window-editor-directory"
+                        />
+                        <p className="aws-form-hint">创建空白文档，并作为这个窗口的目录上下文。</p>
+                      </>
+                    ) : (
+                      <>
+                        <PathRow
+                          label="文件路径"
+                          value={editorFile}
+                          onChange={setEditorFile}
+                          onBrowse={() => setChooserOpen(true)}
+                          browseLabel="浏览文件"
+                          placeholder="~/data/config.toml"
+                          testId="new-window-editor-file"
+                        />
+                        <p className="aws-form-hint">
+                          文件选择器从 {formatHomePath(editorDirectory || defaultDirectory, home)} 开始。
+                        </p>
+                      </>
+                    )}
+                  </section>
+                )}
+
+                {category === 'terminal' && (
+                  <section className="aws-form-section" aria-label="终端初始设置">
+                    <h3>初始设置</h3>
+                    <PathRow
+                      label="起始目录"
+                      value={terminalDirectory}
+                      onChange={setTerminalDirectory}
+                      onBrowse={() => void pickDirectory(setTerminalDirectory)}
+                      testId="new-window-terminal-directory"
+                    />
+                    <p className="aws-form-hint">新终端从这个目录启动；之后在 shell 中 cd 会实时更新标题。</p>
+                  </section>
+                )}
+
+                {category === 'session' && (
+                  <section className="aws-form-section" aria-label="Session 初始设置">
+                    <h3>选择 Session</h3>
+                    <div className="aws-segmented" role="radiogroup" aria-label="Session 来源">
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={sessionMode === 'existing'}
+                        className={sessionMode === 'existing' ? 'is-active' : ''}
+                        disabled={sessionIds.length === 0}
+                        onClick={() => setSessionMode('existing')}
+                      >
+                        已有 Session
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={sessionMode === 'new'}
+                        className={sessionMode === 'new' ? 'is-active' : ''}
+                        onClick={() => setSessionMode('new')}
+                      >
+                        新建 Session
+                      </button>
+                    </div>
+                    {sessionMode === 'existing' ? (
+                      <>
+                        <label className="aws-search-field">
+                          <Search size={14} aria-hidden="true" />
+                          <input
+                            value={sessionQuery}
+                            onChange={(event) => setSessionQuery(event.target.value)}
+                            placeholder="筛选 Session"
+                            aria-label="筛选已有 Session"
+                          />
+                        </label>
+                        <div className="aws-session-picker" role="listbox" aria-label="已有 Session">
+                          {filteredSessions.length === 0 ? (
+                            <p className="aws-form-hint">没有符合条件的 Session。</p>
+                          ) : (
+                            filteredSessions.map((id) => {
+                              const title = sessionTitle(sessions?.byId?.[id], id)
+                              const selected = id === selectedSessionId
+                              return (
+                                <button
+                                  key={id}
+                                  className={`aws-session-option ${selected ? 'is-selected' : ''}`}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={selected}
+                                  title={id}
+                                  onClick={() => setSelectedSessionId(id)}
+                                >
+                                  <MessageSquareText size={15} strokeWidth={1.6} aria-hidden="true" />
+                                  <span>{title}</span>
+                                  {selected && <span className="aws-session-selected">已选择</span>}
+                                </button>
+                              )
+                            })
+                          )}
+                        </div>
+                        {selectedSummary?.cwd && (
+                          <p className="aws-form-hint" title={selectedSummary.cwd}>
+                            工作目录 · {formatHomePath(selectedSummary.cwd, home)}
+                          </p>
+                        )}
+                        <p className="aws-form-hint">已经打开的 Session 只会切回并聚焦原窗口，不会重复创建。</p>
+                      </>
+                    ) : (
+                      <>
+                        <PathRow
+                          label="工作目录"
+                          value={newSessionDirectory}
+                          onChange={setNewSessionDirectory}
+                          onBrowse={() => void pickDirectory(setNewSessionDirectory)}
+                          testId="new-window-session-directory"
+                        />
+                        <p className="aws-form-hint">
+                          使用 DSH 原生新会话界面；提交第一条消息前不会发送任何内容。
+                          该目录没有 DSH Workspace 时会自动注册。
+                        </p>
+                      </>
+                    )}
+                  </section>
+                )}
+
+                {category === 'dsh-page' && (
+                  <section className="aws-form-section" aria-label="DSH 页面初始设置">
+                    <h3>选择 DSH 页面</h3>
+                    {pages.length === 0 ? (
+                      <p className="aws-form-hint">当前没有可作为窗口打开的 DSH 页面。</p>
+                    ) : (
+                      <div className="aws-native-page-picker" role="listbox" aria-label="DSH 页面">
+                        {pages.map((choice) => {
+                          const selected = selectedPanelId === choice.panelId
+                          const alreadyOpen = Object.values(state.apps).some(
+                            (app) => app.kind === 'dsh-page' && app.panelId === choice.panelId,
+                          )
+                          return (
+                            <button
+                              key={choice.panelId}
+                              className={`aws-native-page-option ${selected ? 'is-selected' : ''}`}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              onClick={() => setSelectedPanelId(choice.panelId)}
+                            >
+                              <PanelsTopLeft size={15} strokeWidth={1.6} aria-hidden="true" />
+                              <span>{choice.title}</span>
+                              {alreadyOpen && <span className="aws-session-selected">已打开</span>}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                    <p className="aws-form-hint">已经打开的页面再次选择时会聚焦原窗口。</p>
+                  </section>
+                )}
+              </div>
+
+              <section className="aws-form-section new-window-placement" aria-label="新窗口位置">
+                <h3>新建位置</h3>
+                {emptyWorkspace ? (
+                  <p className="aws-form-hint">占满当前空白工作区。</p>
+                ) : (
+                  <>
+                    <p className="aws-form-hint">
+                      相对 focus 窗口
+                      {target ? `：${targetTitle}` : ''}
+                    </p>
+                    <div className="placement-grid" role="radiogroup" aria-label="相对 focus 窗口的位置">
+                      {DIRECTIONS.map(({ id, label, Icon }) => (
+                        <button
+                          key={id}
+                          className={`placement-button placement-${id} ${direction === id ? 'is-active' : ''}`}
+                          type="button"
+                          role="radio"
+                          aria-checked={direction === id}
+                          onClick={() => setDirection(id)}
+                          data-testid={`new-window-placement-${id}`}
+                        >
+                          <Icon size={16} strokeWidth={1.7} aria-hidden="true" />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                      <span className="placement-center" aria-hidden="true">
+                        {target && anchorPaneId
+                          ? automaticPaneTitle(state, anchorPaneId, sessions).slice(0, 8)
+                          : '窗口'}
+                      </span>
+                    </div>
+                  </>
+                )}
+                <p className="aws-form-hint placement-note">
+                  {emptyWorkspace
+                    ? '创建后占满整个工作区并获得 focus。'
+                    : '新窗口占所选半边，原窗口缩到另一半；新建后新窗口获得 focus。'}
+                </p>
+              </section>
+
+              {error && (
+                <div className="aws-dialog-error" role="alert" data-testid="new-window-error">
+                  {error}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <footer className="aws-dialog-footer">
+            <button className="aws-secondary-button" type="button" onClick={onClose} disabled={submitting}>
+              取消
+            </button>
+            <button
+              className="aws-primary-button"
+              type="button"
+              onClick={() => void submit()}
+              disabled={submitting || browsing || (category === 'dsh-page' && pages.length === 0)}
+              data-testid="new-window-submit"
+            >
+              {submitting && <LoaderCircle size={13} className="spin" aria-hidden="true" />}
+              创建窗口
+            </button>
+          </footer>
+        </section>
+      </div>
+
+      {chooserOpen && (
+        <FileChooserDialog
+          home={home}
+          initialDirectory={
+            resolveUserPath(editorDirectory, home, defaultDirectory) ?? defaultDirectory
+          }
+          onPick={(path) => {
+            setEditorFile(path)
+            setEditorDirectory(parentDirectory(path))
+            setChooserOpen(false)
+          }}
+          onClose={() => setChooserOpen(false)}
+        />
+      )}
+    </>
+  )
+}
+
+function FileChooserDialog({
+  home,
+  initialDirectory,
+  onPick,
+  onClose,
+}: {
+  home: string
+  initialDirectory: string
+  onPick: (path: string) => void
+  onClose: () => void
+}) {
+  const [current, setCurrent] = useState(initialDirectory)
+  const [pathDraft, setPathDraft] = useState(initialDirectory)
+  const [entries, setEntries] = useState<Awaited<ReturnType<typeof workbenchApi.listDir>>>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const requestSequence = useRef(0)
+
+  const load = async (input: string, base: string) => {
+    const resolved = resolveUserPath(input, home, base)
+    if (!resolved) {
+      setError('请输入有效的目录路径。')
+      return
+    }
+    const sequence = ++requestSequence.current
+    setLoading(true)
+    setError(null)
+    try {
+      const info = await workbenchApi.statPath(resolved)
+      if (info.kind !== 'directory') throw new Error('这个路径不是目录。')
+      const next = await workbenchApi.listDir(info.path)
+      if (sequence !== requestSequence.current) return
+      setCurrent(info.path)
+      setPathDraft(info.path)
+      setEntries(next)
+    } catch (caught) {
+      if (sequence === requestSequence.current) setError(errorMessage(caught))
+    } finally {
+      if (sequence === requestSequence.current) setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void load(initialDirectory, initialDirectory)
+    // The chooser opens for one explicit starting directory.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialDirectory])
+
+  const goUp = () => void load(parentDirectory(current), current)
+  return (
+    <div
+      className="aws-dialog-layer is-chooser"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <section
+        className="aws-dialog file-chooser-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="选择已有文件"
+        onPointerDown={(event) => event.stopPropagation()}
+      >
+        <header className="aws-dialog-header">
+          <div>
+            <h2>选择已有文件</h2>
+            <p>浏览目录并选择一个文本文件。</p>
+          </div>
+          <button className="aws-dialog-close" type="button" aria-label="关闭文件选择器" onClick={onClose}>
+            <X size={16} aria-hidden="true" />
+          </button>
+        </header>
+        <div className="file-chooser-path">
+          <button className="aws-secondary-button" type="button" onClick={goUp} title="上一级目录">
+            <ChevronUp size={14} aria-hidden="true" /> 上一级
+          </button>
+          <form
+            className="file-chooser-form"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void load(pathDraft, current)
+            }}
+          >
+            <input
+              className="aws-text-input"
+              value={pathDraft}
+              spellCheck={false}
+              aria-label="当前目录"
+              onChange={(event) => setPathDraft(event.target.value)}
+            />
+            <button className="aws-secondary-button" type="submit">
+              前往
+            </button>
+          </form>
+        </div>
+        {error && (
+          <div className="aws-dialog-error" role="alert">
+            {error}
+          </div>
+        )}
+        <div className="file-chooser-list">
+          {loading ? (
+            <div className="tree-note">
+              <LoaderCircle size={13} className="spin" aria-hidden="true" /> 正在读取目录…
+            </div>
+          ) : entries.length === 0 ? (
+            <div className="tree-note">空目录</div>
+          ) : (
+            entries.filter((entry) => !entry.hidden).map((entry) => {
+              const directory = entry.kind === 'directory'
+              return (
+                <button
+                  key={entry.path}
+                  className="file-chooser-entry"
+                  type="button"
+                  onClick={() => {
+                    if (directory) void load(entry.path, current)
+                    else onPick(entry.path)
+                  }}
+                >
+                  {directory ? (
+                    <Folder size={15} strokeWidth={1.6} aria-hidden="true" />
+                  ) : (
+                    <File size={15} strokeWidth={1.6} aria-hidden="true" />
+                  )}
+                  <span>{entry.name}</span>
+                </button>
+              )
+            })
+          )}
+        </div>
+        <footer className="aws-dialog-footer">
+          <span className="file-chooser-current" title={current}>
+            {formatHomePath(current, home)}
+          </span>
+          <button className="aws-secondary-button" type="button" onClick={onClose}>
+            取消
+          </button>
+        </footer>
+      </section>
+    </div>
+  )
+}

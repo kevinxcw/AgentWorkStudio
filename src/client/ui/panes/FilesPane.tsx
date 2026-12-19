@@ -10,16 +10,17 @@ import {
   FolderOpen,
   LoaderCircle,
   RefreshCw,
+  X,
 } from 'lucide-react'
 import type { FileEntry } from '../../../shared/types'
-import { baseName } from '../state/workbench'
+import { formatHomePath, resolveUserPath } from '../../../shared/paths'
 import { useWorkbench } from '../components/WorkbenchContext'
+import { ContextMenu } from '../components/ContextMenu'
 import { errorMessage, workbenchApi } from '../../api'
 
 function messageOf(error: unknown): string {
   return errorMessage(error)
 }
-
 function iconForFile(name: string) {
   const lower = name.toLowerCase()
   if (
@@ -36,13 +37,22 @@ function iconForFile(name: string) {
 }
 
 export function FilesPane({ paneId }: { paneId: string }) {
-  const { state, dispatch } = useWorkbench()
-  const root = state.workspaceRoot
+  const { state, home, dispatch, controller } = useWorkbench()
+  const pane = state.panes[paneId]
+  const app = pane ? state.apps[pane.appId] : undefined
+  const root = (app?.kind === 'files' ? app.fileRoot : undefined) ?? state.workspaceRoot
+  const showHidden = app?.kind === 'files' && app.showHidden === true
   const [children, setChildren] = useState<Record<string, FileEntry[]>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [loading, setLoading] = useState<Record<string, boolean>>({})
   const [errors, setErrors] = useState<Record<string, string | undefined>>({})
   const [reloadNonce, setReloadNonce] = useState(0)
+  const [editingRoot, setEditingRoot] = useState(false)
+  const [rootDraft, setRootDraft] = useState(root)
+  const [rootBusy, setRootBusy] = useState(false)
+  const [rootError, setRootError] = useState<string | null>(null)
+  const [browsing, setBrowsing] = useState(false)
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
 
   const loadDir = useCallback(async (path: string) => {
     setLoading((previous) => ({ ...previous, [path]: true }))
@@ -66,8 +76,14 @@ export function FilesPane({ paneId }: { paneId: string }) {
     setExpanded({})
     setLoading({})
     setErrors({})
-    if (root) void loadDir('')
+    if (root) void loadDir(root)
   }, [root, reloadNonce, loadDir])
+
+  useEffect(() => {
+    // The edit draft follows a root switch made elsewhere (for example Undo in
+    // a future feature); entering edit mode still starts with the current root.
+    if (!editingRoot) setRootDraft(root)
+  }, [editingRoot, root])
 
   const toggleDirectory = async (entry: FileEntry) => {
     const open = !!expanded[entry.path]
@@ -79,6 +95,42 @@ export function FilesPane({ paneId }: { paneId: string }) {
 
   const openFile = (entry: FileEntry) => {
     dispatch({ type: 'openFileSmart', fromPaneId: paneId, path: entry.path })
+  }
+
+  const switchRoot = async () => {
+    if (rootBusy || !app || app.kind !== 'files') return
+    const candidate = resolveUserPath(rootDraft, home, root)
+    if (!candidate) {
+      setRootError('请输入绝对路径、~/ 开头的路径，或相对于当前根目录的路径。')
+      return
+    }
+    setRootBusy(true)
+    setRootError(null)
+    try {
+      const info = await workbenchApi.statPath(candidate)
+      if (info.kind !== 'directory') throw new Error('这个路径不是目录。')
+      await workbenchApi.listDir(info.path)
+      dispatch({ type: 'setFilesRoot', paneId, root: info.path })
+      setEditingRoot(false)
+    } catch (error) {
+      setRootError(messageOf(error))
+    } finally {
+      setRootBusy(false)
+    }
+  }
+
+  const browseRoot = async () => {
+    if (browsing || rootBusy) return
+    setBrowsing(true)
+    setRootError(null)
+    try {
+      const selected = await controller.pickDirectory()
+      if (selected) setRootDraft(selected)
+    } catch (error) {
+      setRootError(messageOf(error))
+    } finally {
+      setBrowsing(false)
+    }
   }
 
   const renderLevel = (path: string, depth: number): ReactNode => {
@@ -97,11 +149,12 @@ export function FilesPane({ paneId }: { paneId: string }) {
         </div>
       )
     }
-    const entries = children[path] ?? []
+    const allEntries = children[path] ?? []
+    const entries = showHidden ? allEntries : allEntries.filter((entry) => !entry.hidden)
     if (entries.length === 0) {
       return (
         <div className="tree-note" style={{ paddingLeft: 12 + depth * 15 }}>
-          空目录
+          {allEntries.length > 0 ? '没有可显示的项目' : '空目录'}
         </div>
       )
     }
@@ -149,10 +202,21 @@ export function FilesPane({ paneId }: { paneId: string }) {
   return (
     <div className="files-pane">
       <div className="files-toolbar">
-        <div className="files-root" title={root ?? ''}>
+        <button
+          className="files-root files-root-button"
+          type="button"
+          title={`${root}\n单击切换根目录`}
+          aria-label={`当前根目录：${root}。单击切换根目录`}
+          data-testid="files-root-button"
+          onClick={() => {
+            setRootDraft(root)
+            setRootError(null)
+            setEditingRoot(true)
+          }}
+        >
           <FolderOpen size={14} strokeWidth={1.7} aria-hidden="true" />
-          <span>{root ? baseName(root) : '未选择工作区'}</span>
-        </div>
+          <span>{formatHomePath(root, home, 38)}</span>
+        </button>
         <button
           className="icon-button small-icon-button"
           type="button"
@@ -163,20 +227,122 @@ export function FilesPane({ paneId }: { paneId: string }) {
           <RefreshCw size={13} />
         </button>
       </div>
+
+      {editingRoot && (
+        <form
+          className="files-root-editor"
+          aria-label="切换文件目录根路径"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void switchRoot()
+          }}
+        >
+          <div className="files-root-editor-row">
+            <input
+              className="aws-text-input files-root-input"
+              value={rootDraft}
+              autoFocus
+              spellCheck={false}
+              aria-label="新的根目录路径"
+              placeholder="~/data 或 /绝对路径"
+              data-testid="files-root-input"
+              onChange={(event) => {
+                setRootDraft(event.target.value)
+                setRootError(null)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setEditingRoot(false)
+                  setRootError(null)
+                }
+              }}
+            />
+            <button
+              className="icon-button small-icon-button"
+              type="button"
+              title="选择文件夹"
+              aria-label="浏览并选择根目录"
+              onClick={() => void browseRoot()}
+              disabled={browsing || rootBusy}
+            >
+              <FolderOpen size={13} aria-hidden="true" />
+            </button>
+            <button
+              className="files-root-apply"
+              type="submit"
+              disabled={rootBusy || browsing}
+              data-testid="files-root-submit"
+            >
+              {rootBusy ? <LoaderCircle size={12} className="spin" aria-hidden="true" /> : null}
+              切换
+            </button>
+            <button
+              className="icon-button small-icon-button"
+              type="button"
+              title="取消"
+              aria-label="取消切换根目录"
+              onClick={() => {
+                setEditingRoot(false)
+                setRootError(null)
+              }}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+          {rootError && (
+            <div className="files-root-error" role="alert">
+              <AlertTriangle size={12} aria-hidden="true" />
+              <span>{rootError}</span>
+            </div>
+          )}
+        </form>
+      )}
+
       {root ? (
-        <div className="files-tree" role="tree" aria-label="工作区文件目录" data-testid="files-tree">
-          {renderLevel('', 0)}
-        </div>
+        <>
+          <div
+            className="files-tree"
+            role="tree"
+            aria-label="文件目录"
+            data-testid="files-tree"
+            onContextMenu={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              setMenu({ x: event.clientX, y: event.clientY })
+            }}
+          >
+            {renderLevel(root, 0)}
+          </div>
+          <div className="files-footer">
+            <File size={11} aria-hidden="true" />
+            <span>单击文件在编辑器打开 · 右键设置隐藏文件</span>
+          </div>
+        </>
       ) : (
         <div className="placeholder-panel compact">
           <Folder size={22} strokeWidth={1.4} />
-          <p>还没有选择工作区目录。</p>
+          <p>还没有选择根目录。</p>
         </div>
       )}
-      <div className="files-footer">
-        <File size={11} aria-hidden="true" />
-        <span>单击文件在编辑器中打开</span>
-      </div>
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label="文件列表菜单"
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              id: 'hidden',
+              label: '显示隐藏文件',
+              checked: showHidden,
+              onSelect: () => dispatch({ type: 'setFilesShowHidden', paneId, showHidden: !showHidden }),
+            },
+          ]}
+        />
+      )}
     </div>
   )
 }

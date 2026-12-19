@@ -1,6 +1,7 @@
-import type { WorkbenchState } from '../shared/types'
+import type { WindowPlacement, WorkbenchState } from '../shared/types'
 import { errorMessage, workbenchApi } from './api'
 import { PANEL_KEY } from './constants'
+import { normalizeAbsolutePath } from '../shared/paths'
 import {
   createInitialState,
   fromPersistedState,
@@ -16,10 +17,16 @@ export interface NativeViewCapture {
   props: Record<string, any>
 }
 
+export interface NativePageChoice {
+  panelId: string
+  title: string
+}
+
 interface ControllerSnapshot {
   revision: number
   booting: boolean
   state: WorkbenchState | null
+  home: string | null
   bootError: string | null
   saveError: string | null
   saving: boolean
@@ -49,6 +56,7 @@ export class WorkbenchController {
     revision: 0,
     booting: true,
     state: null,
+    home: null,
     bootError: null,
     saveError: null,
     saving: false,
@@ -61,6 +69,11 @@ export class WorkbenchController {
   private started = false
   private disposed = false
   private lastNormalPanelId: string | null = null
+  private pendingNativeOpen: {
+    panelId: string
+    placement: WindowPlacement | undefined
+  } | null = null
+  private pendingNativeTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly ctx: any) {}
 
@@ -104,6 +117,89 @@ export class WorkbenchController {
     return this.sessionReferences.get(appId)?.reference
   }
 
+  /** Host home for `~` display/resolution; available after bootstrap. */
+  getHome(): string {
+    return this.snapshot.home ?? '/'
+  }
+
+  /** Open the Host-native directory chooser without coupling the UI to DSH. */
+  async pickDirectory(): Promise<string | null> {
+    const picker = this.ctx.uiWorkspace?.pickDirectory
+    if (typeof picker !== 'function') return null
+    const selected = await picker.call(this.ctx.uiWorkspace)
+    return typeof selected === 'string' && selected.startsWith('/') ? selected : null
+  }
+
+  /** Native non-conversation pages that can be hosted in workbench windows. */
+  listNativePages(): NativePageChoice[] {
+    const entries = this.slotEntries('sidebar.panellist')
+      .filter((entry: any) => {
+        const id = entry?.options?.id
+        return typeof id === 'string' && id !== PANEL_KEY && id !== 'conversation'
+      })
+      .slice()
+      .sort((a: any, b: any) => Number(a.options.order ?? 0) - Number(b.options.order ?? 0))
+    const seen = new Set<string>()
+    const pages: NativePageChoice[] = []
+    for (const entry of entries) {
+      const panelId = String(entry.options.id)
+      if (seen.has(panelId)) continue
+      seen.add(panelId)
+      pages.push({ panelId, title: this.resolvePanelLabel(entry, panelId) })
+    }
+    return pages
+  }
+
+  /**
+   * Create/reuse the DSH-native blank Session for a directory, then return its
+   * id. No prompt is sent here: the regular conversation view owns the draft.
+   * A missing DSH Workspace registration for the chosen directory is created
+   * through the public workspace controller, keeping sidebar membership real.
+   */
+  async createNativeSession(directory: string): Promise<string> {
+    const path = normalizeAbsolutePath(directory)
+    const workspaces = this.ctx.workspaces
+    const uiWorkspace = this.ctx.uiWorkspace
+    if (!workspaces || typeof workspaces.create !== 'function'
+      || !uiWorkspace || typeof uiWorkspace.connectWorkspace !== 'function') {
+      throw new Error('当前 DSH 版本不支持原生新建 Session。')
+    }
+    const workspace = await workspaces.create({ path })
+    const sessionId = await uiWorkspace.connectWorkspace(workspace.workspaceId)
+    if (typeof sessionId !== 'string' || !sessionId) throw new Error('DSH 没有返回新的会话。')
+    return sessionId
+  }
+
+  /**
+   * Open a native page window. Unvisited pages have no captured live props yet;
+   * briefly select that page in DSH's main slot so the native bridge captures
+   * its real render, then return to the workbench while consuming the dialog's
+   * requested placement in openNativeFromMain.
+   */
+  openNativePageWindow(
+    panelId: string,
+    title: string,
+    placement?: WindowPlacement,
+  ): boolean {
+    const current = this.snapshot.state
+    if (!current || !this.isEnabled()) return false
+    if (this.captures.has(panelId)) {
+      this.dispatch({ type: 'openNativeWindow', panelId, title, ...(placement ? { placement } : {}) })
+      return true
+    }
+    if (!this.hasMainPanel(panelId)) return false
+    this.clearPendingNativeOpen()
+    this.pendingNativeOpen = { panelId, placement }
+    this.ctx.layout.selectPanel(panelId)
+    this.pendingNativeTimer = setTimeout(() => {
+      if (this.pendingNativeOpen?.panelId !== panelId) return
+      this.pendingNativeOpen = null
+      this.pendingNativeTimer = undefined
+      if (!this.disposed && this.isEnabled()) this.ctx.layout.selectPanel(PANEL_KEY)
+    }, 1800)
+    return true
+  }
+
   sessionTitle(sessionId: string): string {
     const summary = this.ctx.sessions.list.getSnapshot().byId[sessionId]
     const title = summary?.displayTitle ?? summary?.title
@@ -143,6 +239,7 @@ export class WorkbenchController {
       this.ctx.layout.selectPanel(PANEL_KEY)
       return
     }
+    this.clearPendingNativeOpen()
     this.commit({ ...current, modeEnabled: false })
     let target = this.lastNormalPanelId
     if (target !== null && !this.hasMainPanel(target)) target = null
@@ -154,11 +251,16 @@ export class WorkbenchController {
     if (!this.isEnabled()) return
     const current = this.snapshot.state
     if (!current) return
+    const pending = this.pendingNativeOpen?.panelId === panelId ? this.pendingNativeOpen : null
     const next = workbenchReducer(current, {
       type: 'openNativeWindow',
       panelId,
       title: this.panelTitle(panelId),
+      ...(pending?.placement ? { placement: pending.placement } : {}),
     })
+    if (pending) {
+      this.clearPendingNativeOpen()
+    }
     if (next !== current) this.commit(next)
     this.ctx.layout.selectPanel(PANEL_KEY)
   }
@@ -183,6 +285,7 @@ export class WorkbenchController {
     if (this.disposed) return
     this.disposed = true
     if (this.saveTimer !== undefined) clearTimeout(this.saveTimer)
+    this.clearPendingNativeOpen()
     const current = this.snapshot.state
     if (current) void workbenchApi.saveState(toPersistedState(current)).catch(() => undefined)
     for (const held of this.sessionReferences.values()) {
@@ -210,7 +313,7 @@ export class WorkbenchController {
           : null
       const restored = restoredState ? fromPersistedState(restoredState) : createInitialState(result.root)
       this.syncSessionReferences(restored)
-      this.patch({ booting: false, state: restored, bootError: null })
+      this.patch({ booting: false, state: restored, home: result.home, bootError: null })
       if (restored.modeEnabled) {
         const active = this.activePanelId()
         if (active !== PANEL_KEY) this.lastNormalPanelId = active
@@ -293,8 +396,12 @@ export class WorkbenchController {
   }
 
   private panelTitle(panelId: string): string {
-    const entries = this.ctx.slots.entries('sidebar.panellist') ?? []
-    const entry = entries.find((candidate: any) => candidate.options?.id === panelId)
+    const entry = this.slotEntries('sidebar.panellist')
+      .find((candidate: any) => candidate.options?.id === panelId)
+    return this.resolvePanelLabel(entry, panelId)
+  }
+
+  private resolvePanelLabel(entry: any, panelId: string): string {
     let label = entry?.options?.label
     if (typeof label === 'function') {
       try {
@@ -304,5 +411,19 @@ export class WorkbenchController {
       }
     }
     return typeof label === 'string' && label.trim() ? label.trim() : (PANEL_TITLES[panelId] ?? panelId)
+  }
+
+  private slotEntries(slot: string): any[] {
+    const slots = this.ctx.slots
+    const entries = typeof slots.entriesOfSlot === 'function'
+      ? slots.entriesOfSlot(slot)
+      : slots.entries(slot)
+    return Array.isArray(entries) ? entries : []
+  }
+
+  private clearPendingNativeOpen(): void {
+    if (this.pendingNativeTimer !== undefined) clearTimeout(this.pendingNativeTimer)
+    this.pendingNativeTimer = undefined
+    this.pendingNativeOpen = null
   }
 }
