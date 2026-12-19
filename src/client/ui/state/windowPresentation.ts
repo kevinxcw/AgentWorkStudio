@@ -8,6 +8,7 @@ const KIND_LABEL: Record<AppKind, string> = {
   document: '文档',
   terminal: 'Ghostty 终端',
   'dsh-terminal': 'DSH 终端',
+  browser: '浏览器',
   session: 'DSH 会话',
   'dsh-page': 'DSH 页面',
 }
@@ -26,6 +27,16 @@ export function automaticPaneTitle(state: WorkbenchState, paneId: string, sessio
   }
   if (app.kind === 'dsh-page') return app.title ?? 'DSH 页面'
   if (app.kind === 'dsh-terminal') return app.title ?? 'DSH 终端'
+  if (app.kind === 'browser') {
+    if (app.browserUrl) {
+      try {
+        return `浏览器 · ${new URL(app.browserUrl).hostname}`
+      } catch {
+        // Stored addresses are canonical; fall through to a stable title.
+      }
+    }
+    return KIND_LABEL.browser
+  }
   if (app.kind === 'files') return '文件目录'
   if (app.kind === 'editor') return app.filePath ? baseName(app.filePath) : KIND_LABEL.editor
   if (app.kind === 'image') return app.filePath ? baseName(app.filePath) : KIND_LABEL.image

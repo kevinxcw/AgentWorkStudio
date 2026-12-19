@@ -10,6 +10,7 @@
  */
 import { normalizeAbsolutePath } from '../shared/paths'
 import { isImagePath, isReadonlyDocumentPath } from '../shared/fileKinds'
+import { safeBrowserUrl } from '../shared/browserAddress'
 import { requestHeadingReveal } from './markdown/navigation'
 import { errorMessage, workbenchApi } from './api'
 import type { WorkbenchController } from './workbenchController'
@@ -334,6 +335,17 @@ class SidebarRightBridge {
     kind: string,
     options: any,
   ): boolean {
+    if (kind === 'browser') {
+      const raw = options?.params?.url
+      const url = typeof raw === 'string' ? safeBrowserUrl(raw) : undefined
+      const placement = this.placementFromOptions(options, sessionId)
+      this.controller.dispatch({
+        type: 'createWindow',
+        spec: { kind: 'browser', ...(url ? { url } : {}) },
+        ...(placement ? { placement } : {}),
+      })
+      return true
+    }
     if (kind !== 'terminal') return false
     if (!sessionId) return false
     const params = options?.params

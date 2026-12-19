@@ -4,6 +4,8 @@ import { StateStore } from './stateStore.js'
 import { WorkbenchFiles } from './files.js'
 import { WorkbenchDocuments, type WorkbenchDocumentsOptions } from './documents.js'
 import { TerminalManager, type TerminalManagerOptions } from './terminals.js'
+import { openBrowserHandoff, type BrowserHandoffTarget } from './openUrl.js'
+import { isSafeBrowserUrl } from '../shared/browserAddress.js'
 import type { WorkbenchBootstrap } from '../shared/types.js'
 
 export interface WorkbenchHostOptions {
@@ -12,6 +14,8 @@ export interface WorkbenchHostOptions {
   stateDir: string
   terminal?: Omit<TerminalManagerOptions, 'cwd'> & { cwd?: string }
   documents?: WorkbenchDocumentsOptions
+  /** Test hook for handing a validated browser URL to the OS or Edge. */
+  openUrl?: (url: string, target: BrowserHandoffTarget) => Promise<void>
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -41,6 +45,7 @@ export class WorkbenchHost {
   readonly documents: WorkbenchDocuments
   readonly store: StateStore
   readonly terminals: TerminalManager
+  private readonly openUrl: (url: string, target: BrowserHandoffTarget) => Promise<void>
 
   constructor(options: WorkbenchHostOptions) {
     this.root = resolve(options.root)
@@ -49,6 +54,7 @@ export class WorkbenchHost {
     this.files = new WorkbenchFiles(this.root, this.home)
     this.documents = new WorkbenchDocuments(this.files, options.documents)
     this.store = new StateStore(this.stateDir)
+    this.openUrl = options.openUrl ?? ((url, target) => openBrowserHandoff(url, target))
     this.terminals = new TerminalManager({
       ...options.terminal,
       cwd: options.terminal?.cwd ?? this.root,
@@ -81,6 +87,14 @@ export class WorkbenchHost {
       case 'fs/open-external':
         await this.documents.openWithDefault(body.path)
         return { opened: true }
+      case 'browser/open-external': {
+        if (body.target !== 'default' && body.target !== 'edge') {
+          throw new Error('浏览器交接目标无效。')
+        }
+        if (!isSafeBrowserUrl(body.url)) throw new Error('只能把 HTTP(S) 网址交给系统浏览器。')
+        await this.openUrl(body.url, body.target)
+        return { opened: true }
+      }
       case 'fs/write-file':
         return this.files.writeFile(body.path, body.content)
       case 'fs/stat':

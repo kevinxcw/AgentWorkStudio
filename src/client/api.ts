@@ -52,6 +52,8 @@ export const workbenchApi = {
   readDocument: (path: string): Promise<DocumentReadResult> => call('fs/read-document', { path }),
   openWithDefault: (path: string): Promise<{ opened: boolean }> =>
     call('fs/open-external', { path }),
+  openBrowserUrl: (url: string, target: 'default' | 'edge'): Promise<{ opened: boolean }> =>
+    call('browser/open-external', { url, target }),
   writeFile: (path: string, content: string): Promise<{ mtimeMs: number }> =>
     call('fs/write-file', { path, content }),
   ptyStart: (request: PtyStartRequest): Promise<PtyStartResult> => call('pty/start', request),

@@ -1,12 +1,19 @@
 import type { EditorSettings } from './editorSettings.js'
 import type { ImageMime, ReadonlyDocumentKind } from './fileKinds.js'
 
-export const SCHEMA_VERSION = 8
-export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7] as const
+export const SCHEMA_VERSION = 9
+export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const
 
 export type LocalAppKind = 'files' | 'editor' | 'terminal'
 /** Session and native DSH-page windows are composed by the Client half. */
-export type AppKind = LocalAppKind | 'image' | 'document' | 'session' | 'dsh-page' | 'dsh-terminal'
+export type AppKind =
+  | LocalAppKind
+  | 'image'
+  | 'document'
+  | 'session'
+  | 'dsh-page'
+  | 'dsh-terminal'
+  | 'browser'
 /** DSH's subagent route identity used when retaining a child conversation. */
 export type SubagentWindowMode = 'one-shot' | 'continuable' | 'unknown'
 export type MarkdownViewMode = 'edit' | 'source' | 'read'
@@ -77,6 +84,8 @@ export interface AppInstance {
   dshTerminalId?: string
   /** New persistent terminals chosen from a shell path instead of an existing id. */
   dshShellPath?: string
+  /** Embedded browser window: last committed HTTP(S) address (canonical URL). */
+  browserUrl?: string
   /** Title captured when a native DSH page was opened as a window. */
   title?: string
 }
@@ -89,6 +98,7 @@ export type NewWindowSpec =
   | { kind: 'document'; directory: string; filePath: string }
   | { kind: 'terminal'; directory: string }
   | { kind: 'session'; sessionId: string; title?: string; directory?: string }
+  | { kind: 'browser'; url?: string }
   | { kind: 'dsh-page'; panelId: string; title: string }
 
 /** Explicit placement relative to a target window, or filling an empty workspace. */

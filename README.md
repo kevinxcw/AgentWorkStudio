@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.9.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.10.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -26,6 +26,15 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
+
+### 0.10.0：内嵌浏览器窗口与 Edge 交接
+
+- **浏览器窗口**：新建窗口新增「浏览器」（网址可留空打开起始页）；窗口工具栏有后退、前进、刷新、网址栏和「在 Edge 打开」。从 DSH Session 侧栏触发的 `sidebarRight.openTab('browser', { params: { url } })` 同样进入工作台窗口；网页里获准的 `target=_blank` 会打开新的工作台浏览器窗口。
+- **只允许 HTTP(S)**：地址栏裸域名默认补 `https://`；拒绝 `file:`、`data:`、`javascript:`、`chrome:`/`microsoft-edge:` 等协议、内嵌用户名/密码的 URL 和 DSH 自身 origin。Host 在交给外部浏览器前再次校验。
+- **复用 DSH 的隔离 WebView 桥**：工作台不自己创建 Electron 壳，也不启用 Node/额外 webview 权限。`BrowserPane` 调用 DSH Desktop preload 暴露的 `window.dshDesktop.browser.acquire('cwd:' + workspaceRoot)`；DSH 主进程 `DesktopBrowserGuests` 校验 lease/owner/partition，强制 `nodeIntegration:false`、`contextIsolation:true`、`sandbox:true`、`webSecurity:true`，拒绝权限、下载和非 HTTP(S) 导航，并禁止访问 DSH Host。Cookie 与 Web 存储位于 DSH 的进程内分区，按 cwd 复用，DSH 退出后清除。
+- **不接入 Edge 账号数据或密码**：插件不读取 Edge 的 profile、Cookies、History、Bookmarks 或 Login Data，也不访问 Keychain 或解密同步数据，所以 Edge 保存的网站密码不会自动填入内嵌浏览器。工具栏「在 Edge 打开」只把已校验的当前 URL 通过无 shell 的 `open -a "Microsoft Edge"` 交给 Edge；网站登录、密码填充与验证由 Edge 自己的密码管理器完成。内嵌窗显示「DSH 隔离会话 · 不共享 Edge 登录」。
+- **持久内容有限**：`browser` 窗口的 `browserUrl` 保存最后一个已导航的规范化 HTTP(S) 地址，刷新页面或重启 DSH 后恢复窗口并重新载入该地址；后退/前进历史、表单草稿、登录与 Cookie 不跨 DSH 进程保存，重新挂载会从保存地址开始。权限、下载、扩展、多标签和自动化控制均不在此窗口能力内。
+- **schema 9**：在工作台状态中增加 `browser` app 和可选 `browserUrl`；`setBrowserUrl` 只接受规范化 HTTP(S) 地址。schema 1–8 合法旧状态可迁移，布局、窗口、文档与设置保留。
 
 ### 0.9.0：Session 链接与侧栏窗口桥、PDF 缩放流畅度、多行引用修复
 
@@ -104,7 +113,7 @@ widthFit/heightFit 重罚低于 19% 宽 / 27% 高的候选
 - **默认应用打开**：编辑器、图片和文档窗口的「默认应用」按钮调用 Host；Host 校验该路径是普通文件后通过系统默认应用打开，不通过 shell，不改变编辑器缓冲或磁盘内容。
 - **终端**：Ghostty VT/WASM 渲染真实 Host PTY，支持输入输出、尺寸变化、重启和独立 DOM 滚动条；优先 Nerd Font Mono/CJK/emoji 字体回退。终端由插件 Host 管理，以窗口的稳定 pane id 识别；模式关/开、拖动/重排只卸载和重挂 UI，不杀终端进程；重新打开后接管同一 shell 并回放输出。每个终端的起始目录独立，`cd` 后实时 cwd 会更新标题与默认目录。关闭对应窗口或删除工作区才释放 PTY。
 - **状态保存**：工作区、窗口布局/比例、Session 目标、原生页面标识、文件路径、未保存文档缓冲以及每窗口视图状态（`paneUi`）持久化；临时展开仍不持久化。状态由插件 Host 原子写入文件。
-- **版本迁移**：状态 schema 为 8。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再统一升级；schema 4/5 补 `editorSettings`，schema 6 保留文档与设置并补 `paneUi`，schema 7 原样升为 8（新增可选窗口字段不丢旧窗口）。原布局/文档/窗口全部保留。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
+- **版本迁移**：状态 schema 为 9。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再统一升级；schema 4/5 补 `editorSettings`，schema 6 保留文档与设置并补 `paneUi`，schema 7/8 原样升到 9（新增可选窗口字段不丢旧窗口）。原布局/文档/窗口全部保留。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
 
 ### DSH 继续负责的部分
 
@@ -141,7 +150,8 @@ npm run build
 
 ## 明确边界
 
-- **不是独立 App**：没有 Electron 主进程、BrowserWindow、webview 或第二个 DSH 连接。没有独立操作系统窗口；工作区和窗口全部位于 DSH 右侧主区域内。
+- **不是独立 App**：没有自己的 Electron 主进程、BrowserWindow 或第二个 DSH 连接。没有独立操作系统窗口；工作区和窗口全部位于 DSH 右侧主区域内。浏览器窗口复用 DSH Desktop 自己创建的 webview guest，插件不直接开启 webview/Node 权限。
+- **浏览器边界**：内嵌浏览器不是另一个浏览器内核或 Edge profile。它依赖 DSH Desktop `0.3.0-rc.4` 的 `window.dshDesktop.browser` guest lease/preload 契约与主进程导航策略（升级 DSH 需复验）；分区是 DSH 进程内按 cwd 共享的临时分区，不读取或导入 Edge 账号、Cookie、历史、收藏或密码。权限请求、下载、扩展、摄像头/麦克风/定位/通知和密码管理器不提供；DSH Web 或没有兼容 bridge 时显示不可用。`browserUrl` 只恢复地址，不恢复 SPA 表单、标签页、后退/前进历史或登录态；「在 Edge 打开」只把 URL 交给 Edge，密码填充完全由 Edge 负责。
 - **主题一致不等于复制 DSH**：插件使用 DSH 的 token；DSH 原生插件页、会话页仍是原生组件。无权限时不读取/改写 DSH 的内部状态。
 - **视图复用依赖当前 DSH client slot 实现**：会话通过 DSH 自己的 `conversation.content` 工厂装入每个窗口的 `SessionProvider`；其它原生 `main` 页面通过按版本适配的 live slot bridge 复用真实组件与授权 props。升级 DSH 后需复验；不是稳定的跨版本公共 SDK。
 - **DSH 身份与权限是唯一边界**：Host route 需要当前 DSH 已认证 owner，不接受其他 peer。文件/终端操作由同用户 Node 进程执行，是产品路径校验而不是 OS 隔离沙箱。
@@ -164,14 +174,17 @@ src/host/workbenchHost.ts              无传输依赖的 bootstrap/state/fs/pty
 src/host/files.ts                      任意绝对/~/相对 fallback 路径的列目录、stat、读写
 src/host/terminals.ts                  PTY 管理、输出缓冲、生命周期
 src/host/stateStore.ts                 原子 JSON 状态存储 + 旧 schema 迁移
-src/shared/types.ts                    schema 8、工作区/窗口/应用、paneUi、Markdown 模式、文档/表格、设置、PTY 类型
+src/shared/types.ts                    schema 9、工作区/窗口/应用、paneUi、Markdown 模式、文档/表格、设置、PTY 类型
+src/shared/browserAddress.ts           浏览器 HTTP(S) 地址解析/校验，拒绝凭据与 DSH origin
 src/shared/editorSettings.ts           全局编辑器设置的默认值、枚举、范围与校验
 src/shared/fileKinds.ts                扩展名 → Markdown / 图片 MIME / 只读文档 / 文本分流
 src/shared/paths.ts                    前后端共用的 POSIX 路径/~/显示辅助
-src/shared/validateState.ts            结构校验与 schema 1–7 → 8 迁移
+src/shared/validateState.ts            结构校验与 schema 1–8 → 9 迁移
+src/host/openUrl.ts                    校验 URL 后无 shell 地交给系统浏览器或 Edge
 src/client/index.tsx                   Client apply：controller、style、bridge、slot 注册
 src/client/workbenchController.ts      全局模式、Session 引用、保存、导航编排
 src/client/nativeBridge.ts             捕获真实 DSH main 页面并转成工作台窗口
+src/client/ui/panes/BrowserPane.tsx    DSH guest lease 浏览器窗口、导航、错误与 Edge 交接
 src/client/ui/WorkbenchPanel.tsx       工作区标签与右键菜单、全局新建入口、拖动层、焦点与动画
 src/client/ui/components/NewWindowDialog.tsx       统一新建窗口：类型/设置/四向位置/文件浏览器
 src/client/ui/components/ContextMenu.tsx           通用可访问右键菜单

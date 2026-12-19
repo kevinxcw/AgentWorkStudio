@@ -9,6 +9,7 @@ import {
   FileCode2,
   Folder,
   FolderTree,
+  Globe2,
   LoaderCircle,
   MessageSquareText,
   PanelsTopLeft,
@@ -19,11 +20,12 @@ import {
 import type { InsertionZone, NewWindowSpec, WindowPlacement } from '../../../shared/types'
 import { localFileKind } from '../../../shared/fileKinds'
 import { formatHomePath, parentDirectory, resolveUserPath } from '../../../shared/paths'
+import { browserAddressMessage, parseBrowserAddress } from '../../../shared/browserAddress'
 import { errorMessage, workbenchApi } from '../../api'
 import { useWorkbench } from './WorkbenchContext'
 import { automaticPaneTitle } from '../state/windowPresentation'
 
-type NewWindowCategory = 'files' | 'editor' | 'terminal' | 'session' | 'dsh-page'
+type NewWindowCategory = 'files' | 'editor' | 'terminal' | 'session' | 'browser' | 'dsh-page'
 
 const CATEGORIES: Array<{
   id: NewWindowCategory
@@ -35,6 +37,7 @@ const CATEGORIES: Array<{
   { id: 'editor', label: '编辑器', hint: '空白文档、Markdown 或只读文档', Icon: FileCode2 },
   { id: 'terminal', label: '终端', hint: '在指定目录启动本地 shell', Icon: SquareTerminal },
   { id: 'session', label: 'Session', hint: '选择已有会话或新建', Icon: MessageSquareText },
+  { id: 'browser', label: '浏览器', hint: '隔离 WebView 中的 HTTP(S) 网页', Icon: Globe2 },
   { id: 'dsh-page', label: 'DSH 页面', hint: '一个原生插件页面', Icon: PanelsTopLeft },
 ]
 
@@ -132,6 +135,7 @@ export function NewWindowDialog({
   const [selectedSessionId, setSelectedSessionId] = useState(sessionIds[0] ?? '')
   const [sessionQuery, setSessionQuery] = useState('')
   const [newSessionDirectory, setNewSessionDirectory] = useState(defaultDirectory)
+  const [browserUrl, setBrowserUrl] = useState('')
   const [selectedPanelId, setSelectedPanelId] = useState(pages[0]?.panelId ?? '')
   const [chooserOpen, setChooserOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -254,6 +258,14 @@ export function NewWindowDialog({
               ? { directory: summary.cwd }
               : {}),
           }
+        }
+      } else if (category === 'browser') {
+        if (!browserUrl.trim()) {
+          spec = { kind: 'browser' }
+        } else {
+          const parsed = parseBrowserAddress(browserUrl, window.location.origin)
+          if (!parsed.ok) throw new Error(browserAddressMessage(parsed.reason))
+          spec = { kind: 'browser', url: parsed.url }
         }
       } else {
         const nativePage = pages.find((candidate) => candidate.panelId === selectedPanelId)
@@ -509,6 +521,29 @@ export function NewWindowDialog({
                         </p>
                       </>
                     )}
+                  </section>
+                )}
+
+                {category === 'browser' && (
+                  <section className="aws-form-section" aria-label="浏览器初始设置">
+                    <h3>初始设置</h3>
+                    <label className="aws-form-row">
+                      <span className="aws-form-label">网址</span>
+                      <input
+                        className="aws-text-input"
+                        value={browserUrl}
+                        placeholder="https://example.com（可留空打开起始页）"
+                        spellCheck={false}
+                        autoCapitalize="off"
+                        autoCorrect="off"
+                        onChange={(event) => setBrowserUrl(event.target.value)}
+                        data-testid="new-window-browser-url"
+                      />
+                    </label>
+                    <p className="aws-form-hint">
+                      网页运行在 DSH 的临时隔离分区，不使用 Edge 账号或保存的密码。
+                      需要时可在窗口工具栏把当前网址交给 Edge，由 Edge 的密码管理器负责登录。
+                    </p>
                   </section>
                 )}
 

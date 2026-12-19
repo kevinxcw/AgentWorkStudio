@@ -1,6 +1,6 @@
 # Agent Work Studio 项目目标
 
-> 2026-12-19，0.9.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ `5bb35ee`（0.8.0 按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）→ 当前 0.9.0（Session 链接与 sidebarRight 窗口桥、持久终端窗口、多行引用修复、PDF 缩放双缓冲/预览渲染、schema 8）。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
+> 2026-12-20，0.10.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ `5bb35ee`（0.8.0 按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）→ 0.9.0（Session 链接与 sidebarRight 窗口桥、持久终端窗口、多行引用修复、PDF 缩放双缓冲/预览渲染、schema 8）→ 当前 0.10.0（DSH 隔离 WebView 浏览器窗口、Edge URL 交接、schema 9；不读取 Edge 账号/密码）。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
 
 ## 一句话目标
 
@@ -8,7 +8,7 @@
 
 ## 产品形态
 
-- **主机是 DSH Desktop**。不替换左侧栏、不画第二套侧栏，不做独立 Electron App / webview / 第二套认证或 DSH 连接。
+- **主机是 DSH Desktop**。不替换左侧栏、不画第二套侧栏，不做独立 Electron App、第二套认证或 DSH 连接。浏览器窗口不自己创建 Electron webview 容器，只复用 DSH 主进程按 lease 审核的隔离 webview guest。
 - 左侧栏底部（设置上方）全局 **工作台模式 switch**。开：右侧全由工作台占据；关：恢复 DSH 原生 main，不销毁工作区/窗口布局/Session 引用/PTY。
 - 顶部标签是**工作区**：可切换、双击重命名、关闭（至少保留一个）、新建空白工作区。每个工作区可含多个同时可见、可嵌套分屏的**窗口**。非活动工作区保持挂载与状态。
 - **默认点击 Session**：已打开→聚焦其原工作区，不重复；未打开→插入当前工作区，不新建工作区。当前工作区空则占满；否则按几何评分选一个现有窗口及边，把新窗口放进去，用户之后可拖分隔线或再移动。
@@ -37,7 +37,7 @@
 - DSH 是会话/插件/技能/模型/审批唯一数据源；插件只管理布局、SessionReference、文档缓冲与真实视图宿主。
 - SessionReference 生命周期：app 存在时 retain；窗口关闭/工作区删才 release；拖移或关模式不 release；dispose 全 release。
 - 文件树每窗口独立根、懒加载/刷新、隐藏项过滤；文本编辑器未保存与 Cmd/Ctrl+S 共享绝对路径 buffer；Ghostty 真实 PTY、每终端起始/运行时 cwd、卸载 UI 不杀进程、回放 buffer。
-- 状态持久化与无害迁移：当前 schema7（schema6 的 document app + 全局 editorSettings + paneUi）可启停、可恢复；schema1/2/3 合法状态保留旧数据并把旧相对路径转绝对，schema4/5/6 保留原布局/app/文档并补齐最新字段。临时 `expandedPaneId/focusedPaneId/terminalCwds` 不持久化；空 layout 合法；最后工作区不可删除。
+- 状态持久化与无害迁移：当前 schema 9（工作区/窗口/文档设置/paneUi/browser）；schema1/2/3 合法状态保留旧数据并把旧相对路径转绝对，schema4–8 保留原布局/app/文档并补齐最新字段。临时 `expandedPaneId/focusedPaneId/terminalCwds` 不持久化；空 layout 合法；最后工作区不可删除。
 - Host 同源 owner API：POST/header/JSON/8MB、fs/stat；文件窗口允许任意本机用户可读目录（由 OS 权限边界约束），保留空路径/类型/5MB/二进制拒绝；不再把旧 home 边界当安全边界。
 - 文档缓冲是唯一原文：Markdown 模式切换/编辑/阅读不存 HTML、不改未保存内容；CSV 仍是可编辑文档；图片/只读文档不进入 `documents`；本地资源只做视图数据，不写回用户文件。
 - 兼容边界：native bridge、conversation factory、SessionProvider、theme tokens 是当前 DSH `0.3.0-rc.4` 的版本适配，升级需复验。
@@ -107,6 +107,14 @@
 
 未交付/未验证项以 STATUS 为准。
 
+## 0.10.0 验收基线（已交付/已验证部分）
+
+1. 新建窗口里可选择「浏览器」；真实工作台浏览器窗口可载入 HTTP(S) 页面，带后退/前进/刷新/网址栏，拒绝非 HTTP(S)、内嵌凭据和 DSH origin。地址只持久化最后的规范化 URL；整页 reload 后按该 URL 重建窗口。
+2. 浏览器窗口通过 `window.dshDesktop.browser.acquire` 的 DSH guest lease/partition 创建，主进程仍审核并强制隔离偏好、导航/权限/下载策略；工作台不直接开启 Node/webview 权限、不创建 Electron 壳或独立浏览器配置。
+3. `sidebarRight.openTab('browser',…)` 进入工作台窗口；获准的 `target=_blank` 打开新的工作台浏览器窗口。
+4. **不**读取/解密/导入 Edge 账号数据或已保存密码；「在 Edge 打开」只把校验后的 URL 以无 shell 的 OS/Edge 命令交给 Edge，密码填充由 Edge 自己的密码管理器负责。URL 失败、bridge 不存在和加载失败都有可操作的中文错误态。
+5. schema 9 兼容 schema 1–8 迁移，旧布局/apps/documents 保留。自动测试 16 文件 153/153、typecheck/strict/build/audit/diff 通过；真实 DSH 验证（example.com、本地页 JS/同标签链接/后退前进/非法协议拒绝/target=_blank 新窗口/整页 reload 恢复）见 STATUS。Edge 启动本身未实机验证；Windows/Linux/DSH Web 与其他限制见 STATUS。
+
 ## 0.9.0 验收基线（已交付/已验证部分）
 
 1. Session 消息中的本地文件链接直接打开工作台窗口；同文件复用、否则新分屏，原编辑器/文档不被覆盖。`sidebarRight.openResource/openTab/openTabIn` 等在工作台模式下被桥接：文件→工作台窗口，子智能体→带父/模式路由的 Session 窗口，DSH 持久终端→真实 Host 终端窗口。没有对应窗口或打开失败→退出工作台模式并使用默认 DSH 右侧栏/主区域；用户明确使用外部应用保持原指令。
@@ -126,4 +134,4 @@
 
 ## 后续方向
 
-在 0.8.0 上优先做真实 IME 组合态与长文档性能回归，把全文解析/decorations 重建改增量或按视口；随后可补 PDF 文本层/搜索、XLSX 样式/合并/列宽、按需拆 MathJax/PDF.js 包体。列表 bullet 的 Live Preview 细节、Callout/frontmatter/块引用等 Obsidian 扩展按反馈继续收敛；Mermaid click 交互在明确安全策略前保持禁用。终端仍是 Canvas 渲染，原生 Ghostty 嵌入不可行，可按需求评估把 TUI 链接/图形协议作为外部应用打开。任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。
+在 0.10.0 上可优先补真实 IME/长文档性能回归与浏览器权限/错误路径，再评估 PDF 文本层/搜索、XLSX 样式/合并/列宽、按需拆 MathJax/PDF.js 包体。浏览器保持「DSH 隔离 WebView + URL 交接 Edge」的安全边界，不导入 Edge 密码；若未来要复用 Edge 登录，优先评估用户显式交接/扩展或官方授权路径，而不是解密 profile/Keychain。Obsidian 扩展、Mermaid 交互和终端图形协议按需继续；任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。

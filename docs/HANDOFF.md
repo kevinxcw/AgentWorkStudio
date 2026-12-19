@@ -1,16 +1,27 @@
-# Handoff — DSH 平铺式工作台 0.9.0
+# Handoff — DSH 平铺式工作台 0.10.0
 
-更新：2026-12-19。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。0.8.0 的细节保留在下文历史段落，当前实现与边界以 0.9.0 段落及 STATUS 为准。
+更新：2026-12-20。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。0.9.0 及更早的细节保留在下文历史段落，当前实现与边界以 0.10.0 段落及 STATUS 为准。
 
 ## 当前状态
 
-- 包 `@local/agent-work-studio`，版本 **0.9.0**，纯 DSH Host + Client 插件；已 build 并链接进当前 Desktop profile。自动测试 **15 文件 142/142**。
-- 当前用户 state 为 **schema 8**：先用 `plugin_manager` 停用插件，把测试前 schema 7 备份写回 `~/.dsh/agent-work-studio/workbench-state.json`，在插件停用期间刷新页面清掉旧 Client 内存，再启用插件并重新加载，让新 Host 读回备份并迁到 schema 8。真实比较：三工作区、布局、7 个 apps、1 个 document/editor 缓冲、editorSettings 均与备份一致；**没有**测试用的 示例文档 editor、DSH terminal 或新工作区。唯一剩余差异是 PDF 窗口在重新挂载时 `paneUi.documentScrollTop` 由 13095 被页面高度上限钳到 12988（同一 width/scale，不是测试缩放残留）。不要用任何历史备份覆盖当前状态；用户继续操作会正常改变 activePage/state hash。
-- 本轮 `/tmp/aws-ui-0.8.0` 旧夹具不再存在；本轮 `/tmp/aws-state-before-0.9.0-1797691630.json`、构建日志与截图已在结束清理（若仍存在可删）。测试期间临时打开的 示例文档 链接窗口曾验证后被撤销/关闭，最终用户文档磁盘内容与备份一致。
+- 包 `@local/agent-work-studio`，版本 **0.10.0**，纯 DSH Host + Client 插件；已用最终构建并链接进当前 Desktop profile。自动测试 **16 文件 153/153**。
+- 当前用户 state 为 **schema 9**。本轮先备份原 schema 8 状态（`/tmp/aws-state-before-0.10.0-1797696007.json`，SHA-256 `db1ae8b0…e246`），在隔离的「工作区 4」验证浏览器。结束后停插件→把备份原样写回 `~/.dsh/agent-work-studio/workbench-state.json`→插件停用期间刷新页面清旧 Client 内存→启用插件→再刷新加载最终 0.10.0 Client，让新 Host 自动迁到 schema 9。逐字段比较：除 `schemaVersion` 8→9 外与备份完全一致（三工作区、7 apps、1 doc、原 settings/paneUi；无 browser app、无测试工作区）。备份、fixture、本地 HTTP server 和临时构建辅助文件已删/停，DevTools 已关闭。不要用任何历史备份覆盖当前状态；用户继续操作会正常改变 activePage/state hash。
+- 真实 DSH 验证（macOS 0.3.0-rc.4）：新窗口浏览器加载 example.com；本地页 JS 点击、同标签链接、后退/前进、非法 `file:` 拒绝；`target=_blank` 经 DSH bridge 新开第二个浏览器窗口；整页 reload 后两个窗口按保存 URL 恢复并重新加载。详见 STATUS。
+- **Edge 边界**：没有读取/解密 Edge 账号、Cookie 或密码。CUA 对 Edge 的窗口访问审批超时，未实机点击「在 Edge 打开」或启动 `open -a Microsoft Edge`；只覆盖了 Host 校验、无 shell 命令构造/spawn 失败的单测。不要为了「能用 Edge 密码」把 Edge profile/Login Data/Keychain 接入插件。
 - 本机已安装 `/Applications/LibreOffice.app`（26.8.3.1，Homebrew cask）。DOCX/PPTX 只读预览依赖它；不是 npm 依赖。macOS Fontconfig 配置必须保留，否则 DOCX/PPTX 中文为空白。
-- 用户当前没有新的代码提交以外的 git commit（若交付前需要 commit，请统一提交）；工作树有本轮代码/文档/依赖改动。**不要假定已提交。**
+- 尚未提交：工作树有 0.10.0 代码/文档改动；交付前统一 commit（提交号见最终交付）。
 
-## 0.9.0 关键实现
+## 0.10.0 关键实现
+
+1. **DSH guest bridge，而不是自建浏览器容器**：`BrowserPane.tsx` 读取 `window.dshDesktop.browser`（只接受 `protocolVersion===1`），`acquire('cwd:'+state.workspaceRoot)` 得到 `{lease, partition}`，创建 `<webview name=lease partition=… src="about:blank#<lease>" allowpopups>`。DSH 主进程 `DesktopBrowserGuests` 验证 owner/lease/partition 后重写隔离偏好（nodeIntegration false、contextIsolation、sandbox、webSecurity 等），并执行 HTTP(S) 导航、权限与下载拒绝。**不要**直接设置 partition、开启 Node、navigation 到任意协议、或把该 preload bridge 当稳定公开 SDK；升级 DSH 需复验。分区是 DSH 主进程按 cwd 共享的进程内 Map。
+2. **生命周期**：每次 mount/`epoch` 异步 acquire，卸载/异步 acquire 返回时 release；`dom-ready` 后加载 `pendingUrlRef`；`did-navigate`/`did-navigate-in-page`（main frame）观察到真实 URL 后 `safeBrowserUrl` 规范化并 dispatch `setBrowserUrl`；`page-title-updated` 仅界面状态。`onOpenRequested` 的已批准 http(s) URL 通过 reducer `createWindow({kind:'browser',url})` 新开窗口。`did-fail-load`/`render-process-gone`/`destroyed` 显示重试和 Edge 交接；组件卸载后 cleanup 必须取消监听/订阅。不要用 webview 的 `src` 直接加载用户 URL（初始 src 固定 about:blank#lease）。
+3. **URL 策略**：`src/shared/browserAddress.ts` 的 `parseBrowserAddress(input, applicationOrigin?)` 复刻 DSH：裸域名补 https；明确协议才用原协议；拒绝 >16K、空、非 http/https、username/password、与 `window.location.origin` 相同 origin。`isSafeBrowserUrl` 要求已规范化 URL 精确相等；`safeBrowserUrl` 用于 guest 返回 URL（规范化或忽略）。Host `browser/open-external` 再用 `isSafeBrowserUrl` 与 target `default|edge` 白名单，避免成为通用启动器。
+4. **Edge handoff**：`src/host/openUrl.ts` 的 `browserHandoffCommand` 只接受规范化 http/https；macOS default=`/usr/bin/open <url>`，edge=`/usr/bin/open -a "Microsoft Edge" <url>`；argv 无 shell。`openBrowserHandoff` spawn detached，`error` 给出可回退默认浏览器的错误。`workbenchApi.openBrowserUrl(url,target)` 调用 host route；不传 cookie/密码。`tests/browser.test.ts` 用 mock launch 验证。
+5. **UI**：`NewWindowDialog` 新类别 browser/URL 输入（空 URL 允许）；`PaneView` 映射浏览器图标/面板；`windowPresentation` 标题 `浏览器 · hostname`；`paneDirectory` 不返回浏览器目录。`BrowserPane` 工具栏后退/前进/刷新/地址输入/在 Edge 打开，开始页/错误页与「DSH 隔离会话 · 不共享 Edge 登录」提示。CSS 在 `styles.css` 的 `.browser-*`（container query 隐藏窄宽按钮文本）。状态 `browserUrl?` 只存最后规范化 URL，不存 history/forms/cookies；重载恢复到该地址，remount 重建 guest 历史。
+6. **schema 9**：`SCHEMA_VERSION=9`、`LEGACY_SCHEMA_VERSIONS=[1..8]`；`AppKind`/`APP_KINDS` 增 `'browser'`，`NewWindowSpec` 增 browser，`AppInstance.browserUrl?`；validator 仅接受规范 http(s) URL，browser 分支不要求 directory。reducer `appFromSpec`、`setBrowserUrl`（非法/相同返回原 state）、`appSpecIsWellFormed`；迁移 7/8 只升版本过当前 validator，6/4/5/1–3 原补 paneUi/settings/绝对路径链升到 9。标题/图标/新建弹窗同步。`sidebarRightBridge.routeTab` 处理 browser kind（安全 initial URL；无/非法则空白起始页），保持 sidebarRight fallback 与 dsh-terminal 逻辑不变。
+7. **测试**：新增 `tests/browser.test.ts`（9）和 sidebarBridge/viewContracts 各 +1；原 schema 8 断言改 9。总计 16 文件 153。构建 Client 约 5.57 MB（gzip 1.77MB）。
+
+## 0.9.0 历史关键实现
 
 1. **sidebarRight 通用桥**：`src/client/sidebarRightBridge.ts` 的 `installSidebarRightBridge` 在 `index.tsx` 与 `controller.start()` 同 effect 安装，包装实例的 `openResource/openResourceIn/openTab/openTabIn/openContent/openTabFromTarget`。工作台模式关闭时完全透传原方法；dispose 恢复原方法（不是 bound wrapper）、停 `webTerminals.watch`、恢复 `retainTabs` 原 wrapper 并释放自己 tabs。
 2. **资源路由**：`file` 地址解码复制 DSH 规则（session/absolute，逐段 decode），用 Session summary cwd 解析相对路径；stat 后目录→files 窗口、图片/只读 document→现有 viewer、其余先 `readFile` 验证文本→`openLinkedFile`（工作台新分屏/复用）。stat/read/未知文件的失败在 `openFileResource` catch 后走 fallback；绝不自动 external。`subagentchat` 地址解析 child/parent/mode，`openSessionWindow` 写 `sessionParentId/sessionMode`，`syncSessionReferences` 用 `{parentSessionId,childSessionId,mode}` target 调 `sessions.retain`。`controller` 的 `sourceSessionId/anchorPaneForSession` 从聚焦 pane / 当前页解析。
@@ -43,7 +54,8 @@
 - **CM DOM/React**：md 渲染 widget `white-space:normal`、block flow-root；PDF canvas 由 React ref 管理（不要 host.replaceChildren(canvas)）；`.cm-line` 的 style 不要手动写，用 CM line decoration。
 - **设置**：全局 `editorSettings` 11–28px、1.25–2.4 行高、Tab 2–8、字体枚举；非法拒绝保存；改设置不写文档/dirty。Markdown 模式按窗口。本轮 zoom 不改 editorSettings。
 - **安全**：Markdown raw HTML 禁用、MathJax SafeHandler/URL none/排除 require-autoload-html；Mermaid strict/禁 htmlLabels/禁网络；Host owner gate、PDF/Mermaid 资产白名单（不接受用户路径）、wiki 搜索有限额；默认应用 argv 无 shell。不要引入外部 CDN。
-- **schema**：`SCHEMA_VERSION=8`；schema 1–7 迁移不丢 pages/apps/documents/editorSettings；新增状态必须同时在 Host validator 与 Client reducer/迁移验证；改 Host 必须重建并 reload Host。旧 `expandedPaneId/focusedPaneId/terminalCwds` 仅运行时。
+- **schema**：`SCHEMA_VERSION=9`；schema 1–8 迁移不丢 pages/apps/documents/editorSettings；新增状态必须同时在 Host validator 与 Client reducer/迁移验证；改 Host 必须重建并 reload Host。旧 `expandedPaneId/focusedPaneId/terminalCwds` 仅运行时。
+- **浏览器安全**：只通过 `window.dshDesktop.browser.acquire/release/onOpenRequested`（DSH Desktop 的版本适配 guest lease）创建浏览器 guest；不直接设置 `webviewTag`/Node/partition、不绕过主进程的导航/权限/下载策略，不读取或导入 Edge profile、Cookie、Login Data、Keychain 或密码。外链 handoff 仅校验后的 http(s) URL + 无 shell argv。`BrowserPane` 的 `webview` 不能访问 DSH DOM，组件重挂载会重建 guest；`browserUrl` 只恢复最后 URL，不保存历史/表单/Cookie。
 - **DSH reload 流程**：`plugin_manager set_plugin target include:agent-work-studio enabled:false` 等 4–5 秒，再 enabled:true 等 5 秒。若页面仍用旧 client，可用 DevTools（Cmd+Opt+I）聚焦 console 后 Cmd+R 强制 reload 页面；reload 后 DSH 前端可能短暂报 405/404 然后恢复。验证后要在 plugin disable 期间恢复 state（此沙盒写 home 状态需要 `danger-full-access` 或经 DSH UI）。
 - **Mermaid/主题**：Mermaid 13 的 `initialize` 配置传 `theme:'dark'|'default'`（目前按 body data-ds-dark-theme 初始化；主题变更后不会重渲已有图）。图 SVG 需 `max-width:100%`；`.md-mermaid-source` 默认隐藏，`.is-error` 显示，错误消息用 textContent。
 - **终端生命周期**：Host 管理 PTY；切模式/面板卸载/拖动不杀；关闭最后一个终端窗口/删工作区/停插件/DSH 退出才释放；终端 effect 重跑必须清 interval/observer/subscription，host.replaceChildren()。字体栈依赖本机安装，非 macOS 未测，Kitty/Sixel 未实现。
@@ -65,6 +77,12 @@
 - `src/client/ui/state/workbench.ts`/`windowPresentation.ts`/`PaneView.tsx`/`src/shared/types.ts`/`validateState.ts`：dsh-terminal app、Session 父路由、schema 8 校验/迁移/标题。
 - tests：新增 `tests/sidebarBridge.test.ts`；扩大 `workbench/livePreview/viewContracts/controller/host`；当前 **15 文件 142/142**。
 
+### 0.10.0 新增/改动
+
+- `src/client/ui/panes/BrowserPane.tsx`：DSH guest lease 浏览器窗口、导航/地址表单/错误/重试/Edge handoff；`src/shared/browserAddress.ts`：规范化与 URL 安全策略；`src/host/openUrl.ts`：校验 URL 后无 shell 启动默认浏览器/Edge。
+- `src/shared/types.ts`/`validateState.ts`：schema 9、browser app/browserUrl、迁移；`src/client/ui/state/workbench.ts`/`windowPresentation.ts`/`PaneView.tsx`/`NewWindowDialog.tsx`/`styles.css`：browser reducer/标题/图标/新建入口/样式；`sidebarRightBridge.ts`：browser kind；`src/host/workbenchHost.ts`/`src/client/api.ts`：`browser/open-external` route。
+- tests：新增 `tests/browser.test.ts`；`sidebarBridge.test.ts`、`viewContracts.test.ts` 及 schema 9 预期更新；当前 **16 文件 153/153**。
+
 ## 验证 / 重现
 
 ```sh
@@ -78,10 +96,12 @@ npm audit --omit=dev --cache .npm-cache
 npm pack --dry-run --cache .npm-cache
 ```
 
-实机验证读取当刻 state 并备份到 /tmp；本轮用 `工作区 4`（文件树、图片、PDF/XLSX、Markdown）与 `工作区 5`（终端）隔离；结束时先停插件，写回 schema6 备份（本环境需 danger-full-access），启用让新客户端迁移 schema7，确认原 3 工作区/文档/apps/layouts 与备份一致，无测试页。临时 fixture/备份/截图全部删除。
+0.10.0 实机验证读取当刻 state 并备份到 `/tmp/aws-state-before-0.10.0-*.json`；新建「工作区 4」和本地 `127.0.0.1:8765` 临时 fixture，验证 example.com/本地页/JS/同标签/后退前进/非法协议拒绝/target=_blank/整页 reload 恢复。结束时先停插件，写回 schema 8 备份（需要 danger-full-access），刷新清旧 Client、启用插件、再刷新让新 Host 迁到 schema 9；逐字段确认除 schemaVersion 外与备份相同，无测试页。fixture/备份/临时 server/DevTools 已清理。
 
 ## 未闭环 / 下一步
 
+- **浏览器**：未真实点击「在 Edge 打开」或启动 Edge（CUA 对 Edge 的应用访问审批超时，未授权）；只覆盖了 host 校验/命令/spawn 失败单测。没有 Windows/Linux/DSH Web 验证，也没有系统权限/下载拒绝、扩展、多标签管理、历史 UI、文本搜索、打印、agent 浏览器自动化或密码管理器；Cookie 是 DSH 主进程内按 cwd 共享的分区，不跨 DSH 进程；重挂载/重启后始于保存的 `browserUrl`，历史/表单不恢复。若继续，优先做无需读取密码的安全跨应用方案（如官方授权/显式 URL 交接），不要解密 Keychain/profile。
+- **浏览器实测边界**：example.com、本地 127.0.0.1 页面、target=_blank、非法 `file:`、整页 reload 恢复已验证；页面崩溃/acquire 失败/权限下载拒绝等错误分支未逐一人为触发。
 - 公式守卫仅单行高公式实机验证；多行/长公式/IME/选区/滚动锚定需继续测。双链是子集（图片+Markdown嵌套，PDF/Office 是卡片；无 `![[Note#Heading]]` 截段、块引用、Callout/frontmatter/库级索引）。Mermaid 仅围栏 strict 模式，无 click 交互/主题热切换。
 - Ctrl+滚轮无法用 CUA 原生注入带修饰键滚轮：XLSX 用 DevTools 合成 WheelEvent 验证，PDF/图片仅测工具栏、Ctrl+0、HUD、持久化和代码契约；需要真实触控板/物理鼠标复核。窗口 effect 每次渲染重装监听器可优化。
 - 终端字体/emoji 取决于安装字体；非 macOS/Ghostty 原生 GUI/图像协议不支持；无终端字体设置 UI。实时保存频率/大文档/长 wiki 搜索性能未量化；Mermaid 全局串行渲染可能阻塞。

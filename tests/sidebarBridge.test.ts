@@ -113,6 +113,27 @@ describe('DSH sidebar-right bridge routing', () => {
     dispose()
   })
 
+  it('opens browser tabs as workbench windows and only forwards HTTP(S) URLs', () => {
+    const { dispatched, controller, sidebar, ctx } = fixture()
+    controller.anchorPaneForSession = () => 'parent-pane'
+    const dispose = installSidebarRightBridge(ctx as any, controller)
+    sidebar.openTab('browser', { params: { url: 'example.com/login' } })
+    expect(dispatched[0]).toMatchObject({
+      type: 'createWindow',
+      spec: { kind: 'browser', url: 'https://example.com/login' },
+      placement: { targetPaneId: 'parent-pane', zone: 'right' },
+    })
+
+    sidebar.openTab('browser', { params: { url: 'javascript:alert(1)' } })
+    expect(dispatched[1]).toMatchObject({
+      type: 'createWindow',
+      spec: { kind: 'browser' },
+    })
+    expect(dispatched[1].spec.url).toBeUndefined()
+    expect(controller.fallbackToNativeSidebar).not.toHaveBeenCalled()
+    dispose()
+  })
+
   it('restores the DSH methods when the bridge is disposed', () => {
     const { controller, sidebar, ctx } = fixture()
     const original = sidebar.openTab

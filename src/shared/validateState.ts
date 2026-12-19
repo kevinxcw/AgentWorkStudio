@@ -7,6 +7,7 @@ import {
 } from './types.js'
 import { DEFAULT_EDITOR_SETTINGS, isValidEditorSettings } from './editorSettings.js'
 import { normalizeAbsolutePath, parentDirectory, resolveLegacyWorkbenchPath } from './paths.js'
+import { isSafeBrowserUrl } from './browserAddress.js'
 
 const APP_KINDS = new Set<AppKind>([
   'files',
@@ -17,6 +18,7 @@ const APP_KINDS = new Set<AppKind>([
   'session',
   'dsh-page',
   'dsh-terminal',
+  'browser',
 ])
 const MARKDOWN_VIEW_MODES = new Set<MarkdownViewMode>(['edit', 'source', 'read'])
 const SUBAGENT_WINDOW_MODES = new Set(['one-shot', 'continuable', 'unknown'])
@@ -118,6 +120,9 @@ function isCurrentApp(value: unknown): boolean {
       (value.dshShellPath === undefined
         || (typeof value.dshShellPath === 'string' && value.dshShellPath.length > 0))
     )
+  }
+  if (value.kind === 'browser') {
+    return value.browserUrl === undefined || isSafeBrowserUrl(value.browserUrl)
   }
   if (value.kind === 'image') {
     return isAbsolutePath(value.filePath) && isAbsolutePath(value.directory)
@@ -238,7 +243,7 @@ function resolved(value: unknown, workspaceRoot: string): unknown {
 export function migratePersistedState(value: unknown): PersistedWorkbenchState | null {
   if (isValidPersistedState(value)) return value
   if (!isRecord(value)) return null
-  if (value.schemaVersion === 7) {
+  if (value.schemaVersion === 7 || value.schemaVersion === 8) {
     const upgraded = { ...value, schemaVersion: SCHEMA_VERSION }
     return isValidPersistedState(upgraded) ? upgraded : null
   }

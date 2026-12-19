@@ -22,6 +22,7 @@ import {
   type EditorSettings,
 } from '../../../shared/editorSettings'
 import { isImagePath, isReadonlyDocumentPath } from '../../../shared/fileKinds'
+import { isSafeBrowserUrl } from '../../../shared/browserAddress'
 import { parentDirectory } from '../../../shared/paths'
 import { newId } from './ids'
 import {
@@ -218,6 +219,7 @@ export type WorkbenchAction =
   | { type: 'setEditorSettings'; settings: EditorSettings }
   | { type: 'resetEditorSettings' }
   | { type: 'updatePaneUi'; paneId: string; patch: Partial<PaneUiState> }
+  | { type: 'setBrowserUrl'; paneId: string; url: string }
   | { type: 'setTerminalCwd'; paneId: string; cwd: string }
   | { type: 'toggleExpand'; paneId: string }
   | { type: 'collapseExpanded' }
@@ -328,6 +330,9 @@ function appFromSpec(spec: NewWindowSpec): AppInstance {
     }
   }
   if (spec.kind === 'terminal') return { id, kind: 'terminal', directory: spec.directory }
+  if (spec.kind === 'browser') {
+    return { id, kind: 'browser', ...(spec.url ? { browserUrl: spec.url } : {}) }
+  }
   if (spec.kind === 'session') {
     return {
       id,
@@ -353,6 +358,7 @@ function appSpecIsWellFormed(spec: NewWindowSpec): boolean {
     return isAbsoluteFileSystemPath(spec.directory) && isAbsoluteFileSystemPath(spec.filePath)
   }
   if (spec.kind === 'terminal') return isAbsoluteFileSystemPath(spec.directory)
+  if (spec.kind === 'browser') return spec.url === undefined || isSafeBrowserUrl(spec.url)
   if (spec.kind === 'session') {
     return spec.sessionId.length > 0
       && (spec.directory === undefined || isAbsoluteFileSystemPath(spec.directory))
@@ -702,6 +708,17 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       return {
         ...state,
         paneUi: { ...state.paneUi, [action.paneId]: next as PaneUiState },
+      }
+    }
+
+    case 'setBrowserUrl': {
+      const pane = state.panes[action.paneId]
+      const app = pane ? state.apps[pane.appId] : undefined
+      if (!app || app.kind !== 'browser' || app.browserUrl === action.url) return state
+      if (!isSafeBrowserUrl(action.url)) return state
+      return {
+        ...state,
+        apps: { ...state.apps, [app.id]: { ...app, browserUrl: action.url } },
       }
     }
 

@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-19。版本 `0.9.0`，DSH Desktop `0.3.0-rc.4`。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史，当前增量见「0.9.0 侧栏/链接窗口桥与 PDF 缩放渲染」以及「0.8.0/0.7.0」历史章节。
+更新：2026-12-20。版本 `0.10.0`，DSH Desktop `0.3.0-rc.4`。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史，当前增量见「0.10.0 内嵌浏览器窗口与 Edge 交接」、「0.9.0 侧栏/链接窗口桥与 PDF 缩放渲染」以及更早章节。
 
 ## 总览
 
@@ -19,7 +19,7 @@ DSH Desktop / DSH Web Client
 │        ├─ Workspace (WorkPage) ← 一个工作区，layout 可以为 null（空白）
 │        │  └─ LayoutNode（可嵌套 split）
 │        │     └─ Window (Pane leaf) ─ AppInstance
-│        │        ├─ 文件 / 文本编辑器 / 图片 / 只读文档 / 终端
+│        │        ├─ 文件 / 文本编辑器 / 图片 / 只读文档 / 终端 / 浏览器
 │        │        ├─ Session → SessionProvider(自有 ref)
 │        │        │              → conversation.content(embedded)
 │        │        └─ 原生页面 → 捕获到的真实 DSH main 组件 + props
@@ -28,11 +28,11 @@ DSH Desktop / DSH Web Client
    ├─ /agent-work-studio/api：bootstrap / state/save / fs / pty（owner POST）
    ├─ /agent-work-studio/assets/pdfjs/...：PDF.js CMap/字体/WASM（owner GET）
    ├─ /agent-work-studio/assets/mermaid/mermaid.min.js：按需加载的本地 Mermaid UMD（owner GET）
-   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 8）
+   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 9）
    └─ Python PTY bridge
 ```
 
-仍然是单个纯 DSH Host + Client 插件：没有独立 Electron 壳、webview、第二套认证或另一个 DSH 实例。
+仍然是单个纯 DSH Host + Client 插件：没有自己的 Electron 壳、第二套认证或另一个 DSH 实例。0.10.0 的浏览器窗口也不自己创建 Electron webview 容器，而是请求 DSH Desktop 主进程已有的、按 lease 审核的隔离 guest。
 
 ## 术语与数据
 
@@ -195,6 +195,36 @@ DSH Desktop / DSH Web Client
 
 - 工作区 tab 的 `onContextMenu` 只显示三项：新建工作区(`addPage`)、重命名(内联 input，Enter/blur 提交，Esc 取消，不允许空名/上限40)、关闭(`deletePage`，最后一个禁用，仍走脏文档确认+PTY kill)。没有关闭其他/复制。双击 tab 也进入同一内联重命名；「新工作区」按钮保留。
 - `PageSurface` 使用 `useLayoutEffect` 量每个 `.pane-slot` 的 `getBoundingClientRect`，布局/展开状态改变时做 FLIP：已有窗口从旧矩形 `translate+scale` 到新矩形，新窗口淡入/轻微 scale；`takeLayoutOrigin(paneId)` 从拖拽 pointerup 的 preview 矩形提供起始运动原点。窗口关闭先 `is-closing` 150ms 淡出，再删结构，FLIP 让邻窗平滑补位；`split` 分隔线拖动期间 (`body.is-resizing-split`) 不做 FLIP，避免延迟。`prefers-reduced-motion` 跳过 JS 动画并 CSS 关闭过渡；不改变布局/状态逻辑。
+
+## 0.10.0 内嵌浏览器窗口与 Edge 交接
+
+### 复用的 DSH guest bridge
+
+- DSH Desktop `0.3.0-rc.4` 主窗口启用了 Electron `webviewTag`，自带 `@deepseek-ai/dsh-client-ui-sidebar-browser` 和主进程 `DesktopBrowserGuests`。它的 preload 只暴露 `window.dshDesktop.browser`：`acquire(workspace) -> { lease, partition }`、`release(lease)`、`onOpenRequested(lease, listener)`，不暴露 Electron、Node 或任意 IPC。
+- `BrowserPane` 不自己读取/生成 partition，也不直接设置 webview 安全偏好。它调用同一 bridge，拿到 lease 后把 `partition`、`name=lease`、`src="about:blank#"+lease`、`allowpopups` 放到自己创建的 `<webview>` 上。DSH 主进程的 `will-attach-webview` 校验 lease 所属窗口、是否尚未 attach、partition 是否匹配，随后**重写**偏好：`nodeIntegration:false`、`nodeIntegrationInWorker/SubFrames:false`、`contextIsolation:true`、`sandbox:true`、`webSecurity:true`、`plugins:false`、`navigateOnDragDrop:false`、`disableDialogs:true`，打包版 `devTools:false`。之后 `did-attach-webview` 再检查 guest 自己加载的 bootstrap URL lease，并绑定 `setWindowOpenHandler`、导航守卫与 login 拒绝。
+- 主进程另对 browser session 设置权限/下载拒绝（所有 permission 请求 deny，`will-download` preventDefault，device/display media deny）和请求协议过滤器（只允许 http/https/ws/wss 页面请求加 about/data/blob 基础协议；用户名列/密码/DSH Host 拒绝）。`allowedNavigation` 只接受无嵌凭据的 http/https 且非 DSH Host。工作台不绕过这些规则，也没有第二套 Electron/webview 配置。
+- `DesktopBrowserGuests` 的 partition 是**进程内生命周期**，按 `acquire` 的 workspace 字符串放进 `Map`；当前 `BrowserPane` 传 `'cwd:' + state.workspaceRoot`，因此同一工作台根下的浏览器窗口共用会话，也能与 DSH 官方侧栏浏览器在相同 cwd 字符串下共用；DSH app 退出后（分区名随机、非 `persist:`）Cookie/Web 存储清除。不是持久 profile，也不是每个窗口隔离。
+
+### 窗口、导航与状态
+
+- `src/client/ui/panes/BrowserPane.tsx`：每次 mount/retry（`epoch`）异步 `acquire`，创建并监听 webview（`dom-ready`、`did-navigate/in-page`、`did-start/stop-loading`、`page-title-updated`、`did-fail-load`、`render-process-gone`、`destroyed`），卸载时删除 guest 并 `release` lease；异步 acquire 若在卸载后返回也会立刻 release。`onOpenRequested` 只接受规范化 http/https，再派发 `createWindow` browser 窗口（`target=_blank` 就是这样成为同工作区的另一个工作台窗口）。
+- 地址栏只把 HTTP(S) 交回 `webview.loadURL`，裸域名补 `https://`；`src/shared/browserAddress.ts` 的 `parseBrowserAddress`/`safeBrowserUrl`/`isSafeBrowserUrl` 复用 DSH 的解析规则并拒绝用户名密码、非 HTTP(S)、DSH `window.location.origin`。Host `browser/open-external` 对 URL 再校验，因此路由不是通用 launcher。`workbenchApi.openBrowserUrl` 只传当前 URL，不传任何 cookies/password/token。
+- DSH 的 `did-navigate`/`did-navigate-in-page` 事件确认真实导航后，`BrowserPane` 才 dispatch `setBrowserUrl` 更新 `AppInstance.browserUrl` 并持久化；它在空白开始页可以为 undefined。刷新/reload 恢复窗口后重新加载这个最后 URL；后退/前进由 guest 原生历史负责，历史栈/表单草稿/SPA 状态不是工作台 schema；窗口 remount 时 webview 被重建，所以从保存 URL 起新历史。`BrowserPane` 的界面状态只在组件内，不进全局状态，也不通过逐事件提交拖慢输入。
+- 错误态：没有 `window.dshDesktop.browser` 或 `acquire` 失败显示不可用说明（含用系统浏览器打开）；加载失败显示 DSH errorDescription 与重试/在 Edge 打开；地址解析失败显示中文原因且不导航。状态栏固定显示「DSH 隔离会话 · 不共享 Edge 登录」。
+
+### 回到 Edge：只交接 URL，不接入账号/密码
+
+- Edge 的账号密码在本机由 Edge 自己的 profile/密码管理器管理；在 macOS 上其加密密钥受 Keychain 保护，密码同步数据在设备端加密。工作台没有读取 `~/Library/Application Support/Microsoft Edge`、Cookie/Login Data、Keychain 或调用 Edge 解密；不尝试导入 Cookie/历史/收藏来伪装登录。因而「直接用 Edge 账号数据/已保存密码」在内嵌窗口里不可用。把密码读到插件内存还会让一个第三方插件成为所有网站密码的读取者，超出这个窗口功能所需权限。
+- 安全替代是 `src/host/openUrl.ts` 的 handoff：按钮→`browser/open-external`（owner POST）→`isSafeBrowserUrl` 再校验→`browserHandoffCommand`（macOS `/usr/bin/open -a "Microsoft Edge" <url>`，无 shell，URL 只作为 argv）→Edge 自己加载该 URL，由 Edge 的密码管理器决定是否/如何填充。没有 Edge 时 spawn 失败提示可改用默认浏览器；该命令只在 macOS 实际支持，Windows/Linux 的命令只是未实机验证的分支。
+
+### schema 9 与 sidebar 入口
+
+- `SCHEMA_VERSION=9`、`LEGACY_SCHEMA_VERSIONS=[1..8]`；`AppKind`/`APP_KINDS` 增 `'browser'`，`NewWindowSpec` 增 `{kind:'browser'; url?:string}`，`AppInstance` 增 `browserUrl?:string`（只允许规范化的 HTTP(S) URL，无凭据）；`browser` 分支不走 directory 校验，也不创建 document buffer。`appFromSpec` 创建 browser app；reducer `setBrowserUrl` 只改对应 browser app，非法/相同 URL 返回原 state。`migratePersistedState`：当前 schema 直接返回；schema 7/8 只升版本再过当前 validator（保留旧 apps）；6/4/5/1–3 原补 paneUi/settings/绝对路径迁移链升到 9。`NewWindowDialog` 新增浏览器类别/网址输入；`PaneView` 增加 Globe 浏览器面板及 `BrowserPane`。
+- `sidebarRightBridge.routeTab` 在 terminal 前处理 `kind==='browser'`：`options.params.url` 经 `safeBrowserUrl`，合法则随 spec 传入，否则只开空白起始页（绝不把非法 URL 放进 app）；用与文件相同的 anchor/placement 放到来源旁。这是 DSH 官方 `sidebarRight.openTab('browser', {params:{url}})` 进入工作台窗口的入口；未带 URL/`openTabFromTarget` 也开浏览器窗口。其余类型仍照原回退。
+
+### 自动测试
+
+`tests/browser.test.ts` 覆盖地址协议策略、凭据/self-origin 拒绝、窗口 spec/setBrowserUrl/持久化/标题、schema 8→9 迁移、Edge handoff 的命令/失败与 Host 校验；`tests/sidebarBridge.test.ts` 覆盖 browser tab→工作台窗口及非法 URL 丢弃；`viewContracts.test.ts` 锁定使用 DSH lease 而非 localStorage/直接 session，且 Edge handoff 无 shell；`workbench.test.ts`/`host.test.ts` 更新 schema 9 预期。**16 测试文件 153/153**。
 
 ## 0.9.0 Session 链接、sidebarRight 窗口桥与 PDF 缩放
 

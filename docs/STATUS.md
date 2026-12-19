@@ -1,8 +1,33 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-19。版本 `0.9.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-20。版本 `0.10.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
 
-## 结论
+## 0.10.0 结论
+
+`0.10.0` 新增工作台内嵌浏览器窗口，并把「使用 Edge 已保存账号/密码」限定为**安全交接 URL 到 Edge**，不读取 Edge 数据：
+
+- **浏览器窗口**：`NewWindowDialog` 新增「浏览器」类型；`BrowserPane` 使用 DSH Desktop 自己的 `window.dshDesktop.browser.acquire('cwd:' + workspaceRoot)` guest lease，以主进程审核的 `webview` 分区加载 HTTP(S) 页面。工具栏支持后退/前进/刷新、网址栏、在 Edge 打开；`sidebarRight.openTab('browser', …)` 打开工作台窗口，网页获准的 `target=_blank` 打开第二个工作台浏览器窗口。原生 DSH 主进程继续强制 guest sandbox/contextIsolation/nodeIntegration false、导航/协议/权限/下载拒绝。
+- **状态**：schema 9，`browser` app + 可选规范化 `browserUrl`。刷新/重启后窗口按最后已导航的 URL 恢复；工作台状态不保存 Cookie/登录（分区是 DSH 主进程按 cwd 共享的进程内 Map，DSH 进程退出后清空），表单、SPA 状态与后退/前进历史也不持久化。
+- **Edge 边界**：没有任何代码读取 Edge profile/Cookies/History/Login Data/Keychain 或解密同步密码。「在 Edge 打开」只把校验后的 URL 经无 shell 的 `open -a "Microsoft Edge"` 交给 Edge，网站登录与密码填充由 Edge 自己的密码管理器完成。内嵌窗界面明确提示不共享 Edge 登录。这样不会把一个第三方插件的权限扩大到读取所有网站密码。
+- **安全解析**：共享 `src/shared/browserAddress.ts` 只接受 HTTP(S)、拒绝内嵌用户名/密码、`file:`/`javascript:`/`data:`/`chrome:`/`microsoft-edge:` 及 DSH 自身 origin；裸域名补 https。Host `browser/open-external` 再次验证 URL 与 target，不暴露通用命令执行。
+- **迁移**：schema 1–8 合法状态迁移到 9；7/8 只升版本并过当前 validator，6/4/5/1–3 走既有补 `paneUi`/`editorSettings`/绝对路径链。旧布局/窗口/文档未丢。
+
+## 0.10.0 自动与真实 DSH 验证
+
+- **自动验证**：**16 个测试文件，153/153 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check`、`npm audit --omit=dev` 0 vulnerabilities、`npm pack --dry-run` 28 files（1.8 MB packed / 5.8 MB unpacked）。`tests/browser.test.ts` 新增 9 项（URL 策略/凭据与 DSH origin 拒绝、窗口创建/更新/非法拒绝、标题、schema 8→9、Edge 命令/失败、Host 校验），`sidebarBridge` +1（browser tab→窗口且非法 URL 被丢弃），`viewContracts` +1（DSH lease，不读 Edge profile，handoff 无 shell）。相关 4 个原测试文件更新 schema 9 预期。
+- **真实 DSH Desktop（macOS，0.3.0-rc.4）**：
+  - 先用新构建重新加载 Host/Client：真实 schema 8→9 迁移，原 3 个工作区、7 个 apps、1 个文档保留，页面显示「已保存」。
+  - 新建隔离测试工作区「工作区 4」；「新建窗口 → 浏览器」输入 `https://example.com/` 创建成功，真实显示 Example Domain，标题为「浏览器 · example.com」，状态栏标题 Example Domain 与「DSH 隔离会话 · 不共享 Edge 登录」。
+  - 设为 `http://127.0.0.1:8765/` 本地页：页内 JS 按钮点击更新 DOM；同标签链接跳到 `page2.html`，后退→首页、前进→page2 都更新地址栏与页面；输入 `file:///etc/passwd` 提交后被拒、页面保持原页并有中文错误。
+  - 点击 `target="_blank"` 的「Open popup page」：由 DSH 主进程 open request 路由，在当前工作区新建第二个真实浏览器窗口并加载 `popup.html`；两个 browser app 的规范化 `browserUrl` 都写入状态文件。
+  - 通过 DevTools 真实 `location.reload()` 整页重载：两个浏览器窗口都按保存地址重建 webview、重新载入并显示页面；schema 9 状态已保存。验证后已放弃测试工作区、临时状态和本地 fixture。
+- **未实机验证 / 边界**：
+  - **没有接入也没有尝试读取 Edge 账号数据或密码**：这是有意的安全边界。菜单「在 Edge 打开」的真实点击/`open -a` 启动未在本轮执行（CUA 对 Edge 的窗口访问审批超时，未授权）；只验证了按钮/路由/纯命令单测（`/usr/bin/open -a "Microsoft Edge" url`，argv 无 shell，失败提示可回退默认浏览器）。因此「在 Edge 里能成功打开并触发其密码填充」尚未端到端实测，也无需依赖它验证内嵌浏览器。
+  - 没有 Windows/Linux 或其他 DSH 版本验证；非 macOS 的 Edge 命令分支只有单测/代码路径。没有 DSH Web profile 的兼容 bridge；按设计在没有 bridge 时显示不可用，未真实在 Web 上运行。
+  - 内嵌窗只支持 HTTP(S) 和用户交互；没有下载、权限授予、摄像头/麦克风/定位/通知、扩展/密码管理器、浏览器历史 UI、多标签管理、文本搜索、打印/保存 PDF 或 agent 自动化工具；`target=_blank` 由 DSH 主进程只批准 HTTP(S) 后新建工作台窗口。表单、SPA 内部状态、后退/前进栈不持久化；DSH 进程重启后 cookie/登录丢失。重挂载（移动窗口/重新打开）会重建 guest，从 `browserUrl` 重新开始历史。
+  - `BrowserPane` 内部边界/未捕获异常与进程崩溃有中文错误+重试 UI，但未逐一人工触发；`acquire` 在 DSH Desktop 以外的失败分支和权限/下载 denied 行为来自 DSH 主进程读码与官方文档，本轮没有逐一尝试恶意页面。
+
+## 0.9.0 历史验证摘要
 
 `0.9.0` 在 0.8.0 基础上完成：Session 本地链接修复、通用 `sidebarRight` 打开/关闭窗口桥、多行 Markdown 引用标记修复、PDF 缩放双缓冲/预览渲染，以及 schema 8 迁移。
 
@@ -99,6 +124,8 @@
 
 ## 没做到或未验证
 
+- **浏览器与 Edge 数据**：没有读取、解密、导入 Edge 账号、Cookie、历史、收藏或密码，也没有绕过 Edge 自己的填充/验证流程；内嵌窗使用 DSH 的进程内临时分区，DSH 退出后清空。没有验证真实点击「在 Edge 打开」/OS 启动 Edge（CUA 对 Edge 访问未授权）；没有验证 Windows/Linux 的 Edge 命令分支、DSH Web 无 bridge 的界面、权限/下载拒绝、自定义协议页面在真实 guest 中的每一条路径，也没有浏览器扩展、下载、多标签管理、文本搜索/打印、密码导入或 agent 浏览器自动化。后退/前进历史、SPA 状态、表单草稿不持久化；重挂载或整页刷新后从 `browserUrl` 重新开始历史。界面中的权限/错误提示由代码与 DSH bridge 契约覆盖，未逐一实机触发。
+- **浏览器安全契约依赖 DSH 内部接口**：`window.dshDesktop.browser` 不是稳定公开插件 SDK；当前只在 DSH Desktop 0.3.0-rc.4 的主进程 `DesktopBrowserGuests`/preload 契约下验证。升级 DSH 需重测 lease、`will-attach-webview` 偏好重写、分区与导航拦截，不要改为直接调用 Electron/Node 或自行设置弱化偏好。
 - **不是完整 Obsidian WYSIWYG/兼容层**：列表 marker 是原文 `-`，表格/代码围栏/显示公式/图片仍是进入后才展开的结构块；无 Callout、frontmatter、脚注、块引用 `^id`、标签、Obsidian 插件生态、库级重命名/索引；`![[PDF 页面]]` 未做，只显示可点击文件卡。
 - **嵌入范围**：图片与 Markdown 笔记递归嵌入（最多 3 层）；PDF/Office/XLSX/音频/视频等以卡片打开，不内嵌渲染。`![[...]]` 别名当宽度仅支持纯数字 / `宽x高` 的首数字；嵌入尺寸/样式容错有限；未实现 `![[Note#Heading]]` 的只截取某个 section。
 - **双链搜索**：所有候选 stat 串行，失败后才在 workspaceRoot 做有界 BFS（最多 3000 目录/60000 条目、深度 12，跳过隐藏与 node_modules/dist/out/build 等）；可能漏深层同名 note，没有显示歧义选择器或自动新建缺失笔记。
@@ -117,3 +144,4 @@
 3. **外部依赖/字体**：Mermaid 13 路径来自 node_modules 包（`mermaid/package.json` 解析），打包部署必须带生产依赖；`?v=13.0.0` 未来升级要同步 bump。Nerd/CJK/emoji 字形依赖系统字体，非 macOS 未测。LibreOffice/Fontconfig 依赖保持原状。
 4. **大型/复杂 UI**：`MarkdownView` 与实时预览每次 docChanged 仍全量解析；Mermaid 渲染是全局串行，可能阻塞其他图的等待；wiki 搜索和嵌入读盘异步但无取消按钮。缩放/拖动容器监听 effect 无 deps 在每次渲染重装监听器（简单但可能频繁）；如需性能可改 refs 稳定监听。
 5. **多实例/热重载**：多次 plugin 启停 + DevTools reload 中曾出现旧 client 与新 Host 混用（405、旧状态回写）。正式使用应重新启动 DSH 或完整 reload；本 session 最终恢复用户快照并仅保留 schema7 迁移与正常工作台。请勿保留 `/tmp/aws-ui-0.8.0` 或测试工作区。
+6. **浏览器页面不可信**：内嵌窗口加载任意公网 HTTP(S) 页面，安全性依赖 DSH 主进程 guest 策略（sandbox、contextIsolation、禁 Node、协议/导航/权限/下载拦截）。工作台只通过 `window.dshDesktop.browser` 取得 lease 并在 React 侧显示事件；不要为了方便而开启 Node、放宽 `webviewTag` 偏好、把 URL 直接交给 shell，或把 Edge profile/密码库接进来。该窗口没有 agent 工具控制，不把页面内容当可信指令。

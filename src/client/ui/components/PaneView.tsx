@@ -2,6 +2,7 @@ import { useEffect, useState, type ChangeEvent, type KeyboardEvent } from 'react
 import {
   FileCode2,
   FolderTree,
+  Globe2,
   GripVertical,
   Image as ImageIcon,
   FileText,
@@ -26,6 +27,7 @@ import { ImagePane } from '../panes/ImagePane'
 import { DocumentPane } from '../panes/DocumentPane'
 import { TerminalPane } from '../panes/TerminalPane'
 import { DshTerminalPane } from '../panes/DshTerminalPane'
+import { BrowserPane } from '../panes/BrowserPane'
 import { SessionWindow } from './SessionWindow'
 import { NativePageWindow } from './NativePageWindow'
 import { PaneErrorBoundary } from './PaneErrorBoundary'
@@ -37,6 +39,7 @@ const KIND_ICON: Record<AppKind, LucideIcon> = {
   document: FileText,
   terminal: SquareTerminal,
   'dsh-terminal': SquareTerminal,
+  browser: Globe2,
   session: MessageSquareText,
   'dsh-page': PanelsTopLeft,
 }
@@ -212,6 +215,7 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
         )}
         {app.kind === 'terminal' && <TerminalPane appId={app.id} paneId={paneId} />}
         {app.kind === 'dsh-terminal' && <DshTerminalPane appId={app.id} paneId={paneId} />}
+        {app.kind === 'browser' && <BrowserPane appId={app.id} paneId={paneId} />}
         {app.kind === 'session' && <SessionWindow app={app} />}
         {app.kind === 'dsh-page' && <NativePageWindow app={app} />}
       </div>
