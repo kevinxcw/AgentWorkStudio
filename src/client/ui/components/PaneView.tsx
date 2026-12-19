@@ -3,6 +3,7 @@ import {
   FileCode2,
   FolderTree,
   GripVertical,
+  Image as ImageIcon,
   Maximize2,
   MessageSquareText,
   Minimize2,
@@ -20,6 +21,7 @@ import { useWorkbench } from './WorkbenchContext'
 import { ContextMenu } from './ContextMenu'
 import { FilesPane } from '../panes/FilesPane'
 import { EditorPane } from '../panes/EditorPane'
+import { ImagePane } from '../panes/ImagePane'
 import { TerminalPane } from '../panes/TerminalPane'
 import { SessionWindow } from './SessionWindow'
 import { NativePageWindow } from './NativePageWindow'
@@ -27,6 +29,7 @@ import { NativePageWindow } from './NativePageWindow'
 const KIND_ICON: Record<AppKind, LucideIcon> = {
   files: FolderTree,
   editor: FileCode2,
+  image: ImageIcon,
   terminal: SquareTerminal,
   session: MessageSquareText,
   'dsh-page': PanelsTopLeft,
@@ -195,6 +198,7 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
       <div className="pane-body">
         {app.kind === 'files' && <FilesPane paneId={paneId} />}
         {app.kind === 'editor' && <EditorPane paneId={paneId} appId={app.id} />}
+        {app.kind === 'image' && <ImagePane appId={app.id} />}
         {app.kind === 'terminal' && <TerminalPane appId={app.id} paneId={paneId} />}
         {app.kind === 'session' && <SessionWindow app={app} />}
         {app.kind === 'dsh-page' && <NativePageWindow app={app} />}

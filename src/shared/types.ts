@@ -1,9 +1,12 @@
-export const SCHEMA_VERSION = 4
-export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3] as const
+import type { ImageMime } from './fileKinds.js'
+
+export const SCHEMA_VERSION = 5
+export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4] as const
 
 export type LocalAppKind = 'files' | 'editor' | 'terminal'
 /** Session and native DSH-page windows are composed by the Client half. */
-export type AppKind = LocalAppKind | 'session' | 'dsh-page'
+export type AppKind = LocalAppKind | 'image' | 'session' | 'dsh-page'
+export type MarkdownViewMode = 'edit' | 'source' | 'read'
 export type SplitDirection = 'row' | 'column'
 /** Four edge snap zones supported by window dragging, plus a whole-workspace drop. */
 export type SnapZone = 'left' | 'right' | 'top' | 'bottom' | 'fill'
@@ -51,6 +54,8 @@ export interface AppInstance {
   fileRoot?: string
   /** Files window: whether dotfiles are shown in its tree. */
   showHidden?: boolean
+  /** Markdown editor windows: persisted per-window view. Absent means `edit`. */
+  markdownViewMode?: MarkdownViewMode
   /**
    * Editor windows point at one shared document buffer keyed by absolute path.
    * `directory` is the initial/blank-document directory context.
@@ -70,6 +75,7 @@ export interface AppInstance {
 export type NewWindowSpec =
   | { kind: 'files'; fileRoot: string; showHidden?: boolean }
   | { kind: 'editor'; directory: string; filePath?: string }
+  | { kind: 'image'; directory: string; filePath: string }
   | { kind: 'terminal'; directory: string }
   | { kind: 'session'; sessionId: string; title?: string; directory?: string }
   | { kind: 'dsh-page'; panelId: string; title: string }
@@ -133,6 +139,14 @@ export interface PathStatResult {
 
 export interface FileReadResult {
   content: string
+  size: number
+  mtimeMs: number
+}
+
+export interface ImageReadResult {
+  /** Raw image bytes encoded as base64; never persisted in workbench state. */
+  base64: string
+  mime: ImageMime
   size: number
   mtimeMs: number
 }

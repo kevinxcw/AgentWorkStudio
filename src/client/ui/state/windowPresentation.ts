@@ -4,6 +4,7 @@ import { baseName } from './workbench'
 const KIND_LABEL: Record<AppKind, string> = {
   files: '文件目录',
   editor: '文本编辑器',
+  image: '图片',
   terminal: 'Ghostty 终端',
   session: 'DSH 会话',
   'dsh-page': 'DSH 页面',
@@ -24,6 +25,6 @@ export function automaticPaneTitle(state: WorkbenchState, paneId: string, sessio
   if (app.kind === 'dsh-page') return app.title ?? 'DSH 页面'
   if (app.kind === 'files') return '文件目录'
   if (app.kind === 'editor') return app.filePath ? baseName(app.filePath) : KIND_LABEL.editor
+  if (app.kind === 'image') return app.filePath ? baseName(app.filePath) : KIND_LABEL.image
   return KIND_LABEL.terminal
 }
-

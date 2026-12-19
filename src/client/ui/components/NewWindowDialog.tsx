@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react'
 import type { InsertionZone, NewWindowSpec, WindowPlacement } from '../../../shared/types'
+import { localFileKind } from '../../../shared/fileKinds'
 import { formatHomePath, parentDirectory, resolveUserPath } from '../../../shared/paths'
 import { errorMessage, workbenchApi } from '../../api'
 import { useWorkbench } from './WorkbenchContext'
@@ -31,7 +32,7 @@ const CATEGORIES: Array<{
   Icon: typeof FolderTree
 }> = [
   { id: 'files', label: '文件目录', hint: '浏览一个本地根目录', Icon: FolderTree },
-  { id: 'editor', label: '编辑器', hint: '空白文档或已有文件', Icon: FileCode2 },
+  { id: 'editor', label: '编辑器', hint: '空白文档、Markdown 或图片', Icon: FileCode2 },
   { id: 'terminal', label: '终端', hint: '在指定目录启动本地 shell', Icon: SquareTerminal },
   { id: 'session', label: 'Session', hint: '选择已有会话或新建', Icon: MessageSquareText },
   { id: 'dsh-page', label: 'DSH 页面', hint: '一个原生插件页面', Icon: PanelsTopLeft },
@@ -222,7 +223,9 @@ export function NewWindowDialog({
           const path = resolveDirectory(editorFile, base)
           const info = await workbenchApi.statPath(path)
           if (info.kind !== 'file') throw new Error(`请选择已有文件，而不是目录：${path}`)
-          spec = { kind: 'editor', filePath: path, directory: parentDirectory(path) }
+          spec = localFileKind(path) === 'image'
+            ? { kind: 'image', filePath: path, directory: parentDirectory(path) }
+            : { kind: 'editor', filePath: path, directory: parentDirectory(path) }
         }
       } else if (category === 'terminal') {
         const directory = resolveDirectory(terminalDirectory)

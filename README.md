@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.5.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.6.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -26,6 +26,15 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **拖动的保留范围**：窗口身份、真实 Session 绑定、Host PTY、已加载的文档/未保存文本和原生视图捕获都保留。因为窗口从一棵布局树移动到另一棵，React 子树会重新挂载：终端会回放 Host 输出缓冲，CodeMirror 的光标/撤销历史等组件瞬态可能重置，但文档内容不会丢。
+
+### 0.6.0：按文件类型查看与 Markdown 三种模式
+
+- **文件类型分流**：从文件目录单击文件，或在新窗口弹窗里选择已有文件时，`.md` / `.markdown`（大小写不敏感）打开 Markdown 编辑器；PNG、JPEG、GIF、WebP、AVIF、BMP、SVG 打开**只读图片窗口**；其余文件继续进入文本/代码编辑器。`.mdx` 不当作 Markdown 渲染。
+- **Markdown 工具栏**：编辑器标题栏提供「编辑 / 源码 / 阅读」切换，默认是编辑模式，选择按编辑器窗口保存并随工作区恢复。切换模式不改内容、不清除未保存状态，也不自动保存；保存/撤销始终针对原始 Markdown。
+- **编辑模式（块级实时预览）**：保持一个 CodeMirror 6 原始文本文档，用装饰替换实现就地渲染。光标所在顶层块显示可编辑的 Markdown 源码，其他块在原位置显示渲染结果；点击任一渲染块可进入它的源码。普通上下方向键在当前块内按行移动、到边界后进入相邻块，跨过已渲染块时不会跳走。列表、表格、代码围栏和引用块作为完整结构块展开，避免拆散语法。
+- **源码模式**：完整显示并编辑 Markdown 原文，只有语法着色，不渲染。**阅读模式**：静态渲染整篇，不能编辑，但可选字复制；不创建可编辑表面。
+- **渲染范围**：CommonMark 的标题、段落、强调、列表、引用、链接、代码块和 GFM 表格、任务列表、删除线；禁用原始 HTML 并拦截危险链接协议。本地相对图片经 Host 只读读取后显示在文档中，外部图片/链接仍可用。
+- **图片查看**：只读窗口没有文档缓冲区、保存按钮或 Markdown 模式开关；支持适应窗口、缩小、放大、1:1、滚动平移，并显示像素尺寸、大小与 MIME。Host 校验扩展名 MIME，图片上限 32 MB，客户端用 Blob URL 显示，不让渲染器直接读取 `file://`。
 
 ### 0.5.0：窗口菜单、目录上下文与统一新建
 
@@ -60,10 +69,11 @@ widthFit/heightFit 重罚低于 19% 宽 / 27% 高的候选
 ### 文件、编辑器与终端
 
 - **文件目录**：每个窗口有自己的根目录（默认取 focus 窗口的目录上下文；无 focus 时为 home）；懒加载目录、目录优先、刷新与隐藏标记保留。可以切换任意本机可读目录（如 `~/data`、`/tmp/...`），不再被旧 home 根限制；隐藏文件开关按窗口保存。
-- **文本编辑器**：CodeMirror；支持纯文本、Markdown、代码和配置文件，未保存状态、保存按钮与 Cmd/Ctrl+S；同一绝对路径的窗口共享文档缓冲区。文档路径是绝对路径；空白编辑器保留自己的默认目录上下文，打开文件后跟随其父目录。
+- **文本编辑器**：CodeMirror；支持纯文本、Markdown、代码和配置文件，未保存状态、保存按钮与 Cmd/Ctrl+S；同一绝对路径的窗口共享文档缓冲区。Markdown 有编辑/源码/阅读三种模式（见 0.6.0）；其他文本与代码只有源码编辑。文档路径是绝对路径；空白编辑器保留自己的默认目录上下文，打开文件后跟随其父目录。
+- **图片**：由扩展名分流为独立只读图片窗口，不进入文本缓冲区；支持常见浏览器原生格式和 SVG 作为 `<img>` 显示，可缩放查看。HEIC/TIFF 不在首版范围。
 - **终端**：Ghostty VT/WASM 渲染真实 Host PTY，支持输入输出、尺寸变化和重启。终端由插件 Host 管理，以窗口的稳定 pane id 识别；模式关/开、拖动/重排只卸载和重挂 UI，不杀终端进程；重新打开后接管同一 shell 并回放输出。每个终端的起始目录独立，`cd` 后实时 cwd 会更新标题与默认目录。关闭对应窗口或删除工作区才释放 PTY。
 - **状态保存**：工作区、窗口布局/比例、Session 目标、原生页面标识、文件路径、未保存文档缓冲持久化；临时展开不持久化。状态由插件 Host 原子写入文件。
-- **版本迁移**：状态 schema 为 4。`0.2.0` 的 schema 1、`0.3.0` 的 schema 2 和 `0.4.0` 的 schema 3 合法状态在 Host 读取或 controller boot 时无损迁移到 schema 4；schema 1 没有 mode 字段（默认关闭），旧全局 `workspaceRoot` 只在迁移时用于把相对编辑器路径/文档键改成绝对路径，并把每个旧本地窗口的目录上下文初始化为旧根。pane/app 身份、布局、文本内容全部保留。临时 `expandedPaneId/focusedPaneId/terminalCwds` 不持久化。
+- **版本迁移**：状态 schema 为 5。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再升到 5；schema 4 只提升版本号，原布局/文档/窗口全部保留。schema 5 新增可选 `markdownViewMode` 和 `image` 窗口；非法模式值会被拒绝。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
 
 ### DSH 继续负责的部分
 
@@ -104,12 +114,12 @@ npm run build
 - **主题一致不等于复制 DSH**：插件使用 DSH 的 token；DSH 原生插件页、会话页仍是原生组件。无权限时不读取/改写 DSH 的内部状态。
 - **视图复用依赖当前 DSH client slot 实现**：会话通过 DSH 自己的 `conversation.content` 工厂装入每个窗口的 `SessionProvider`；其它原生 `main` 页面通过按版本适配的 live slot bridge 复用真实组件与授权 props。升级 DSH 后需复验；不是稳定的跨版本公共 SDK。
 - **DSH 身份与权限是唯一边界**：Host route 需要当前 DSH 已认证 owner，不接受其他 peer。文件/终端操作由同用户 Node 进程执行，是产品路径校验而不是 OS 隔离沙箱。
-- **文件边界**：文件窗口可以浏览任意本机绝对目录，读写由 DSH 同用户 OS 权限控制（不是 OS 沙箱），旧 home 边界不再用于限制新窗口。文本 >5 MB 或二进制不打开；目录条目中的符号链接仍不显示；没有文件重命名、移动、删除、搜索、Git。
+- **文件边界**：文件窗口可以浏览任意本机绝对目录，读写由 DSH 同用户 OS 权限控制（不是 OS 沙箱），旧 home 边界不再用于限制新窗口。文本 >5 MB 或二进制不打开；图片 >32 MB 不显示，仅支持上列扩展名，解码交给当前浏览器；目录条目中的符号链接仍不显示；没有文件重命名、移动、删除、搜索、Git。
 - **多 Session 并发**：多个 Session 窗口可同时打开并平铺在同一工作区或不同工作区，各自保留真实会话/滚动/输入状态；仍不是独立 OS 窗口。
 - **拖动是布局移动，不是 React 实例保活**：移动后持久文档、Session/PTY 与主题/原生捕获保留，但局部临时 UI（光标、撤销栈、折叠状态）可能因重新挂载而重置。窗口内部具体应用若有未持久化的本地表单状态，也可能重置。
 - **终端生命周期**：DSH Host 运行期间，切换模式/面板卸载/拖动不杀终端；关闭最后一个终端窗口、删除工作区、停用插件或 DSH 退出会释放进程。DSH 整进程重启后旧 shell 不跨重启保留，终端窗口会按需启动新 shell。
 - **平台/版本**：只在 macOS DSH Desktop `0.3.0-rc.4` 验证；DSH Web profile、Windows/Linux、其他版本未验证。
-- **文件管理/Office**：范围仍是 home 下浏览与纯文本/代码编辑；没有 Word/Excel 级编辑、协同编辑或完整 IDE。
+- **文件管理/Office**：没有 Word/Excel 级编辑、协同编辑或完整 IDE。Markdown 只做块级预览，不兼容 Obsidian 插件生态、双链、Callout、公式或 Mermaid；阅读/编辑模式中的代码围栏不做语法高亮。
 
 ## 代码布局
 
@@ -122,9 +132,10 @@ src/host/workbenchHost.ts              无传输依赖的 bootstrap/state/fs/pty
 src/host/files.ts                      任意绝对/~/相对 fallback 路径的列目录、stat、读写
 src/host/terminals.ts                  PTY 管理、输出缓冲、生命周期
 src/host/stateStore.ts                 原子 JSON 状态存储 + 旧 schema 迁移
-src/shared/types.ts                    schema 4、工作区/窗口/应用、目录/设置、SnapZone、文件、PTY 类型
+src/shared/types.ts                    schema 5、工作区/窗口/应用、Markdown 模式、目录/设置、文件/图片、PTY 类型
+src/shared/fileKinds.ts                扩展名 → Markdown / 图片 MIME / 文本分流
 src/shared/paths.ts                    前后端共用的 POSIX 路径/~/显示辅助
-src/shared/validateState.ts            结构校验与 schema 1/2/3 → 4 迁移
+src/shared/validateState.ts            结构校验与 schema 1/2/3/4 → 5 迁移
 src/client/index.tsx                   Client apply：controller、style、bridge、slot 注册
 src/client/workbenchController.ts      全局模式、Session 引用、保存、导航编排
 src/client/nativeBridge.ts             捕获真实 DSH main 页面并转成工作台窗口
@@ -140,7 +151,9 @@ src/client/ui/windows/SessionConversationView.tsx   嵌入式真实会话内容�
 src/client/ui/state/layout.ts          split/移除/四向 dock、自动放置评分、指针落点与预览几何
 src/client/ui/state/workbench.ts       纯 reducer：目录上下文、窗口设置、焦点、去重、movePane、文档
 src/client/ui/state/windowPresentation.ts          窗口自动标题/自定义标题展示
-src/client/ui/panes/...                文件、CodeMirror、Ghostty 与主题解析
+src/client/markdown/engine.ts          markdown-it 渲染、块边界、相对资源与链接解析
+src/client/markdown/assets.ts          本地图片 hydration、链接分流与资源缓存
+src/client/ui/panes/...                文件、Markdown 三模式、图片查看、CodeMirror、Ghostty
 src/client/ui/styles.css               全量 DSH token 样式 + 零特异性原生排版隔离
 tests/                                 状态、布局算法、样式、控制器、Host、文件、终端协议测试
 docs/                                  目标、架构、状态、交接

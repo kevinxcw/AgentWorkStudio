@@ -4,6 +4,7 @@ import {
   type DocumentState,
   type LayoutNode,
   type LocalAppKind,
+  type MarkdownViewMode,
   type NewWindowSpec,
   type WorkPage,
   type Pane,
@@ -13,6 +14,7 @@ import {
   type WorkbenchState,
   type WindowPlacement,
 } from '../../../shared/types'
+import { isImagePath } from '../../../shared/fileKinds'
 import { parentDirectory } from '../../../shared/paths'
 import { newId } from './ids'
 import {
@@ -119,7 +121,7 @@ export function paneDirectory(
   const absolute = (value: unknown): string | undefined =>
     typeof value === 'string' && value.startsWith('/') ? value : undefined
   if (app.kind === 'files') return absolute(app.fileRoot) ?? absolute(state.workspaceRoot)
-  if (app.kind === 'editor') {
+  if (app.kind === 'editor' || app.kind === 'image') {
     return absolute(app.directory)
       ?? (app.filePath ? absolute(parentDirectory(app.filePath)) : undefined)
       ?? absolute(state.workspaceRoot)
@@ -182,6 +184,7 @@ export type WorkbenchAction =
   | { type: 'renameWindow'; paneId: string; title: string }
   | { type: 'setFilesRoot'; paneId: string; root: string }
   | { type: 'setFilesShowHidden'; paneId: string; showHidden: boolean }
+  | { type: 'setMarkdownViewMode'; paneId: string; mode: MarkdownViewMode }
   | { type: 'setTerminalCwd'; paneId: string; cwd: string }
   | { type: 'toggleExpand'; paneId: string }
   | { type: 'collapseExpanded' }
@@ -195,6 +198,7 @@ export type WorkbenchAction =
   | { type: 'setRatio'; splitId: string; ratio: number }
   | { type: 'openFile'; paneId: string; path: string }
   | { type: 'openFileSmart'; fromPaneId: string; path: string }
+  | { type: 'openImage'; paneId: string; path: string }
   | { type: 'docLoaded'; path: string; content: string }
   | { type: 'docLoadError'; path: string; error: string }
   | { type: 'docRetry'; path: string }
@@ -272,6 +276,14 @@ function appFromSpec(spec: NewWindowSpec): AppInstance {
       ...(spec.filePath ? { filePath: spec.filePath } : {}),
     }
   }
+  if (spec.kind === 'image') {
+    return {
+      id,
+      kind: 'image',
+      directory: spec.directory,
+      filePath: spec.filePath,
+    }
+  }
   if (spec.kind === 'terminal') return { id, kind: 'terminal', directory: spec.directory }
   if (spec.kind === 'session') {
     return {
@@ -290,6 +302,9 @@ function appSpecIsWellFormed(spec: NewWindowSpec): boolean {
   if (spec.kind === 'editor') {
     return isAbsoluteFileSystemPath(spec.directory)
       && (spec.filePath === undefined || isAbsoluteFileSystemPath(spec.filePath))
+  }
+  if (spec.kind === 'image') {
+    return isAbsoluteFileSystemPath(spec.directory) && isAbsoluteFileSystemPath(spec.filePath)
   }
   if (spec.kind === 'terminal') return isAbsoluteFileSystemPath(spec.directory)
   if (spec.kind === 'session') {
@@ -560,6 +575,20 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       return { ...state, apps: { ...state.apps, [app.id]: { ...app, showHidden: action.showHidden } } }
     }
 
+    case 'setMarkdownViewMode': {
+      if (action.mode !== 'edit' && action.mode !== 'source' && action.mode !== 'read') return state
+      const pane = state.panes[action.paneId]
+      const app = pane ? state.apps[pane.appId] : undefined
+      if (!app || app.kind !== 'editor' || app.markdownViewMode === action.mode) return state
+      return {
+        ...state,
+        apps: {
+          ...state.apps,
+          [app.id]: { ...app, markdownViewMode: action.mode },
+        },
+      }
+    }
+
     case 'setTerminalCwd': {
       if (!action.cwd.startsWith('/') || action.cwd.includes('\0')) return state
       const pane = state.panes[action.paneId]
@@ -687,6 +716,41 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
     case 'openFileSmart': {
       const page = pageContainingPane(state, action.fromPaneId)
       if (!page || !page.layout) return state
+      if (isImagePath(action.path)) {
+        const target = collectPaneIds(page.layout)
+          .map((paneId) => ({ paneId, pane: state.panes[paneId] }))
+          .find(({ pane }) => pane && state.apps[pane.appId]?.kind === 'image')
+        if (target) {
+          const opened = workbenchReducer(state, {
+            type: 'openImage',
+            paneId: target.paneId,
+            path: action.path,
+          })
+          return {
+            ...opened,
+            focusedPaneId: target.paneId,
+            activePageId: page.id,
+          }
+        }
+        const appId = newId('app')
+        const paneId = newId('pane')
+        const app: AppInstance = {
+          id: appId,
+          kind: 'image',
+          filePath: action.path,
+          directory: parentDirectory(action.path),
+        }
+        const pane: Pane = { id: paneId, appId }
+        const layout = splitPaneNode(page.layout, action.fromPaneId, 'row', paneId, newId('split'), 0.42)
+        if (!layout) return state
+        return {
+          ...state,
+          pages: state.pages.map((candidate) => (candidate.id === page.id ? { ...candidate, layout } : candidate)),
+          apps: { ...state.apps, [app.id]: app },
+          panes: { ...state.panes, [pane.id]: pane },
+          focusedPaneId: paneId,
+        }
+      }
       const target = collectPaneIds(page.layout)
         .map((paneId) => ({ paneId, pane: state.panes[paneId] }))
         .find(({ pane }) => pane && state.apps[pane.appId]?.kind === 'editor')
@@ -716,6 +780,23 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         panes: { ...state.panes, [pane.id]: pane },
         documents: addDocumentIfNeeded(state.documents, action.path),
         focusedPaneId: paneId,
+      }
+    }
+
+    case 'openImage': {
+      if (!action.path.startsWith('/') || action.path.includes('\0')) return state
+      const pane = state.panes[action.paneId]
+      const app = pane ? state.apps[pane.appId] : undefined
+      if (!app || app.kind !== 'image') return state
+      const directory = parentDirectory(action.path)
+      if (app.filePath === action.path && app.directory === directory) return state
+      return {
+        ...state,
+        apps: {
+          ...state.apps,
+          [app.id]: { ...app, filePath: action.path, directory },
+        },
+        focusedPaneId: action.paneId,
       }
     }
 

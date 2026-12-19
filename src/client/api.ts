@@ -1,6 +1,7 @@
 import type {
   FileEntry,
   FileReadResult,
+  ImageReadResult,
   PathStatResult,
   PersistedWorkbenchState,
   PtyReadResult,
@@ -44,6 +45,7 @@ export const workbenchApi = {
   listDir: (path: string): Promise<FileEntry[]> => call('fs/list-dir', { path }),
   statPath: (path: string): Promise<PathStatResult> => call('fs/stat', { path }),
   readFile: (path: string): Promise<FileReadResult> => call('fs/read-file', { path }),
+  readImage: (path: string): Promise<ImageReadResult> => call('fs/read-image', { path }),
   writeFile: (path: string, content: string): Promise<{ mtimeMs: number }> =>
     call('fs/write-file', { path, content }),
   ptyStart: (request: PtyStartRequest): Promise<PtyStartResult> => call('pty/start', request),

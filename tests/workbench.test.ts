@@ -53,7 +53,7 @@ describe('user-level Workbench canvas', () => {
     expect(state.workspaceRoot).toBe('/Users/example')
     expect(state.pages.map((page) => page.name)).toEqual(['主页'])
     expect(state.expandedPaneId).toBeNull()
-    expect(state.schemaVersion).toBe(4)
+    expect(state.schemaVersion).toBe(5)
     expect(state.modeEnabled).toBe(false)
     expect(state.focusedPaneId).toBeNull()
     expect(state.terminalCwds).toEqual({})
@@ -784,7 +784,7 @@ describe('persistence contract', () => {
     expect(isValidPersistedState({ ...state, dsh: { url: null }, windows: [], activeWindowId: 'home' })).toBe(true)
   })
 
-  it('migrates schema 3 per-window settings to schema 4 absolute paths and preserves documents', () => {
+  it('migrates schema 3 per-window settings to the current absolute-path state and preserves documents', () => {
     let state = createInitialState('/Users/example')
     const editor = findPane(state, 'editor')
     const editorAppId = state.panes[editor].appId
@@ -810,7 +810,7 @@ describe('persistence contract', () => {
     legacy.documents = { 'notes/draft.md': { ...legacyDocument, path: 'notes/draft.md' } }
 
     const migrated = migratePersistedState(legacy)!
-    expect(migrated.schemaVersion).toBe(4)
+    expect(migrated.schemaVersion).toBe(5)
     expect(migrated.apps[editorAppId]).toMatchObject({
       kind: 'editor',
       filePath: absolute,
@@ -832,27 +832,156 @@ describe('persistence contract', () => {
     expect(isValidPersistedState(migrated)).toBe(true)
   })
 
-  it('migrates valid schema 1, schema 2 and schema 3 states to schema 4 without dropping layouts', () => {
+  it('migrates valid schema 1 through schema 4 without dropping layouts or documents', () => {
     const current = toPersistedState(createInitialState('/tmp/home'))
     const v2: Record<string, unknown> = { ...current, schemaVersion: 2 }
     const migrated2 = migratePersistedState(v2)
-    expect(migrated2).toMatchObject({ schemaVersion: 4, modeEnabled: false })
+    expect(migrated2).toMatchObject({ schemaVersion: 5, modeEnabled: false })
     expect(migrated2?.pages).toEqual(current.pages)
     expect(migrated2?.documents).toEqual(current.documents)
 
     const v2on: Record<string, unknown> = { ...v2, modeEnabled: true }
-    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 4, modeEnabled: true })
+    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 5, modeEnabled: true })
 
     const v1: Record<string, unknown> = { ...current, schemaVersion: 1 }
     delete v1.modeEnabled
     const migrated1 = migratePersistedState(v1)
-    expect(migrated1).toMatchObject({ schemaVersion: 4, modeEnabled: false })
+    expect(migrated1).toMatchObject({ schemaVersion: 5, modeEnabled: false })
     expect(migrated1?.pages).toEqual(current.pages)
 
     const v3 = { ...current, schemaVersion: 3 }
-    expect(migratePersistedState(v3)).toMatchObject({ schemaVersion: 4 })
+    expect(migratePersistedState(v3)).toMatchObject({ schemaVersion: 5 })
+
+    const v4 = { ...current, schemaVersion: 4 }
+    expect(migratePersistedState(v4)).toMatchObject({ schemaVersion: 5 })
 
     expect(migratePersistedState({ ...v2, workspaceRoot: 42 })).toBeNull()
     expect(migratePersistedState({ ...v2, apps: { broken: { kind: 'session' } } })).toBeNull()
+  })
+})
+
+describe('file-type windows and Markdown view modes', () => {
+  it('creates a read-only image window without a text document buffer', () => {
+    let state = createInitialState(HOME)
+    const target = findPane(state, 'editor')
+    state = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: {
+        kind: 'image',
+        filePath: at('pics/photo.png'),
+        directory: at('pics'),
+      },
+      placement: { targetPaneId: target, zone: 'right' },
+    })
+    const paneId = state.focusedPaneId!
+    const app = state.apps[state.panes[paneId].appId]
+    expect(app).toMatchObject({
+      kind: 'image',
+      filePath: at('pics/photo.png'),
+      directory: at('pics'),
+    })
+    expect('markdownViewMode' in app).toBe(false)
+    expect(state.documents[at('pics/photo.png')]).toBeUndefined()
+    expect(automaticPaneTitle(state, paneId)).toBe('photo.png')
+    expect(paneDirectory(state, paneId)).toBe(at('pics'))
+    const restored = fromPersistedState(toPersistedState(state))
+    expect(restored.apps[app.id]).toEqual(app)
+    expect(isValidPersistedState(toPersistedState(state))).toBe(true)
+
+    const broken = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: { kind: 'image', filePath: at('missing.png'), directory: '' },
+    })
+    expect(broken).toBe(state)
+  })
+
+  it('opens clicked images in an image viewer and reuses that viewer for another image', () => {
+    let state = createInitialState(HOME)
+    const files = findPane(state, 'files')
+    const editor = findPane(state, 'editor')
+    state = workbenchReducer(state, {
+      type: 'openFileSmart',
+      fromPaneId: files,
+      path: at('pics/one.png'),
+    })
+    const imagePane = Object.keys(state.apps).length
+      ? collectPaneIds(homePage(state).layout).find(
+          (paneId) => state.apps[state.panes[paneId].appId]?.kind === 'image',
+        )!
+      : ''
+    expect(imagePane).not.toBe('')
+    expect(state.focusedPaneId).toBe(imagePane)
+    expect(state.documents[at('pics/one.png')]).toBeUndefined()
+    expect(state.apps[state.panes[editor].appId].filePath).toBeUndefined()
+
+    state = workbenchReducer(state, {
+      type: 'openFileSmart',
+      fromPaneId: files,
+      path: at('pics/two.webp'),
+    })
+    expect(Object.values(state.apps).filter((app) => app.kind === 'image')).toHaveLength(1)
+    expect(state.apps[state.panes[imagePane].appId]).toMatchObject({
+      kind: 'image',
+      filePath: at('pics/two.webp'),
+      directory: at('pics'),
+    })
+    expect(state.documents[at('pics/two.webp')]).toBeUndefined()
+
+    state = workbenchReducer(state, { type: 'focusPane', paneId: files })
+    state = workbenchReducer(state, {
+      type: 'openFileSmart',
+      fromPaneId: files,
+      path: at('pics/one.png'),
+    })
+    expect(state.focusedPaneId).toBe(imagePane)
+    expect(state.apps[state.panes[imagePane].appId].filePath).toBe(at('pics/one.png'))
+
+    state = workbenchReducer(state, {
+      type: 'openFileSmart',
+      fromPaneId: files,
+      path: at('notes/story.md'),
+    })
+    expect(state.apps[state.panes[editor].appId].filePath).toBe(at('notes/story.md'))
+    expect(state.documents[at('notes/story.md')].status).toBe('loading')
+  })
+
+  it('persists Markdown source/read/edit per editor window without touching document bytes', () => {
+    let state = createInitialState(HOME)
+    const first = findPane(state, 'editor')
+    const firstAppId = state.panes[first].appId
+    const sourcePath = at('notes/story.md')
+    state = workbenchReducer(state, { type: 'openFile', paneId: first, path: sourcePath })
+    state = workbenchReducer(state, { type: 'docLoaded', path: sourcePath, content: '# story\n' })
+    expect(state.apps[firstAppId].markdownViewMode).toBeUndefined()
+
+    state = workbenchReducer(state, { type: 'setMarkdownViewMode', paneId: first, mode: 'source' })
+    expect(state.apps[firstAppId].markdownViewMode).toBe('source')
+    const contentBeforeSwitch = state.documents[sourcePath].content
+    state = workbenchReducer(state, { type: 'setMarkdownViewMode', paneId: first, mode: 'read' })
+    expect(state.apps[firstAppId].markdownViewMode).toBe('read')
+    expect(state.documents[sourcePath].content).toBe(contentBeforeSwitch)
+
+    state = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: { kind: 'editor', directory: at('other') },
+    })
+    const second = state.focusedPaneId!
+    const secondAppId = state.panes[second].appId
+    expect(state.apps[secondAppId].markdownViewMode).toBeUndefined()
+    state = workbenchReducer(state, { type: 'setMarkdownViewMode', paneId: second, mode: 'edit' })
+    expect(state.apps[firstAppId].markdownViewMode).toBe('read')
+    expect(state.apps[secondAppId].markdownViewMode).toBe('edit')
+    state = workbenchReducer(state, { type: 'setMarkdownViewMode', paneId: first, mode: 'bogus' as any })
+    expect(state.apps[firstAppId].markdownViewMode).toBe('read')
+
+    const snapshot = toPersistedState(state)
+    const restored = fromPersistedState(snapshot)
+    expect(restored.apps[firstAppId].markdownViewMode).toBe('read')
+    expect(restored.apps[secondAppId].markdownViewMode).toBe('edit')
+    expect(restored.documents[sourcePath].content).toBe('# story\n')
+
+    const malformed: Record<string, any> = JSON.parse(JSON.stringify(snapshot))
+    malformed.apps[firstAppId].markdownViewMode = 'split-preview'
+    expect(isValidPersistedState(malformed)).toBe(false)
   })
 })

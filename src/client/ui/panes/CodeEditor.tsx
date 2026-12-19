@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { basicSetup } from 'codemirror'
-import { EditorState, type Extension } from '@codemirror/state'
+import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
@@ -10,6 +10,9 @@ import { json } from '@codemirror/lang-json'
 import { python } from '@codemirror/lang-python'
 import { css } from '@codemirror/lang-css'
 import { html } from '@codemirror/lang-html'
+import { isMarkdownPath } from '../../../shared/fileKinds'
+import type { MarkdownViewMode } from '../../../shared/types'
+import { markdownLivePreview } from './markdownLivePreview'
 
 function languageExtension(path: string): Extension[] {
   const extension = path.split('.').pop()?.toLowerCase() ?? ''
@@ -113,20 +116,57 @@ const workbenchHighlight = HighlightStyle.define([
 interface CodeEditorProps {
   path: string
   value: string
+  /** Markdown view mode. Non-Markdown editors always pass `source`. */
+  mode?: MarkdownViewMode
+  home?: string
   onChange: (value: string) => void
   onSave: () => void
+  onOpenPath?: (path: string) => void
 }
 
-export function CodeEditor({ path, value, onChange, onSave }: CodeEditorProps) {
+export function CodeEditor({
+  path,
+  value,
+  mode = 'source',
+  home = '/',
+  onChange,
+  onSave,
+  onOpenPath,
+}: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const onChangeRef = useRef(onChange)
   const onSaveRef = useRef(onSave)
+  const onOpenPathRef = useRef(onOpenPath)
+  const homeRef = useRef(home)
+  const editableCompartmentRef = useRef<Compartment | null>(null)
+  const previewCompartmentRef = useRef<Compartment | null>(null)
+  if (!editableCompartmentRef.current) editableCompartmentRef.current = new Compartment()
+  if (!previewCompartmentRef.current) previewCompartmentRef.current = new Compartment()
+  const editableCompartment = editableCompartmentRef.current
+  const previewCompartment = previewCompartmentRef.current
+  const markdown = isMarkdownPath(path)
 
   useEffect(() => {
     onChangeRef.current = onChange
     onSaveRef.current = onSave
-  }, [onChange, onSave])
+    onOpenPathRef.current = onOpenPath
+    homeRef.current = home
+  }, [home, onChange, onOpenPath, onSave])
+
+  const previewFor = (nextMode: MarkdownViewMode): Extension =>
+    markdown && nextMode === 'edit'
+      ? markdownLivePreview({
+          documentPath: path,
+          home: homeRef.current,
+          onOpenPath: (target) => onOpenPathRef.current?.(target),
+        })
+      : []
+
+  const editableFor = (nextMode: MarkdownViewMode): Extension => [
+    EditorView.editable.of(nextMode !== 'read'),
+    EditorState.readOnly.of(nextMode === 'read'),
+  ]
 
   useEffect(() => {
     const host = hostRef.current
@@ -147,8 +187,11 @@ export function CodeEditor({ path, value, onChange, onSave }: CodeEditorProps) {
         saveKeymap,
         basicSetup,
         ...languageExtension(path),
+        ...(markdown ? [EditorView.lineWrapping] : []),
         workbenchTheme,
         syntaxHighlighting(workbenchHighlight),
+        editableCompartment.of(editableFor(mode)),
+        previewCompartment.of(previewFor(mode)),
         EditorView.contentAttributes.of({
           'aria-label': '文档内容编辑器',
           spellcheck: 'false',
@@ -167,6 +210,22 @@ export function CodeEditor({ path, value, onChange, onSave }: CodeEditorProps) {
     // This editor is mounted one document at a time; EditorPane keys it by path.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: [
+        editableCompartment.reconfigure(editableFor(mode)),
+        previewCompartment.reconfigure(previewFor(mode)),
+      ],
+    })
+    if (mode === 'read') view.contentDOM.blur()
+    else view.requestMeasure()
+    // The path/home values are fixed for this mounted document; mode changes
+    // reconfigure the existing editor so undo history and selection remain.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode])
 
   useEffect(() => {
     const view = viewRef.current

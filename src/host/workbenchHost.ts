@@ -70,6 +70,8 @@ export class WorkbenchHost {
         return this.files.listDir(body.path)
       case 'fs/read-file':
         return this.files.readFile(body.path)
+      case 'fs/read-image':
+        return this.files.readImage(body.path)
       case 'fs/write-file':
         return this.files.writeFile(body.path, body.content)
       case 'fs/stat':

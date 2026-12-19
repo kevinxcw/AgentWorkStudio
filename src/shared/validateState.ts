@@ -1,12 +1,13 @@
 import {
-  LEGACY_SCHEMA_VERSIONS,
   SCHEMA_VERSION,
   type AppKind,
+  type MarkdownViewMode,
   type PersistedWorkbenchState,
 } from './types.js'
 import { normalizeAbsolutePath, parentDirectory, resolveLegacyWorkbenchPath } from './paths.js'
 
-const APP_KINDS = new Set<AppKind>(['files', 'editor', 'terminal', 'session', 'dsh-page'])
+const APP_KINDS = new Set<AppKind>(['files', 'editor', 'terminal', 'image', 'session', 'dsh-page'])
+const MARKDOWN_VIEW_MODES = new Set<MarkdownViewMode>(['edit', 'source', 'read'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -63,16 +64,17 @@ function isCommonApp(value: Record<string, unknown>): boolean {
 
 function isLegacyApp(value: unknown): boolean {
   if (!isRecord(value) || !isCommonApp(value)) return false
+  if (value.kind === 'image') return false
   if (value.kind === 'session') return typeof value.sessionId === 'string' && value.sessionId.length > 0
   if (value.kind === 'dsh-page') return typeof value.panelId === 'string' && value.panelId.length > 0
   return value.filePath === undefined || typeof value.filePath === 'string'
 }
 
 /**
- * Schema 4 makes paths absolute because every files/editor/terminal window can
- * now carry its own directory context. A current files window must own a root
- * and an explicit hidden-file preference; editors/terminals must own a
- * directory so their title context and new-window defaults are deterministic.
+ * Schema 5 adds a read-only image window and the optional per-editor Markdown
+ * view mode. A files window must own a root and hidden-file preference;
+ * editors/terminals must own a directory. Image windows own both their
+ * directory context and an absolute file path, but never a text document.
  */
 function isCurrentApp(value: unknown): boolean {
   if (!isRecord(value) || !isCommonApp(value)) return false
@@ -84,22 +86,33 @@ function isCurrentApp(value: unknown): boolean {
     )
   }
   if (value.kind === 'dsh-page') return typeof value.panelId === 'string' && value.panelId.length > 0
+  if (value.kind === 'image') {
+    return isAbsolutePath(value.filePath) && isAbsolutePath(value.directory)
+  }
   if (value.kind === 'files') {
     return isAbsolutePath(value.fileRoot) && typeof value.showHidden === 'boolean'
   }
   if (value.filePath !== undefined && !isAbsolutePath(value.filePath)) return false
+  if (
+    value.markdownViewMode !== undefined
+    && !MARKDOWN_VIEW_MODES.has(value.markdownViewMode as MarkdownViewMode)
+  ) {
+    return false
+  }
   return isAbsolutePath(value.directory)
 }
 
-/** Structural validation shared by the Host store and the Client bootstrap. */
-export function isValidPersistedState(value: unknown): value is PersistedWorkbenchState {
+function hasValidStateBody(value: Record<string, unknown>): boolean {
   return (
-    isRecord(value) &&
-    value.schemaVersion === SCHEMA_VERSION &&
     typeof value.modeEnabled === 'boolean' &&
     hasCanvasShape(value, true) &&
     Object.values(value.apps as Record<string, unknown>).every(isCurrentApp)
   )
+}
+
+/** Structural validation shared by the Host store and the Client bootstrap. */
+export function isValidPersistedState(value: unknown): value is PersistedWorkbenchState {
+  return isRecord(value) && value.schemaVersion === SCHEMA_VERSION && hasValidStateBody(value)
 }
 
 function resolved(value: unknown, workspaceRoot: string): unknown {
@@ -108,17 +121,21 @@ function resolved(value: unknown, workspaceRoot: string): unknown {
 }
 
 /**
- * Upgrade schema 1 (0.2.0), schema 2 (0.3.0) and schema 3 (0.4.0) state. Older
- * editor paths and document keys were relative to the workspace root; schema 4
- * rewrites them to absolute paths and seeds each local window's own directory
- * context with that former global root. No pane/app identity is changed.
+ * Upgrade schema 1 (0.2.0), schema 2 (0.3.0), schema 3 (0.4.0) and schema 4
+ * (0.5.0) state. Earlier editor paths and document keys were relative to the
+ * workspace root; schema 4 rewrites them to absolute paths and seeds each local
+ * window's own directory context with that former global root. Schema 4 only
+ * needs a version bump because its shapes remain valid. No identity is changed.
  */
 export function migratePersistedState(value: unknown): PersistedWorkbenchState | null {
   if (isValidPersistedState(value)) return value
-  if (!isRecord(value) || !LEGACY_SCHEMA_VERSIONS.includes(value.schemaVersion as 1 | 2 | 3)) {
-    return null
+  if (!isRecord(value)) return null
+  if (value.schemaVersion === 4) {
+    if (!hasValidStateBody(value)) return null
+    return { ...(value as unknown as PersistedWorkbenchState), schemaVersion: SCHEMA_VERSION }
   }
-  const schema = value.schemaVersion as 1 | 2 | 3
+  if (value.schemaVersion !== 1 && value.schemaVersion !== 2 && value.schemaVersion !== 3) return null
+  const schema = value.schemaVersion
   if (!hasCanvasShape(value, schema === 3)) return null
   if (schema === 1 && value.modeEnabled !== undefined) return null
   if (schema !== 1 && typeof value.modeEnabled !== 'boolean') return null

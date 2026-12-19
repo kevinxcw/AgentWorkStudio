@@ -8,6 +8,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  Image as ImageIcon,
   LoaderCircle,
   RefreshCw,
   X,
@@ -23,6 +24,9 @@ function messageOf(error: unknown): string {
 }
 function iconForFile(name: string) {
   const lower = name.toLowerCase()
+  if (/\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/.test(lower)) {
+    return ImageIcon
+  }
   if (
     lower.endsWith('.md') ||
     lower.endsWith('.txt') ||

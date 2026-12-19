@@ -2,10 +2,12 @@ import { promises as fs } from 'node:fs'
 import type { Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import type { FileEntry, FileReadResult, PathStatResult } from '../shared/types.js'
+import type { FileEntry, FileReadResult, ImageReadResult, PathStatResult } from '../shared/types.js'
+import { imageMimeForPath } from '../shared/fileKinds.js'
 import { expandHomePath } from '../shared/paths.js'
 
 const MAX_TEXT_BYTES = 5 * 1024 * 1024
+const MAX_IMAGE_BYTES = 32 * 1024 * 1024
 const BINARY_SNIFF_BYTES = 8192
 
 function messageOf(error: unknown): string {
@@ -102,6 +104,28 @@ export class WorkbenchFiles {
     await fs.writeFile(target, content, 'utf8')
     const info = await fs.stat(target)
     return { mtimeMs: info.mtimeMs }
+  }
+
+  /**
+   * Read an image for a read-only viewer or a Markdown preview. Bytes are sent
+   * as base64 through the authenticated JSON route instead of exposing local
+   * filesystem URLs to the renderer. The MIME type is derived from the
+   * whitelisted extension; the Host never invokes a decoder or executes SVG.
+   */
+  async readImage(path: unknown): Promise<ImageReadResult> {
+    const target = await fs.realpath(this.requestedPath(path))
+    const info = await fs.stat(target)
+    if (!info.isFile()) throw new Error('这不是一个普通文件。')
+    const mime = imageMimeForPath(target)
+    if (!mime) throw new Error('不支持的图片格式。')
+    if (info.size > MAX_IMAGE_BYTES) throw new Error('图片超过 32 MB，暂不显示。')
+    const data = await fs.readFile(target)
+    return {
+      base64: data.toString('base64'),
+      mime,
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+    }
   }
 }
 

@@ -85,4 +85,22 @@ describe('WorkbenchFiles', () => {
       files.writeFile(join(home, 'large.txt'), 'x'.repeat(5 * 1024 * 1024 + 1)),
     ).rejects.toThrow('5 MB')
   })
+
+  it('reads whitelisted images as base64 with a derived MIME type and size limit', async () => {
+    const { home, files } = await fixture()
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])
+    await fs.mkdir(join(home, 'pics'), { recursive: true })
+    await fs.writeFile(join(home, 'pics', 'photo.PNG'), png)
+    await fs.writeFile(join(home, 'pics', 'vector.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>', 'utf8')
+    const image = await files.readImage('~/pics/photo.PNG')
+    expect(image).toMatchObject({ mime: 'image/png', size: png.length })
+    expect(Buffer.from(image.base64, 'base64')).toEqual(png)
+    expect((await files.readImage(join(home, 'pics', 'vector.svg'))).mime).toBe('image/svg+xml')
+
+    await expect(files.readImage(join(home, 'notes', 'draft.md'))).rejects.toThrow('不支持的图片格式')
+    await expect(files.readImage(join(home, 'notes'))).rejects.toThrow('普通文件')
+    await fs.writeFile(join(home, 'pics', 'huge.png'), Buffer.alloc(1))
+    await fs.truncate(join(home, 'pics', 'huge.png'), 32 * 1024 * 1024 + 1)
+    await expect(files.readImage(join(home, 'pics', 'huge.png'))).rejects.toThrow('32 MB')
+  })
 })

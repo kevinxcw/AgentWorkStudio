@@ -1,22 +1,70 @@
-import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, FileText, LoaderCircle, RefreshCw, Save } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  BookOpen,
+  Code2,
+  FileText,
+  LoaderCircle,
+  PencilLine,
+  RefreshCw,
+  Save,
+} from 'lucide-react'
 import { CodeEditor } from './CodeEditor'
+import { MarkdownView } from '../components/MarkdownView'
 import { useWorkbench } from '../components/WorkbenchContext'
 import { isDocumentDirty } from '../state/workbench'
 import { errorMessage, workbenchApi } from '../../api'
+import { isMarkdownPath } from '../../../shared/fileKinds'
+import type { MarkdownViewMode } from '../../../shared/types'
 
 function messageOf(error: unknown): string {
   return errorMessage(error)
 }
 
-export function EditorPane({ appId }: { appId: string; paneId: string }) {
-  const { state, dispatch } = useWorkbench()
+const MARKDOWN_MODES: Array<{
+  id: MarkdownViewMode
+  label: string
+  title: string
+  Icon: typeof PencilLine
+}> = [
+  {
+    id: 'edit',
+    label: '编辑',
+    title: '实时编辑：光标所在块显示 Markdown 源码，其他块就地渲染',
+    Icon: PencilLine,
+  },
+  {
+    id: 'source',
+    label: '源码',
+    title: '源码模式：显示并编辑完整 Markdown 原文，不渲染',
+    Icon: Code2,
+  },
+  {
+    id: 'read',
+    label: '阅读',
+    title: '阅读模式：渲染全文，只读',
+    Icon: BookOpen,
+  },
+]
+
+export function EditorPane({ appId, paneId }: { appId: string; paneId: string }) {
+  const { state, home, dispatch } = useWorkbench()
   const app = state.apps[appId]
   const path = app?.kind === 'editor' ? app.filePath : undefined
   const document = path ? state.documents[path] : undefined
+  const markdown = path ? isMarkdownPath(path) : false
+  const mode: MarkdownViewMode = markdown
+    ? (app?.kind === 'editor' ? app.markdownViewMode ?? 'edit' : 'edit')
+    : 'source'
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const savingRef = useRef(false)
+  const openLinkedPath = useCallback(
+    (target: string) => {
+      dispatch({ type: 'openFileSmart', fromPaneId: paneId, path: target })
+    },
+    [dispatch, paneId],
+  )
 
   useEffect(() => {
     if (!path || !document || document.status !== 'loading') return
@@ -110,6 +158,10 @@ export function EditorPane({ appId }: { appId: string; paneId: string }) {
   }
 
   const dirty = isDocumentDirty(document)
+  const setMode = (nextMode: MarkdownViewMode) => {
+    if (!app || app.kind !== 'editor' || mode === nextMode) return
+    dispatch({ type: 'setMarkdownViewMode', paneId, mode: nextMode })
+  }
   return (
     <div className="editor-shell" data-testid="editor-shell">
       <div className="editor-toolbar">
@@ -127,6 +179,28 @@ export function EditorPane({ appId }: { appId: string; paneId: string }) {
           <span className="status-dot" aria-hidden="true" />
           {saving ? '保存中…' : dirty ? '未保存更改' : '已保存'}
         </div>
+        {markdown && (
+          <div
+            className="editor-mode-switch"
+            role="group"
+            aria-label="Markdown 查看模式"
+          >
+            {MARKDOWN_MODES.map(({ id, label, title, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className={`editor-mode-button ${mode === id ? 'is-active' : ''}`}
+                title={title}
+                aria-pressed={mode === id}
+                data-testid={`markdown-mode-${id}`}
+                onClick={() => setMode(id)}
+              >
+                <Icon size={12} strokeWidth={1.8} aria-hidden="true" />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <button
           type="button"
           className="editor-save-button"
@@ -144,13 +218,28 @@ export function EditorPane({ appId }: { appId: string; paneId: string }) {
           <AlertTriangle size={13} aria-hidden="true" /> 保存失败：{saveError}
         </div>
       )}
-      <CodeEditor
-        key={document.path}
-        path={document.path}
-        value={document.content}
-        onChange={(content) => dispatch({ type: 'docChange', path: document.path, content })}
-        onSave={() => void save()}
-      />
+      <div className="editor-content">
+        <div className="editor-source-layer" hidden={markdown && mode === 'read'}>
+          <CodeEditor
+            key={document.path}
+            path={document.path}
+            value={document.content}
+            mode={mode}
+            home={home}
+            onChange={(content) => dispatch({ type: 'docChange', path: document.path, content })}
+            onSave={() => void save()}
+            onOpenPath={openLinkedPath}
+          />
+        </div>
+        {markdown && mode === 'read' && (
+          <MarkdownView
+            content={document.content}
+            documentPath={document.path}
+            home={home}
+            onOpenPath={openLinkedPath}
+          />
+        )}
+      </div>
     </div>
   )
 }
