@@ -1,8 +1,10 @@
 import {
   FileCode2,
   FolderTree,
+  GripVertical,
   MessageSquareText,
   PanelsTopLeft,
+  SquareArrowOutUpRight,
   SquareTerminal,
   X,
   Maximize2,
@@ -10,7 +12,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { AppKind, LocalAppKind } from '../../../shared/types'
-import { baseName, isDocumentDirty, paneCount } from '../state/workbench'
+import { baseName, isDocumentDirty } from '../state/workbench'
 import { useWorkbench } from './WorkbenchContext'
 import { FilesPane } from '../panes/FilesPane'
 import { EditorPane } from '../panes/EditorPane'
@@ -38,14 +40,13 @@ const KIND_LABEL: Record<AppKind, string> = {
 const KIND_ORDER: LocalAppKind[] = ['files', 'editor', 'terminal']
 
 export function PaneView({ paneId, pageId }: { paneId: string; pageId: string }) {
-  const { state, dispatch, sessions } = useWorkbench()
+  const { state, dispatch, sessions, beginWindowDrag } = useWorkbench()
   const page = state.pages.find((candidate) => candidate.id === pageId)
   const pane = state.panes[paneId]
   const app = pane ? state.apps[pane.appId] : undefined
   if (!page || !pane || !app) return null
 
   const expanded = state.expandedPaneId === paneId
-  const onlyPane = paneCount(page) <= 1
   const Icon = KIND_ICON[app.kind]
   const doc = app.kind === 'editor' && app.filePath ? state.documents[app.filePath] : undefined
 
@@ -59,9 +60,8 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
   if (app.kind === 'dsh-page') title = app.title ?? 'DSH 页面'
 
   const closePane = () => {
-    if (onlyPane) return
     if (doc && isDocumentDirty(doc)) {
-      if (!window.confirm(`“${doc.name}”有未保存的修改，关闭窗格会丢弃它。确定关闭吗？`)) return
+      if (!window.confirm(`“${doc.name}”有未保存的修改，关闭窗口会丢弃它。确定关闭吗？`)) return
     }
     if (app.kind === 'terminal') void workbenchApi.ptyKill(paneId).catch(() => undefined)
     dispatch({ type: 'closePane', paneId })
@@ -81,10 +81,17 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
       data-pane-id={paneId}
       data-app-kind={app.kind}
       data-expanded={expanded ? 'true' : undefined}
-      aria-label={`${title} 窗格`}
+      data-snap-pane-id={paneId}
+      aria-label={`${title} 窗口`}
     >
       <header className="pane-header">
-        <div className="pane-title" title={title}>
+        <div
+          className="pane-drag-handle"
+          title="拖动这个窗口：移到其他工作区，或停靠到目标窗口的上、下、左、右半区"
+          data-testid={`pane-drag-${paneId}`}
+          onPointerDown={(event) => beginWindowDrag(paneId, event)}
+        >
+          <GripVertical className="pane-drag-grip" size={13} aria-hidden="true" />
           <Icon className={`pane-icon kind-${app.kind}`} size={14} strokeWidth={1.8} aria-hidden="true" />
           <span className="pane-title-text">{title}</span>
           {app.kind === 'editor' && doc && isDocumentDirty(doc) && (
@@ -95,8 +102,8 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
         <div className="pane-actions">
           <select
             className="pane-split-select"
-            aria-label="拆分此窗格并添加应用"
-            title="拆分此窗格并添加应用"
+            aria-label="拆分此窗口并添加应用"
+            title="拆分此窗口并添加应用"
             value=""
             onChange={(event) => onAddPane(event.target.value)}
           >
@@ -121,6 +128,16 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
           <button
             className="icon-button pane-icon-button"
             type="button"
+            aria-label={`在新工作区打开：${title}`}
+            title="移到新工作区"
+            data-testid={`pane-new-workspace-${paneId}`}
+            onClick={() => dispatch({ type: 'movePaneToNewWorkspace', paneId, name: title })}
+          >
+            <SquareArrowOutUpRight size={13} />
+          </button>
+          <button
+            className="icon-button pane-icon-button"
+            type="button"
             aria-label={expanded ? '收起窗格' : '展开窗格'}
             title={expanded ? '收起窗格（Esc）' : '展开窗格'}
             data-testid={`expand-button-${paneId}`}
@@ -131,10 +148,9 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
           <button
             className="icon-button pane-icon-button pane-close"
             type="button"
-            aria-label="关闭窗格"
-            title={onlyPane ? '每页至少保留一个窗格' : '关闭窗格'}
+            aria-label="关闭窗口"
+            title="关闭窗口"
             data-testid={`close-button-${paneId}`}
-            disabled={onlyPane}
             onClick={closePane}
           >
             <X size={15} />

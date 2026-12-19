@@ -1,60 +1,62 @@
 # Agent Work Studio 项目目标
 
-> 2026-12-19 方向确认并实现：**工作台模式 = DSH 右侧主区域的窗口管理器**。历史基线：`dab3564` (旧独立 Electron) → `4dbbd0d` (0.2.0 DSH 插件) → `f88d99f` (本次改造前检查点)。当前实现/验证见 [STATUS.md](STATUS.md)。
+> 2026-12-19，0.4.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ 当前 0.4.0（自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
 
 ## 一句话目标
 
-在 DSH 原生侧栏里保留原来的会话、插件和导航入口；打开「工作台模式」后，把右侧整块主区域交给一个可切换、可分屏的工作台。点击 Session、插件或其它原生 main 页面时，在工作台里新建/聚焦承载真实 DSH 视图的窗口，并保留本地文件、编辑器和终端能力。
+保留 DSH 原生侧栏；开启「工作台模式」后，右侧整块主区域是一个可分工作区、可平铺窗口的工作台。点击 Session、插件或其它原生 main 页面，优先把它们作为真实窗口放进**当前工作区**并自动选位；用户可以通过拖动跨工作区贴靠、调整大小，或显式新建工作区来隔离。文件树、CodeMirror 编辑器、Ghostty 终端继续是一等窗口。
 
 ## 产品形态
 
-- **主机是 DSH Desktop**。不替换左侧栏，不另画第二个侧栏，不做独立 Electron App 或第二套 DSH 客户端/连接。
-- 左侧栏底部（Settings 上方）一个全局 **工作台模式 switch**。开：右侧主区域完全由工作台占据；关：恢复 DSH 原生 main（进入前的主面板，否则当前会话），不销毁工作台窗口/布局/Session ref/终端。
-- 工作台顶栏是一排**窗口标签**：切换、双击重命名、关闭、新窗口。页面/窗口内部保留原有 local pane 与嵌套 split。
-- **Session 是真实 DSH 会话窗口**：一个 Session 一个窗口，可以同时打开多个；再次点已打开 Session 只聚焦，不重复。真实的对话消息、流式响应、输入框/草稿、工具调用和审批交互来自 DSH，不是静态复制。
-- **插件等原生页面是真实 DSH 页面窗口**：点击侧栏「插件」「分屏视图」「自动化任务」「代码评审」「Agents」等原来会切换主区的入口，在工作台里以窗口打开真实 DSH 页面组件；同一个 panel key 重复点击聚焦已有窗口。generic 规则适用于 `main` 里同样 scope 的页面。
-- 文件、文本编辑器、终端仍是工作台一等窗口/窗格；默认一个 `主页` 窗口包含文件目录、编辑器、Ghostty 终端三栏。
-- **配色采用 DSH 同款**：所有工作台 chrome、Editor、Terminal 以及原生页面跟随 DSH 主题 token，自动适配浅/深色。
+- **主机是 DSH Desktop**。不替换左侧栏、不画第二套侧栏，不做独立 Electron App / webview / 第二套认证或 DSH 连接。
+- 左侧栏底部（设置上方）全局 **工作台模式 switch**。开：右侧全由工作台占据；关：恢复 DSH 原生 main，不销毁工作区/窗口布局/Session 引用/PTY。
+- 顶部标签是**工作区**：可切换、双击重命名、关闭（至少保留一个）、新建空白工作区。每个工作区可含多个同时可见、可嵌套分屏的**窗口**。非活动工作区保持挂载与状态。
+- **默认点击 Session**：已打开→聚焦其原工作区，不重复；未打开→插入当前工作区，不新建工作区。当前工作区空则占满；否则按几何评分选一个现有窗口及边，把新窗口放进去，用户之后可拖分隔线或再移动。
+- **默认点击插件/原生面板**同理；相同 panelId 仍去重。
+- **显式新工作区**：顶部「新工作区」创建空画布，下一次点击填满；每个窗口标题栏有「移到新工作区」，把该窗口移入只含它的新工作区。
+- **拖动贴靠**：拖窗口标题栏把手；可用右侧、左侧、上方、下方四个落点区。落点在某窗口右半→该目标窗口保留并缩到左半，移动窗口占右半；其它三边对称。指针在目标窗口上时显示将要占用的半区预览，松开才移动。拖到其它工作区标签上停留约 0.34 秒先切换，再落入该工作区的目标窗口；也可落在空白工作区填满。支持同工作区重排。
+- 拖动移动的是同一窗口身份：`paneId/appId`、Session 绑定、文档/未保存内容、Host PTY、原生捕获保留。源工作区最后一个窗口被移走后可留空；跨树移动可能 remount React 子树，局部未持久化 UI 状态（撤销栈等）可能重置。
+- **真实视图**：Session 使用 DSH SessionReference + SessionProvider + `conversation.content(embedded)`；插件页用捕获的真实 main 组件/props。不是截图、iframe 或自绘聊天。
+- **主题与排版与 DSH 同款**：颜色走 DSH token（含 CodeMirror/Ghostty）；原生按钮字体不能再被工作台高特异性 CSS 覆盖，使用零特异性通用 reset 与 DSH 解析后的字体变量。
+- 文件、编辑器、终端、嵌套 split、拖动比例、双击重置、临时展开/Esc 保留。
 
-## 保留与取舍
+## 必须保留
 
-### 必须保留
+- DSH 是会话/插件/技能/模型/审批唯一数据源；插件只管理布局、SessionReference、文档缓冲与真实视图宿主。
+- SessionReference 生命周期：app 存在时 retain；窗口关闭/工作区删才 release；拖移或关模式不 release；dispose 全 release。
+- 文件树 home 根、懒加载/刷新；文本编辑器未保存与 Cmd/Ctrl+S 共享 buffer；Ghostty 真实 PTY、卸载 UI 不杀进程、回放 buffer。
+- 状态持久化与无害迁移：schema3 可启停、可恢复；schema1/2 合法状态保留旧数据。空 layout 合法；最后工作区不可删除。
+- Host 同源 owner API：POST/header/JSON/8MB；文件路径边界（越界、符号链接、5MB 文本、二进制拒绝）。
+- 兼容边界：native bridge、conversation factory、SessionProvider、theme tokens 是当前 DSH `0.3.0-rc.4` 的版本适配，升级需复验。
 
-- 文件树：home 为根，懒加载、目录优先、刷新/隐藏标记；范围仍不是完整文件管理器。
-- 文本编辑器：CodeMirror、Markdown/代码/配置文本、脏状态、保存、Cmd/Ctrl+S、同一路径共享未保存缓冲。
-- Ghostty VT/WASM 真实 PTY 终端：输入/输出/resize/重启；面板卸载或模式关闭不杀；关闭窗格才 kill；Host dispose 释放。
-- 窗口/窗格：顶部窗口条、新建/重命名/关闭、嵌套 split、拖动比例、双击重置、临时展开/Esc。至少保留一个窗口/pane 的保护继续有效（关闭最后 page 禁用；最后 pane 不能关，通过窗口关闭移除整窗）。
-- 状态：窗口、布局、文档缓冲、Session/页面目标、模式持久化；新 schema 2；合法 schema 1 自动迁移且模式默认关。
-- 单手写 DSH Host route 边界：owner principal、auth、POST、header、JSON、8 MB 大小上限；home 相对路径、越界/符号链接/文本 5 MB 限制。
+## 明确不做
 
-### 明确不做
-
-- 独立 OS 窗口/多显示器/原生 desktop window；本版所有“窗口”在 DSH 右侧主区域内。
-- 第二套 DSH auth、受管 `dsh web`、自建连接设置、重复的会话/插件/技能列表或自绘聊天 UI。
-- 在 UI 内将两个 Session 塞入同一个 split；多 Session 用多个窗口标签同时保持挂载与 state，不伪称 side-by-side。
-- 允许普通用户关闭全局安全边界/读取 DSH 私有 token；不把 Host 当 OS 沙箱。
-- Office 编辑、完整 IDE/Git、浏览器窗格、跨设备同步。
+- 独立 OS 窗口/多显示器/原生 desktop window；所有工作区和窗口都在 DSH 右侧主区域内（原生真正的窗口间“像 Windows”贴靠仅在插件工作区层实现）。
+- 第二套 DSH 客户端/auth、重复的会话/插件/技能列表、自绘聊天 UI、截图/iframe 冒充真实视图。
+- React 实例级保活承诺；拖动只保证持久数据与会话/PTY 保留。
+- Office 编辑、完整 IDE/Git、浏览器窗口、跨设备同步。当前文件树仍非完整文件管理器。
 
 ## 关键产品决定
 
-1. **DSH 是单一数据源**：会话、消息、草稿、审批、插件状态全归 DSH。工作台只管理 window layout、SessionReference 与 captured live views。
-2. **初始视图是真实 DSH**：Session 使用 `ctx.sessions.retain` + `SessionProvider` + DSH 的 embedded `conversation.content` factory；其它页面复用原 slot component/props。禁止截图/iframe/仿制聊天。
-3. **全局模式切换是外层概念，不靠侧栏 panellist 页面**：关闭时原生 main 直接渲染原组件；开启时 `layout.selectPanel('agent-work-studio')`，bridge 管住侧栏发出的原生 main 选择。
-4. **主题是公共 token，不是硬编码颜色**：容器/文字/边框/状态用 `--dsw-alias-*`；CodeMirror 用 token theme + HighlightStyle；Ghostty canvas 从当前 token computed color 取调色板。
-5. **状态迁移不能伤人**：旧 0.2.0 state 合法加载且 mode=false，既有 layout/docs 保留；坏数据按无状态、不白屏（controller error UI 可 retry）。
-6. **扩展适用面先保证当前版本正确**：native bridge 是对 DSH 0.3.0-rc.4 live slot 的适配，随版本升级需再验证；只对实测版本 declare engines。
+1. **首页工作区布局优先于复制 Session**：默认把新窗口平铺进当前工作区；不因空间紧自动新建工作区。
+2. **自动选位必须可解释**：对每个窗口四边候选按 `area × shape × widthFit² × heightFit²` 评分，惩罚过窄/过矮区域，偏好接近 1.1:1 的可用形状；平局偏好右下。空区填满；所有候选都不舒适时仍选最优的一个。
+3. **指针决定落点**：命中真实指针下的目标窗口，由中心归一化偏移判定四向；不是按拖过的标签顺序。预览与真实提交用同一几何；标签只负责延迟切换。
+4. **显式创建才新工作区**：`addPage` / `movePaneToNewWorkspace`；普通点击只能复用当前/已有工作区。
+5. **原生控件排版归 DSH**：通用 reset 必须零特异性，字体族用 DSH 已解析 token，不自己猜字体或高权重覆盖组件字体。
+6. **状态迁移不伤人**：schema3 校验允许空 layout；schema1/2 无损迁移；损坏数据走错误界面/重试，不白屏。
 
-## 验收基线（本版已按此交付/测试）
+## 0.4.0 验收基线（已交付/验证）
 
 在 DSH Desktop 0.3.0-rc.4：
 
-1. 左侧栏底部「工作台模式」开关可开/关；native 侧栏与未开启时的 native 主界面不变。开模式时右侧完全由工作台占据，旧 panellist「工作台」入口不存在。
-2. 开模式后点 Session A → 生成 A 的独立窗口；点 Session B → 第二个窗口同时保持；再点 A → 聚焦原 A 窗口不新增。真实 payload/输入框/工具/审批来自 DSH。
-3. 点「插件」→ 生成真实插件页窗口；点「分屏视图」→真实原生页面窗口；重复点击同 panel 不重复新增。
-4. 开关关→原生正确回到 last normal；再开→窗口条/layout 恢复，不丢 Session/window；关模式不杀终端。
-5. 文件读、文本编辑、共享文档缓冲、真实 shell 输入输出正常；主题在浅色 DSH 下与原生界面一致，CodeMirror/Ghostty 无旧深色残块。
-6. `npm run typecheck`、`npm test`（30/30）、`npm run build` 通过；真实桌面验证结果和未测项准确写入 STATUS；git 有清晰的改造前/后提交。
+1. 旧 3 工作区状态升级后完整恢复；真实 reload 无数据丢失。
+2. 新工作区是空白引导；点击真实 Session 在同一工作区出现真实窗口并占满；再点另一个 Session 自动上下平铺在同一工作区，不新增工作区；点已打开 Session 只回原工作区，不复制。
+3. 真实指针拖动窗口：右半预览→目标压缩至左半、移动窗口占右半；上半预览→目标下半、移动窗口上半；跨标签停留切换、ghost、预览、释放提交均工作。
+4. 显式「移到新工作区」出现只含该窗口的新工作区。
+5. 原生控件字体不再因工作台 reset 变大/变重/行高错误；模型/权限选择行前后截图对照一致。
+6. 自动测试 **7 文件 64/64**、typecheck、build、noUnused 检查通过；真实结果/未测项写入 STATUS；文档、版本号一致。
+7. 测试后恢复用户原始工作台状态，不修改真实会话消息或源文件。
 
 ## 后续方向
 
-优先补 DSH 升级回归套（footer switch、native bridge、conversation factory、theme tokens、Ghostty FitAddon），再考虑透视 UI pointer smoke/冷启动、完整卸载清理。功能增量例如：拆分菜单允许选择已打开 Session 做 side-by-side、文件管理操作/Git、更高效的终端事件流、把当前区域引用给 Agent。任何新增都必须通过 DSH 原生组件/slots，不回到复制 DSH 或独立客户端。
+补真实指针 left/bottom 与同区重排/空区拖入的 smoke；整机冷启动与卸载清理；升级 DSH 回归套。可能的性能/可访问性改进：拖动中降低 re-render、键盘移动/停靠替代、从拆分菜单选择已打开 Session。任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。

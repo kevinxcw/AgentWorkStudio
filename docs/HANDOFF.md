@@ -1,70 +1,63 @@
-# Handoff — DSH 工作台模式
+# Handoff — DSH 平铺式工作台 0.4.0
 
-更新：2026-12-19。先读 [STATUS.md](STATUS.md) 和 [ARCHITECTURE.md](ARCHITECTURE.md)。
+更新：2026-12-19。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。
 
 ## 当前状态
 
-- 包 `@local/agent-work-studio`，版本 **0.3.0**，仍是纯 DSH 插件（Host + Client），装在当前 Desktop profile 本地目录。
-- 2026-12-19 的基线检查点：`f88d99f chore: checkpoint before workbench mode redesign`；此前的 DSH 插件版为 `4dbbd0d`。本次最终提交见 `git log`，提交前工作树应有 0.2.0 的完整场景可回退。
-- 重启/重新启用后，默认状态的初次使用是 `modeEnabled:false`（原生 DSH 主区域）；用户打开侧栏底部「工作台模式」后进入新窗口管理器。
-- 本文件写完并测试清理后的交付状态：状态文件保留一个干净主页（文件/编辑器/终端三窗格）并让模式保持开启或按验证需要合适状态；真实 DSH 会话内容未被编辑。见最终消息/最后一次 `git status`。
+- 包 `@local/agent-work-studio`，版本 **0.4.0**，纯 DSH Host + Client 插件；已 build 并链接进当前 Desktop profile。
+- 当前代码基于 `0820ddc`（0.3.0 全局模式/native view 窗口）继续，本轮最终 commit 见 `git log`；工作树应干净。
+- 用户当前真实工作台状态：3 个工作区（主页 + 两个会话），modeEnabled:true，活动工作区为用户原会话，schemaVersion:3。验证前备份在确认恢复一致后已删除；测试夹具和临时窗口已清走。
+- 不要为了方便测试覆盖真实 state；先备份。测试夹具验证后恢复。`~/.dsh/agent-work-studio/workbench-state.json.test-restore-backup` 已删除。
 
-## 与 0.2.0 最重要的差别
+## 本轮最重要的改动
 
-1. **入口从 panellist 改为 footer switch**。不要再注册 `sidebar.panellist` 的 `agent-work-studio`；现为 `sidebar.footer.action` 的 `agent-work-studio.mode`（AXSwitch，`aria-checked`）。
-2. **`main` key `agent-work-studio` 现在是一整层窗口管理器**，不是单页 home；默认 `modeEnabled:true` 时完全替代原生右侧主区域。关掉 mode 后 `layout.selectPanel(lastNormalPanelId)` 恢复正常 native main。
-3. **`schemaVersion` 从 1 升到 2**：新增 `modeEnabled`、`AppKind: session|dsh-page`、`sessionId/panelId/title`。`0.2.0` 的合法 state 由 `migratePersistedState` 读取迁移为 v2 且 `modeEnabled:false`。`StateStore.load` 用迁移入口，保存仅 v2。
-4. **新窗口不是截图/iframe/DOM 克隆**：
-   - Session：`ctx.sessions.retain` 持有 reference → 主 entry 的 session child slot 的 `SessionProvider(session=ref)` → `conversation.content` factory `embedded` → 真实 chat/composer。
-   - 其它 native main：`src/client/nativeBridge.ts` 包装 live main entry.component，捕获真实 slot props（授权 renderSlot、inject、store、t）后在 `NativePageWindow` 直接 render 原组件。
-5. **主题**：`styles.css` 全量 token 化，CodeMirror 无 one-dark，Ghostty theme 用 computed token；不要重新引入固定深色 palette。
+1. **术语变了**：顶部标签是**工作区**（`WorkPage`），树中叶子是**窗口**（`Pane`→`AppInstance`）。`page.layout` 可为 `null`（空白工作区）。任何 reducer 用 `page.layout` 前要判空；`collectPaneIds/Rects` 接受 null。
+2. **点击不再新开工作区**：`openSessionWindow/openNativeWindow` 先全局去重（已有→切 activePage）；无则用 `insertNewApp` 插入当前工作区。`layout.ts:chooseInsertionSlot` 四边评分选区，空区直接填满；`dockPaneNode` 四向拆。拥挤仍不新开工作区。**不要加回每条 Session 一个 WorkPage 的旧逻辑。**
+3. **新增 action**：`addLocalWindow`、`movePane{paneId,targetPageId,targetPaneId,zone}`、`movePaneToNewWorkspace`。`addPage` 现在创建 `layout:null` 的空白工作区；`closePane` 允许关闭最后一个窗口让 layout 回 null。`movePane` 保留同一 paneId/appId，先删源再 dock；不能释放 Session ref/杀 PTY/清文档。
+4. **拖动交互**在 `WorkbenchPanel.beginWindowDrag`；把手只覆盖窗口标题栏 `.pane-drag-handle`。window-level pointer 监听加本地可变状态，`controller.getSnapshot().state` 取最新 state；标签停留 340ms 才 setActivePage，不算落点；目标判定 `snapZoneAtPoint`，预览 `snapPreviewRect`。drop 才 dispatch，Esc/pointercancel/blur 只清理。不要用 HTML5 dragstart（会与 pointer 冲突）。
+5. **字体根因**：以前的 `.aws-root button/input/select { font: inherit }` 特异性 (0,1,1) 盖过 DSH `.button` 14/22、`.trigger` 13/20 等。已改**零特异性** `:where(.aws-root) :where(button,input,select,textarea)`；字体族用 DSH 解析后的 `--dsw-font-family`（`--ds-font-family-code`）。**永远不要**恢复 `.aws-root button...` 直接选择器或全局 `code`/`::selection` 覆盖。`tests/styles.test.ts` 防回归。
+6. **schema 3**：schema 1/2 合法状态迁移到 3；schema2 必须 boolean mode。`layout:null` 合法。`expandedPaneId` 仍不持久化。
 
-## 修改前必须知道
+## 不能弄坏的约束
 
-- **不要尝试从 `ctx.slots` 公开 API 直接渲染另一个 main key**：`renderSlot` 只允许 entry 自己声明的 children。native bridge 是故意做在当前 DSH rc.4 的 live entry 形状上；见 `nativeBridge.ts` 注释。升级 DSH 需要重验 `entriesOfSlot`/entry.component 可变、`conversation.content(embedded)`、SessionProvider props、`sidebar.footer.action`。
-- **包装其它 entry 之后必须能还原**。`installNativeBridge` 的 cleanup 只在 `entry.component === wrapper` 时改回 original；新增 bridge 代码要保持该约束。
-- **Session 引用生命周期**：由 `WorkbenchController.sessionReferences` 以 appId 为 key 持有；state 有该 app 就 retain；关闭窗口/删除 page 时才 release；模式关闭不 release；dispose 全 release。不要把 retain 只写在 SessionWindow 组件 effect 中——模式关会卸载它并丢失 draft。
-- **`openSessionWindow`/`openNativeWindow` 按 `sessionId`/`panelId` 去重**。若已打开则只聚焦原 page。不要再加一个按点击次数新建 Session 的路径。
-- **`modeEnabled` 是全局状态**：改它用 `controller.setModeEnabled`，它会处理 lastNormalPanel 与 layout.selectPanel。不要仅 dispatch reducer 更新布尔值而漏掉选择主面板。
-- **终端 FitAddon bug**：Ghostty FitAddon 的 `_isResizing` 50ms guard 让“首次已可见时 fit”会丢掉一帧，因此 `fitNow` 后 70ms 有二次 fit；改终端 effect 不要删掉 `fitRetryTimer`。`theme` snapshot 变化会重建 emulator（Host PTY 仍在，buffer 会回放）。theme object 必须保持稳定，否则会反复重建。
-- **终端启动 405 reload 竞态**：dev `plugin_manager set_plugin false/true` 重新挂载后，Host route 切换期间 `pty/start` 曾返回 plain 405；`TerminalPane` catch 现在最多 8 次指数退避。手动重试按钮仍保留。不要把这个现象当正常的 DSH 冷启动保证。
-- **主题 token 与 DSH 字体**：`.aws-root` 用 DSH body 的 CSS vars；CodeMirror 的 `EditorView.theme` 值是 CSS var 字符串有效；Ghostty canvas 不能用 var，必须 `terminalThemeFor(host)` 用 probe 解析 computed color。
-- **全局 CSS 的作用域**：`styles.css` 通过 `apply` 的 `ctx.effect` 作为 `<style data-plugin="@local/agent-work-studio">` 插入 head，所有选择器在 `.aws-root` 或 `.aws-mode-toggle` 下；不要添加无前缀的 `body`/`:root` 覆盖。
-- **状态文件位置**：`$WORKBENCH_PLUGIN_STATE_DIR` 或 `$DSH_HOME/agent-work-studio/workbench-state.json`（缺省 `~/.dsh/agent-work-studio/workbench-state.json`）。旧 `.workbench-dev/` 不迁移；schema 1 指 0.2.0 的 DSH 插件状态。
-- **旧 Electron 文件不恢复**：`src/main`/`preload`/`renderer` 等仍删除；从 git 根 `dab3564` 可看初版。不要重新引入 `DshHostClient`/受管 dsh/webview/第二套认证。
+- **Session 引用生命周期**：按 appId 在 controller retain；关闭窗口/删除工作区时才 release；拖动仅换树位置，不 release；模式关仍不 release；dispose 全 release。真实会话 UI 仍走 `SessionProvider(session=ref)` + `conversation.content(embedded)`，不要复制 markup。
+- **native bridge** 仍是按 DSH 0.3.0-rc.4 live main entry 的版本适配：包装 component、捕获真实 props、恢复原 component；卸载只在仍等于 wrapper 时还原。它不是稳定公共 SDK。
+- **普通点击默认插入当前工作区**；显式新工作区只有 `addPage` / `movePaneToNewWorkspace`。已打开 Session/panel 重复点击只聚焦旧工作区，即使当前是空白工作区也不往空白处复制。
+- **空白工作区**是真实数据，不要判 invalid；`addLocalWindow` 用来从空区添加本地 files/editor/terminal。最后工作区不可删，但工作区最后一个窗口可以关。
+- **拖动预览**：overlay 绝对定位在 `.aws-root` 内、pointer-events none；别捕获 pointer（会丢 elementFromPoint 目标）；标签 hover 定时器离开/取消时清掉；window listener 与 body class 必须 cleanup。拖动中 active 工作区切换不能提前 commit move，也不能丢原始 state。
+- **remount 边界**：move 后 React 子树可能 remount。持久 docs/Session ref/PTY/captures 保留，但 CodeMirror undo/cursor 等局部状态可能丢。不要向用户承诺完整 React 实例保活；若要保活需另设计 portal/托管层。
+- **主题**：仍只 `.aws-root` / `.aws-mode-toggle` 作用域；DSH token `--dsw-alias-*`/`--dsh-*`；Ghostty 从 computed token 构建 ITheme（canvas 不能用 CSS var）。FitAddon 70ms 重试和 terminal start 退避/retry 保留；dev reload 的 405 是已知竞态，不声称已完全解决。
+- **保存**：controller 450ms debounce，`StateStore.save` 只收当前 schema。测试后一定要恢复真实 state，改外部 state 前先停插件再写；重新启用后要让 DSH 到前台，否则 renderer 可能被后台节流、CUA 返回旧截图/AX，而状态实际已保存。
 
-## 代码地图（新）
+## 文件地图
 
-- `src/client/workbenchController.ts` — 模式、保存、Session refs、native capture map、boot、open handlers、panel title。
-- `src/client/nativeBridge.ts` — main entry 的 live bridge；`conversation` 特判获取 retainedBy.mainView session ID；其它 panel capture。
-- `src/client/ui/WorkbenchPanel.tsx` — 窗口条 + provider context（含 session child `renderSlot`、SessionProvider、sessions、theme）。
-- `src/client/ui/components/SessionWindow.tsx` — direct SessionProvider(session=ref) wrapper。
-- `src/client/ui/windows/SessionConversationView.tsx` — 真实 `conversation.content` factory composition。
-- `src/client/ui/components/NativePageWindow.tsx` — captured original component render + error boundary。
-- `src/client/ui/components/WorkbenchModeToggle.tsx` — sidebar footer switch。
-- `src/client/ui/state/workbench.ts` — reducer 新 actions：`setModeEnabled`, `openSessionWindow`, `openNativeWindow`。
-- `src/shared/validateState.ts` — schema 2 validation + migrate schema1；`src/host/stateStore.ts` load 走迁移。
-- `src/client/ui/panes/terminalTheme.ts` — DSH CSS token → Ghostty palette；`CodeEditor.tsx` — token highlight style。
-- `tests/controller.test.ts` — 3 个 controller lifecycle test（mock bootstrap/save + fake ctx）。测试 **30/30**（工作台16/host5/files5/terminal1/controller3）。
+- `src/client/ui/state/layout.ts` — split/remove/dock；`collectPaneRects`；`chooseInsertionSlot`；指针 `snapZoneAtPoint` / `snapPreviewRect`。
+- `src/client/ui/state/workbench.ts` — schema3 actions、`insertNewApp`、`movePane`、`movePaneToNewWorkspace`、`addLocalWindow`、可空 layout。
+- `src/client/ui/WorkbenchPanel.tsx` — 工作区条、`beginWindowDrag`、指针命中、预览/ghost overlay、空区 dispatch。
+- `src/client/ui/components/PageSurface.tsx` — 空工作区引导；`data-snap-workspace-id`；layout 渲染。
+- `src/client/ui/components/PaneView.tsx` — `.pane-drag-handle`（GripVertical）、移到新工作区按钮、关闭最后窗口；`data-snap-pane-id`。
+- `src/client/ui/styles.css` — 顶部零特异性 reset/字体；空区/预览/ghost/pending tab/body dragging 样式。
+- `src/shared/types.ts` + validateState — `SCHEMA_VERSION=3`, `LEGACY_SCHEMA_VERSIONS=[1,2]`, `SnapZone`, `WorkPage.layout: LayoutNode|null`。
+- 新增测试 `tests/layout.test.ts`（18）与 `tests/styles.test.ts`（2）；workbench 30、controller 3、host 5、files 5、terminal 1。共 **7 文件 64**。
 
-## 重新验证
+## 验证 / 重现
 
 ```sh
 npm run typecheck
 npm test
 npm run build
+npx tsc --noEmit --noUnusedLocals --noUnusedParameters -p tsconfig.json
+git diff --check
 ```
 
-本地 reload：`plugin_manager set_plugin include:agent-work-studio enabled:false → true`。重新启用后若终端先前被旧 Host dispose，会重试启动；验证完清理状态与测试窗口。真实 DSH Desktop CUA 的要点：
+本地加载：`plugin_manager set_plugin include:agent-work-studio enabled:false` 再 `true`。由于当前 DSH 窗口可能处于后台 Space，CUA 会返回不可见/旧快照；用 `dshApp.activate()` 到前台(或用户唤醒)后 `getWindows().isOnScreen` 应为 true，必要时等约 1–2 秒。状态文件变了但截图没变时可先 activate 再读 AX/截图。页面 scope 是 `.aws-root` 内含隐藏的非 active pages；AX 可能只暴露当前页。
 
-- 窗口切换/按钮使用 accessibility tree 的 `invoke(id)`；侧栏 `AXRow` Session 行要实际 `click(id)`（`invoke` 只聚焦/展开不打开 Session）。
-- 真实验证不要删改用户文档/会话。若要临时文件用 workspace `.tmp/` 并清理。
-- 状态清理：停止依赖它运行（切 mode 或 reload），用 Host 正常 `state/save` 或在插件卸载后写规范 schema2 JSON（一个主页+三 app 写盘）。最后重启/启用插件让它读回；确认 `~/.dsh/agent-work-studio/workbench-state.json` 中无测试 session/plugin page、documents 空、root 是 home。不要把真实 DSH session 数据写进插件 state。
+真实拖动：`main.mouseMove(point,{useSystemInput:true})` → `main.toggleMouse('left','down',{useSystemInput:true})` → 小幅 move 过 5px 阈值 → 移到目标标签等 >340ms → 移入目标半区等预览出现 → `toggleMouse('left','up',...)`；整个流程在 try/finally 中保证释放左键。截图坐标 = 窗口 normalized 2000×1125；AX 全局 bounds 需 `(global+windowOrigin)*0.78125` 才转成截图坐标。只对真实拖动做过：右半跨区、上半跨区、空区点击 Session 自动填。
 
 ## 未闭环 / 下一步
 
-- 未做 full DSH Desktop 冷启动验证；只做 controller bootstrap/load 与真实窗口 remount/模式开关、插件 reload。
-- 未做 UI pointer smoke：拖 split、双击 reset、split select、Esc expand 的手动实测。代码沿用初版 + reducer 单测。
-- 未做彻底 uninstall/清理链；本地 bundle disable/enable reload 已多次实测。
-- 其它 DSH 版本/操作系统/Web profile 未测；nativeBridge 和 conversation factory 是最高风险升级点。
-- 多 Session 可同时作为独立窗口保持，但本版没有把两个 Session 放同一 split；如果用户后续要 side-by-side，需要设计“在拆分菜单选择已有 Session”的 UI，并扩展 layout/session ref 机制。
+- 没有整机冷重启；只做 bundle reload / bootstrap。
+- 没有真实指针验证 left/bottom（纯几何+reducer 单测有）；也没 live 拖入空白工作区或同工作区重排（reducer 单测有）。
+- 0.4.0 没重新手测 native plugins/split-view 窗口、模式开关后的即时恢复、终端输入。相关代码未改；之前 0.3.0 实测过。插件 reload 后终端曾 405，前台/重试后恢复，保持手动重试按钮。
+- 没有 Windows/Linux/Web profile/其它 DSH 版本。native bridge、SessionProvider、conversation factory、theme tokens 仍是高升级风险点。
+- 若要继续：可考虑拖动/缩放时的性能（每次 pointermove setState）、把 Session/页面区分拖拽手柄的键盘替代、可选择已打开 Session 的拆分菜单等。不要忘记移动导致组件 remount 的边界。

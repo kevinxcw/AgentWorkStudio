@@ -21,7 +21,8 @@
   --aws-warn: var(--dsw-alias-state-warn-primary);
   --aws-error: var(--dsw-alias-state-error-primary);
   --aws-selection: var(--dsw-alias-bg-document-selection, var(--aws-accent-soft));
-  --aws-mono: var(--dsh-font-family-code, "SFMono-Regular", Menlo, Consolas, monospace);
+  --aws-font: var(--dsw-font-family, var(--dsh-font-family-text, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif));
+  --aws-mono: var(--ds-font-family-code, var(--dsh-font-family-code, "SFMono-Regular", Menlo, Consolas, monospace));
   --aws-content-size: var(--dsh-content-font-size, 13px);
   position: relative;
   display: flex;
@@ -35,7 +36,7 @@
   box-sizing: border-box;
   background: var(--aws-bg);
   color: var(--aws-text);
-  font-family: var(--dsh-font-family-text, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-family: var(--aws-font);
   font-size: var(--aws-content-size);
   color-scheme: inherit;
 }
@@ -46,41 +47,31 @@
   box-sizing: border-box;
 }
 
-.aws-root button,
-.aws-root input,
-.aws-root select {
+/*
+ * Keep our own controls ergonomic without overriding DSH's component CSS.
+ * A plain `.aws-root button { font: inherit }` outranks DSH button classes
+ * such as `.trigger { font-size: 13px; line-height: 20px }`, which made the
+ * model picker and other native controls inherit the workbench body font.
+ * `:where()` has zero specificity, so DSH's own rules always win. The same
+ * scoping is used for focus rings, cursor and inline code styling inside the
+ * embedded real views.
+ */
+:where(.aws-root) :where(button, input, select, textarea) {
   font: inherit;
   color: inherit;
 }
 
-.aws-root button {
+:where(.aws-root) :where(button) {
   cursor: pointer;
 }
 
-.aws-root button:disabled {
+:where(.aws-root) :where(button:disabled) {
   cursor: default;
 }
 
-.aws-root button:focus-visible,
-.aws-root input:focus-visible,
-.aws-root select:focus-visible,
-.aws-root [tabindex]:focus-visible {
+:where(.aws-root) :where(button, input, select, textarea, [tabindex]):focus-visible {
   outline: 1.5px solid color-mix(in srgb, var(--aws-accent) 62%, transparent);
   outline-offset: 1px;
-}
-
-.aws-root ::selection {
-  background: var(--aws-selection);
-  color: var(--aws-text);
-}
-
-.aws-root code {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--aws-hover);
-  color: var(--aws-text);
-  font-family: var(--aws-mono);
-  font-size: 0.92em;
 }
 
 .aws-root .spin {
@@ -284,6 +275,13 @@
   color: var(--aws-text);
 }
 
+.aws-root .page-tab-shell.is-drop-pending {
+  border-color: color-mix(in srgb, var(--aws-accent) 72%, transparent);
+  background: var(--aws-accent-soft);
+  color: var(--aws-text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aws-accent) 36%, transparent);
+}
+
 .aws-root .page-tab {
   min-width: 0;
   max-width: 182px;
@@ -406,6 +404,146 @@
   min-height: 0;
   overflow: hidden;
   background: var(--aws-bg);
+}
+
+.aws-root .aws-drag-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 200;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.aws-root .aws-snap-preview {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--aws-accent);
+  border-radius: var(--dsw-radius-lg, 10px);
+  background: color-mix(in srgb, var(--aws-accent) 16%, var(--aws-bg));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--aws-accent) 38%, transparent),
+    0 12px 36px color-mix(in srgb, var(--aws-accent) 18%, transparent);
+}
+
+.aws-root .aws-snap-preview > span {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--aws-accent);
+  color: var(--aws-accent-invert);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.aws-root .aws-drag-ghost {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 292px;
+  height: 32px;
+  padding: 0 10px 0 7px;
+  border: 1px solid var(--aws-border);
+  border-radius: 9px;
+  background: var(--aws-bg-overlay);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--aws-text) 18%, transparent);
+  color: var(--aws-text);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.aws-root .aws-drag-ghost > svg {
+  flex: none;
+  color: var(--aws-muted);
+}
+
+.aws-root .aws-drag-ghost-title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.aws-root .aws-drag-ghost-hint {
+  flex: none;
+  color: var(--aws-text-soft);
+  font-weight: 400;
+}
+
+.aws-root .workspace-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 24px;
+  border: 1px dashed var(--aws-border);
+  border-radius: var(--dsw-radius-lg, 10px);
+  background: color-mix(in srgb, var(--aws-bg-soft) 44%, var(--aws-bg));
+  color: var(--aws-muted);
+  text-align: center;
+}
+
+.aws-root .workspace-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 15px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-text-soft);
+}
+
+.aws-root .workspace-empty h2 {
+  margin: 4px 0 0;
+  color: var(--aws-text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.aws-root .workspace-empty p {
+  max-width: 520px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.75;
+}
+
+.aws-root .workspace-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 6px;
+}
+
+.aws-root .workspace-empty-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 8px;
+  background: var(--aws-bg);
+  color: var(--aws-text-soft);
+  font-size: 12px;
+}
+
+.aws-root .workspace-empty-action:hover {
+  border-color: var(--aws-border);
+  background: var(--aws-hover);
+  color: var(--aws-text);
 }
 
 .aws-root .page-surface {
@@ -535,12 +673,34 @@
   user-select: none;
 }
 
-.aws-root .pane-title {
+.aws-root .pane-drag-handle {
   display: flex;
+  flex: 1;
   align-items: center;
-  gap: 6px;
+  align-self: stretch;
+  gap: 5px;
   min-width: 0;
   color: var(--aws-text-soft);
+  cursor: grab;
+  touch-action: none;
+}
+
+.aws-root .pane-drag-handle:active {
+  cursor: grabbing;
+}
+
+.aws-root .pane-drag-grip {
+  flex: none;
+  margin-left: -4px;
+  color: var(--aws-faint);
+  transition: color 100ms ease;
+}
+
+.aws-root .pane-drag-handle:hover .pane-drag-grip {
+  color: var(--aws-accent);
+}
+
+.aws-root .pane-drag-handle .pane-title-text {
   font-size: 12px;
   font-weight: 550;
 }
@@ -1231,6 +1391,14 @@
 /* Resize cursor is cleared on pointerup by PageSurface. */
 body.is-resizing-split {
   user-select: none;
+}
+
+body.is-moving-window {
+  user-select: none;
+}
+
+body.is-moving-window * {
+  cursor: grabbing !important;
 }
 
 @media (max-width: 1250px) {

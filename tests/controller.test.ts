@@ -100,10 +100,20 @@ describe('WorkbenchController', () => {
     booted.controller.openNativeFromMain('plugins')
     booted.controller.openNativeFromMain('plugins')
     const state = booted.controller.getSnapshot().state!
-    expect(state.pages.filter((page) => page.id !== state.pages[0].id)).toHaveLength(2)
+    expect(state.pages).toHaveLength(1)
     expect(Object.values(state.apps).filter((app) => app.kind === 'session')).toHaveLength(1)
     expect(Object.values(state.apps).filter((app) => app.kind === 'dsh-page')).toHaveLength(1)
-    expect(state.pages[1].name).toBe('Session A')
+    expect(state.pages[0].name).toBe('主页')
+    expect(Object.keys(state.apps).length).toBeGreaterThan(4)
+
+    booted.controller.dispatch({ type: 'addPage' })
+    const blankId = booted.controller.getSnapshot().state!.activePageId
+    booted.controller.openSessionFromMain('session-a')
+    const focused = booted.controller.getSnapshot().state!
+    expect(focused.pages).toHaveLength(2)
+    expect(focused.activePageId).toBe(focused.pages[0].id)
+    expect(focused.pages.find((page) => page.id === blankId)?.layout).toBeNull()
+    expect(Object.values(focused.apps).filter((app) => app.kind === 'session')).toHaveLength(1)
     booted.controller.dispose()
   })
 })

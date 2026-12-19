@@ -1,10 +1,28 @@
-import { useMemo, useSyncExternalStore } from 'react'
-import { LoaderCircle, LogOut, PanelsTopLeft, Plus, RefreshCw, TriangleAlert, X } from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
+import {
+  GripVertical,
+  LoaderCircle,
+  LogOut,
+  PanelsTopLeft,
+  Plus,
+  RefreshCw,
+  TriangleAlert,
+  X,
+} from 'lucide-react'
+import type { SnapZone, WorkPage } from '../../shared/types'
 import { SESSION_SLOT } from '../constants'
 import type { WorkbenchController } from '../workbenchController'
 import { workbenchApi } from '../api'
-import { collectPaneIds } from './state/layout'
-import { isDocumentDirty } from './state/workbench'
+import { collectPaneIds, snapPreviewRect, snapZoneAtPoint, type ViewportRect } from './state/layout'
+import { baseName, isDocumentDirty } from './state/workbench'
 import { WorkbenchContext, type WorkbenchContextValue } from './components/WorkbenchContext'
 import { PageSurface } from './components/PageSurface'
 
@@ -14,17 +32,125 @@ export interface WorkbenchPanelProps {
   dsh: any
 }
 
-function pageLabel(page: { name: string; layout: any }, state: WorkbenchContextValue['state'], sessions: any): string {
-  for (const paneId of collectPaneIds(page.layout)) {
-    const app = state.panes[paneId] ? state.apps[state.panes[paneId].appId] : undefined
-    if (app?.kind === 'session' && app.sessionId) {
-      const summary = sessions?.byId?.[app.sessionId]
-      const title = summary?.displayTitle ?? summary?.title
-      if (typeof title === 'string' && title.trim()) return title.trim()
-    }
-    if (app?.kind === 'dsh-page' && app.title) return app.title
+interface DropTarget {
+  pageId: string
+  /** Null only for a whole-workspace drop into an empty workspace. */
+  paneId: string | null
+  zone: SnapZone
+  preview: ViewportRect
+}
+
+interface WorkspaceDragState {
+  paneId: string
+  x: number
+  y: number
+  drop: DropTarget | null
+  pendingPageId: string | null
+}
+
+interface DropProbe {
+  drop: DropTarget | null
+  pendingPageId: string | null
+}
+
+function noDrop(): DropProbe {
+  return { drop: null, pendingPageId: null }
+}
+
+const SNAP_LABEL: Record<SnapZone, string> = {
+  left: '放入左半区',
+  right: '放入右半区',
+  top: '放入上半区',
+  bottom: '放入下半区',
+  fill: '放入空白工作区',
+}
+
+function workspaceLabel(page: WorkPage): string {
+  return page.name.trim() || '未命名工作区'
+}
+
+function windowTitle(
+  state: WorkbenchContextValue['state'],
+  paneId: string,
+  sessions: any,
+): string {
+  const pane = state.panes[paneId]
+  const app = pane ? state.apps[pane.appId] : undefined
+  if (!app) return '窗口'
+  if (app.kind === 'session') {
+    const summary = sessions?.byId?.[app.sessionId ?? '']
+    const live = summary?.displayTitle ?? summary?.title
+    return typeof live === 'string' && live.trim() ? live.trim() : (app.title ?? 'DSH 会话')
   }
-  return page.name
+  if (app.kind === 'dsh-page') return app.title ?? 'DSH 页面'
+  if (app.kind === 'files') return '文件目录'
+  if (app.kind === 'editor') return app.filePath ? baseName(app.filePath) : '文本编辑器'
+  return 'Ghostty 终端'
+}
+
+/**
+ * Resolve what is under the pointer during a tiling drag. Workspace tabs are
+ * not drop targets: dwelling on one activates that workspace so the following
+ * pointer move can hit one of its real windows. A leaf is hit by its complete
+ * rectangle; its center splits the area into four directional zones.
+ */
+function probeDropTarget(
+  state: WorkbenchContextValue['state'],
+  clientX: number,
+  clientY: number,
+  draggedPaneId: string,
+): DropProbe {
+  const element = document.elementFromPoint(clientX, clientY)
+  if (!element) return noDrop()
+
+  const tab = element.closest<HTMLElement>('[data-workspace-tab-id]')
+  if (tab) {
+    const pageId = tab.dataset.workspaceTabId
+    return pageId && pageId !== state.activePageId ? { drop: null, pendingPageId: pageId } : noDrop()
+  }
+
+  const pageElement = element.closest<HTMLElement>('[data-snap-workspace-id]')
+  const pageId = pageElement?.dataset.snapWorkspaceId
+  const page = pageId ? state.pages.find((candidate) => candidate.id === pageId) : undefined
+  if (!pageElement || !page) return noDrop()
+  if (page.id !== state.activePageId) return noDrop()
+
+  const paneElement = element.closest<HTMLElement>('[data-snap-pane-id]')
+  if (paneElement && pageElement.contains(paneElement)) {
+    const targetPaneId = paneElement.dataset.snapPaneId
+    if (!targetPaneId || targetPaneId === draggedPaneId) return noDrop()
+    const rect = paneElement.getBoundingClientRect()
+    const zone = snapZoneAtPoint(clientX, clientY, rect)
+    return {
+      drop: {
+        pageId: page.id,
+        paneId: targetPaneId,
+        zone,
+        preview: snapPreviewRect(rect, zone),
+      },
+      pendingPageId: null,
+    }
+  }
+
+  if (page.layout === null) {
+    const rect = pageElement.getBoundingClientRect()
+    const inset = 8
+    return {
+      drop: {
+        pageId: page.id,
+        paneId: null,
+        zone: 'fill',
+        preview: {
+          left: rect.left + inset,
+          top: rect.top + inset,
+          width: Math.max(0, rect.width - inset * 2),
+          height: Math.max(0, rect.height - inset * 2),
+        },
+      },
+      pendingPageId: null,
+    }
+  }
+  return noDrop()
 }
 
 function terminalPaneIdsInPage(state: WorkbenchContextValue['state'], pageId: string): string[] {
@@ -51,11 +177,149 @@ function dirtyDocumentNamesInPage(state: WorkbenchContextValue['state'], pageId:
 
 export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [drag, setDrag] = useState<WorkspaceDragState | null>(null)
   const useSessions = dsh?.useSessions
   const useTheme = dsh?.useTheme
   const sessions = typeof useSessions === 'function' ? useSessions((value: any) => value) : undefined
   const theme = typeof useTheme === 'function' ? useTheme((value: any) => value) : undefined
   const state = snapshot.state
+
+  useEffect(
+    () => () => {
+      document.body.classList.remove('is-moving-window')
+    },
+    [],
+  )
+
+  const beginWindowDrag = useCallback(
+    (paneId: string, event: ReactPointerEvent<HTMLElement>) => {
+      if (event.button !== 0 || event.isPrimary === false) return
+      event.preventDefault()
+      const pointerId = event.pointerId
+      const startX = event.clientX
+      const startY = event.clientY
+      let lastX = startX
+      let lastY = startY
+      let started = false
+      let stopped = false
+      let dragState: WorkspaceDragState | null = null
+      let hoverTimer: number | undefined
+      let pendingPageId: string | null = null
+
+      const clearHoverTimer = () => {
+        if (hoverTimer !== undefined) {
+          window.clearTimeout(hoverTimer)
+          hoverTimer = undefined
+        }
+      }
+
+      const cleanup = () => {
+        if (stopped) return
+        stopped = true
+        clearHoverTimer()
+        pendingPageId = null
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', up)
+        window.removeEventListener('pointercancel', cancel)
+        window.removeEventListener('keydown', keyDown, true)
+        window.removeEventListener('blur', cancelFromBlur)
+        document.body.classList.remove('is-moving-window')
+        setDrag(null)
+      }
+
+      const publishAt = (clientX: number, clientY: number) => {
+        if (stopped || !dragState) return
+        const liveState = controller.getSnapshot().state
+        if (!liveState) return cleanup()
+        const result = probeDropTarget(liveState, clientX, clientY, paneId)
+        dragState = {
+          ...dragState,
+          x: clientX,
+          y: clientY,
+          drop: result.drop,
+          pendingPageId: result.pendingPageId,
+        }
+
+        if (result.pendingPageId) {
+          if (pendingPageId !== result.pendingPageId) {
+            clearHoverTimer()
+            const targetPageId = result.pendingPageId
+            pendingPageId = targetPageId
+            hoverTimer = window.setTimeout(() => {
+              hoverTimer = undefined
+              if (stopped || pendingPageId !== targetPageId) return
+              pendingPageId = null
+              const latest = controller.getSnapshot().state
+              if (latest && latest.activePageId !== targetPageId) {
+                controller.dispatch({ type: 'setActivePage', pageId: targetPageId })
+              }
+              if (dragState) dragState = { ...dragState, drop: null, pendingPageId: null }
+              if (dragState) setDrag({ ...dragState })
+              window.requestAnimationFrame(() => {
+                if (!stopped) publishAt(lastX, lastY)
+              })
+            }, 340)
+          }
+        } else {
+          clearHoverTimer()
+          pendingPageId = null
+        }
+        if (dragState) setDrag({ ...dragState })
+      }
+
+      const move = (moveEvent: PointerEvent) => {
+        if (stopped || moveEvent.pointerId !== pointerId) return
+        lastX = moveEvent.clientX
+        lastY = moveEvent.clientY
+        if (!started) {
+          if (Math.hypot(lastX - startX, lastY - startY) < 5) return
+          started = true
+          document.body.classList.add('is-moving-window')
+          dragState = { paneId, x: lastX, y: lastY, drop: null, pendingPageId: null }
+        }
+        moveEvent.preventDefault()
+        publishAt(lastX, lastY)
+      }
+
+      const up = (upEvent: PointerEvent) => {
+        if (upEvent.pointerId !== pointerId) return
+        const target = dragState?.drop ?? null
+        const wasStarted = started
+        cleanup()
+        if (wasStarted && target) {
+          controller.dispatch({
+            type: 'movePane',
+            paneId,
+            targetPageId: target.pageId,
+            targetPaneId: target.paneId,
+            zone: target.zone,
+          })
+        }
+      }
+
+      const cancel = (cancelEvent: PointerEvent) => {
+        if (cancelEvent.pointerId === pointerId) cleanup()
+      }
+
+      const keyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key !== 'Escape' || stopped) return
+        keyEvent.preventDefault()
+        keyEvent.stopPropagation()
+        cleanup()
+      }
+
+      const cancelFromBlur = () => cleanup()
+
+      window.addEventListener('pointermove', move, { passive: false })
+      window.addEventListener('pointerup', up)
+      window.addEventListener('pointercancel', cancel)
+      window.addEventListener('keydown', keyDown, true)
+      window.addEventListener('blur', cancelFromBlur)
+    },
+    [controller],
+  )
+
   const contextValue = useMemo<WorkbenchContextValue | null>(() => {
     if (!state) return null
     const renderSlot = dsh?.renderSlot
@@ -66,12 +330,13 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       sessions,
       theme,
       SessionProvider: dsh?.SessionProvider,
+      beginWindowDrag,
       renderSession:
         typeof renderSlot === 'function'
           ? (owner?: Record<string, unknown>) => renderSlot(SESSION_SLOT, owner ?? {})
           : undefined,
     }
-  }, [controller, dsh, sessions, state, theme])
+  }, [beginWindowDrag, controller, dsh, sessions, state, theme])
 
   if (snapshot.booting) {
     return (
@@ -86,7 +351,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
 
   if (!state || !contextValue) {
     return (
-      <div className="aws-root">
+      <div className="aws-root" ref={rootRef}>
         <div className="plugin-boot plugin-boot-error" role="alert">
           <TriangleAlert size={24} aria-hidden="true" />
           <strong>工作台没有启动成功</strong>
@@ -102,15 +367,15 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const activePage = state.pages.find((page) => page.id === state.activePageId) ?? state.pages[0]
 
   const renamePage = (pageId: string, current: string) => {
-    const next = window.prompt('窗口名称', current)
+    const next = window.prompt('工作区名称', current)
     if (next && next.trim()) controller.dispatch({ type: 'renamePage', pageId, name: next })
   }
 
-  const closeWindow = (pageId: string) => {
+  const closeWorkspace = (pageId: string) => {
     if (state.pages.length <= 1) return
     const dirty = dirtyDocumentNamesInPage(state, pageId)
     if (dirty.length > 0) {
-      const message = `下列文档有未保存的修改：\n${dirty.join('、')}\n关闭窗口会丢弃这些修改。确定关闭吗？`
+      const message = `下列文档有未保存的修改：\n${dirty.join('、')}\n关闭工作区会丢弃这些修改。确定关闭吗？`
       if (!window.confirm(message)) return
     }
     for (const paneId of terminalPaneIdsInPage(state, pageId)) {
@@ -123,33 +388,62 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     ? `保存失败：${snapshot.saveError}`
     : snapshot.saving
       ? '正在保存工作台状态'
-      : '工作台窗口与布局会自动保存'
+      : '工作区与窗口布局会自动保存'
+
+  const rootRect = rootRef.current?.getBoundingClientRect()
+  const previewStyle =
+    drag?.drop && rootRect
+      ? {
+          left: drag.drop.preview.left - rootRect.left,
+          top: drag.drop.preview.top - rootRect.top,
+          width: drag.drop.preview.width,
+          height: drag.drop.preview.height,
+        }
+      : undefined
+  const ghostStyle =
+    drag && rootRect
+      ? {
+          left: Math.max(8, Math.min(drag.x - rootRect.left + 14, rootRect.width - 310)),
+          top: Math.max(8, Math.min(drag.y - rootRect.top + 14, rootRect.height - 48)),
+        }
+      : undefined
+  const pendingPage = drag?.pendingPageId
+    ? state.pages.find((page) => page.id === drag.pendingPageId)
+    : undefined
 
   return (
     <WorkbenchContext.Provider value={contextValue}>
-      <div className="aws-root" data-testid="agent-work-studio-panel" data-workbench-mode="on">
+      <div
+        ref={rootRef}
+        className="aws-root"
+        data-testid="agent-work-studio-panel"
+        data-workbench-mode="on"
+        data-window-dragging={drag ? 'true' : undefined}
+      >
         <div className="home-workspace">
           <header className="home-pagebar workbench-topbar">
             <div className="workbench-brand" title="工作台模式">
               <PanelsTopLeft size={16} aria-hidden="true" />
               <span>工作台</span>
             </div>
-            <nav className="page-tabs" aria-label="工作台窗口" data-testid="page-tabs">
+            <nav className="page-tabs" aria-label="工作区" data-testid="page-tabs">
               {state.pages.map((page) => {
                 const selected = page.id === activePage.id
-                const label = pageLabel(page, state, sessions)
+                const label = workspaceLabel(page)
+                const dropPending = drag?.pendingPageId === page.id
                 return (
                   <div
-                    className={`page-tab-shell ${selected ? 'is-active' : ''}`}
+                    className={`page-tab-shell ${selected ? 'is-active' : ''} ${dropPending ? 'is-drop-pending' : ''}`}
                     data-window-id={page.id}
+                    data-workspace-tab-id={page.id}
                     key={page.id}
                   >
                     <button
                       className="page-tab"
                       type="button"
                       aria-current={selected ? 'page' : undefined}
-                      aria-label={`${label}${selected ? '，当前窗口' : ''}`}
-                      title="单击切换窗口，双击重命名"
+                      aria-label={`${label}${selected ? '，当前工作区' : ''}${dropPending ? '，停留后切换' : ''}`}
+                      title="单击切换工作区，双击重命名"
                       data-testid={`page-tab-${page.id}`}
                       onClick={() => controller.dispatch({ type: 'setActivePage', pageId: page.id })}
                       onDoubleClick={() => renamePage(page.id, page.name)}
@@ -159,11 +453,11 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
                     <button
                       className="page-tab-close"
                       type="button"
-                      aria-label={`关闭窗口：${label}`}
-                      title={state.pages.length <= 1 ? '至少保留一个窗口' : '关闭窗口'}
+                      aria-label={`关闭工作区：${label}`}
+                      title={state.pages.length <= 1 ? '至少保留一个工作区' : '关闭工作区'}
                       disabled={state.pages.length <= 1}
                       data-testid={`close-window-${page.id}`}
-                      onClick={() => closeWindow(page.id)}
+                      onClick={() => closeWorkspace(page.id)}
                     >
                       <X size={12} />
                     </button>
@@ -174,13 +468,13 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
             <button
               className="window-add-button"
               type="button"
-              aria-label="新建窗口"
-              title="新建一个文件窗口"
+              aria-label="新建空白工作区"
+              title="新建空白工作区，随后点击 Session 或插件可直接放入"
               data-testid="add-page-button"
               onClick={() => controller.dispatch({ type: 'addPage' })}
             >
               <Plus size={14} />
-              <span>新窗口</span>
+              <span>新工作区</span>
             </button>
             <span className="topbar-spacer" />
             <span className="home-pagehint" title={state.workspaceRoot}>
@@ -211,6 +505,34 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
             ))}
           </div>
         </div>
+
+        {drag && rootRect && ghostStyle && (
+          <div className="aws-drag-layer" aria-hidden="true">
+            {drag.drop && previewStyle && (
+              <div
+                className={`aws-snap-preview is-${drag.drop.zone}`}
+                data-testid="snap-preview"
+                data-snap-zone={drag.drop.zone}
+                data-drop-page-id={drag.drop.pageId}
+                data-drop-pane-id={drag.drop.paneId ?? ''}
+                style={previewStyle}
+              >
+                <span>{SNAP_LABEL[drag.drop.zone]}</span>
+              </div>
+            )}
+            <div className="aws-drag-ghost" data-testid="window-drag-ghost" style={ghostStyle}>
+              <GripVertical size={13} aria-hidden="true" />
+              <span className="aws-drag-ghost-title">
+                {windowTitle(state, drag.paneId, sessions)}
+              </span>
+              {!drag.drop && (
+                <span className="aws-drag-ghost-hint">
+                  {pendingPage ? `停留切换到“${workspaceLabel(pendingPage)}”` : '拖到目标窗口的一侧'}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </WorkbenchContext.Provider>
   )

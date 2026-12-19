@@ -1,4 +1,4 @@
-import type { LayoutNode, SplitDirection, SplitNode } from '../../../shared/types'
+import type { LayoutNode, SnapZone, SplitDirection, SplitNode } from '../../../shared/types'
 
 export const MIN_RATIO = 0.08
 export const MAX_RATIO = 0.92
@@ -97,4 +97,176 @@ export function splitById(node: LayoutNode, splitId: string): SplitNode | undefi
   if (node.type === 'pane') return undefined
   if (node.id === splitId) return node
   return splitById(node.first, splitId) ?? splitById(node.second, splitId)
+}
+
+/**
+ * Dock a pane at one edge of an existing leaf. The target keeps its identity
+ * and its old subtree (or leaf) is compacted into one half; the incoming pane
+ * fills the other half. `fill` is only meaningful for an empty workspace and
+ * is handled by the reducer, not by this leaf splitter.
+ */
+export function dockPaneNode(
+  node: LayoutNode,
+  targetPaneId: string,
+  zone: Exclude<SnapZone, 'fill'>,
+  incomingPaneId: string,
+  newSplitId: string,
+): LayoutNode | null {
+  if (node.type === 'pane') {
+    if (node.paneId !== targetPaneId) return null
+    const oldLeaf = { ...node }
+    const incoming: LayoutNode = { type: 'pane', paneId: incomingPaneId }
+    const horizontal = zone === 'left' || zone === 'right'
+    return {
+      type: 'split',
+      id: newSplitId,
+      direction: horizontal ? 'row' : 'column',
+      ratio: 0.5,
+      first: zone === 'left' || zone === 'top' ? incoming : oldLeaf,
+      second: zone === 'right' || zone === 'bottom' ? incoming : oldLeaf,
+    }
+  }
+  const first = dockPaneNode(node.first, targetPaneId, zone, incomingPaneId, newSplitId)
+  if (first) return { ...node, first }
+  const second = dockPaneNode(node.second, targetPaneId, zone, incomingPaneId, newSplitId)
+  if (second) return { ...node, second }
+  return null
+}
+
+export interface LayoutRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface PaneRect {
+  paneId: string
+  rect: LayoutRect
+}
+
+/** Normalized geometry of every leaf, used by placement and covered by tests. */
+export function collectPaneRects(
+  node: LayoutNode | null,
+  rect: LayoutRect = { x: 0, y: 0, width: 1, height: 1 },
+): PaneRect[] {
+  if (!node) return []
+  if (node.type === 'pane') return [{ paneId: node.paneId, rect }]
+  const first: LayoutRect =
+    node.direction === 'row'
+      ? { ...rect, width: rect.width * node.ratio }
+      : { ...rect, height: rect.height * node.ratio }
+  const second: LayoutRect =
+    node.direction === 'row'
+      ? {
+          x: rect.x + first.width,
+          y: rect.y,
+          width: rect.width - first.width,
+          height: rect.height,
+        }
+      : {
+          x: rect.x,
+          y: rect.y + first.height,
+          width: rect.width,
+          height: rect.height - first.height,
+        }
+  return [...collectPaneRects(node.first, first), ...collectPaneRects(node.second, second)]
+}
+
+export type InsertionZone = Exclude<SnapZone, 'fill'>
+
+export interface InsertionChoice {
+  targetPaneId: string
+  zone: InsertionZone
+  /** Deterministic quality score. Higher is better. */
+  score: number
+}
+
+/**
+ * Pick a place for a new Session / native page / local window without making
+ * another workspace.
+ *
+ * Every leaf and all four edges are candidates. A candidate's new rectangle is
+ * half of the target rectangle. The score is:
+ *
+ *   area × shape × widthFit² × heightFit²
+ *
+ * - area: the share of the workspace the new window gets (bigger targets win).
+ * - shape: closeness to a comfortable landscape-ish 1.1:1 window, so a wide
+ *   split prefers left/right and a tall split prefers top/bottom.
+ * - fit: severe penalties below 19% width / 27% height, which keeps narrow
+ *   file trees and already-squashed windows out of the way when possible.
+ *
+ * Candidates are visited in leaf order, then right/bottom/left/top; equal
+ * scores therefore keep the conventional trailing edge first. If every
+ * candidate is cramped the best of them is still returned: the caller must
+ * never silently create a workspace just because the current one is busy.
+ */
+export function chooseInsertionSlot(node: LayoutNode): InsertionChoice | null {
+  const leaves = collectPaneRects(node)
+  const zones: InsertionZone[] = ['right', 'bottom', 'left', 'top']
+  const minWidth = 0.19
+  const minHeight = 0.27
+  const idealAspect = 1.1
+  let best: InsertionChoice | null = null
+  for (const { paneId, rect } of leaves) {
+    for (const zone of zones) {
+      const horizontal = zone === 'left' || zone === 'right'
+      const width = horizontal ? rect.width / 2 : rect.width
+      const height = horizontal ? rect.height : rect.height / 2
+      const area = width * height
+      const aspect = width / Math.max(0.0001, height)
+      const shape = Math.exp(-Math.abs(Math.log(aspect / idealAspect)))
+      const widthFit = Math.min(1, width / minWidth)
+      const heightFit = Math.min(1, height / minHeight)
+      const score = area * shape * widthFit ** 2 * heightFit ** 2
+      if (!best || score > best.score + 1e-12) {
+        best = { targetPaneId: paneId, zone, score }
+      }
+    }
+  }
+  return best
+}
+
+export interface ViewportRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/**
+ * Four-way hit testing for a pointer inside a window. The window is split by
+ * its center into four triangular zones: a dominant horizontal offset picks
+ * left/right; otherwise the vertical offset picks top/bottom. The result is
+ * based on the actual pointer position, not on which half a biased rectangle
+ * happens to contain.
+ */
+export function snapZoneAtPoint(
+  clientX: number,
+  clientY: number,
+  rect: ViewportRect,
+): InsertionZone {
+  const dx = clientX - (rect.left + rect.width / 2)
+  const dy = clientY - (rect.top + rect.height / 2)
+  const normalizedX = Math.abs(dx) / Math.max(1, rect.width / 2)
+  const normalizedY = Math.abs(dy) / Math.max(1, rect.height / 2)
+  if (normalizedX >= normalizedY) return dx >= 0 ? 'right' : 'left'
+  return dy >= 0 ? 'bottom' : 'top'
+}
+
+/** The region of the target window that the preview / drop will occupy. */
+export function snapPreviewRect(rect: ViewportRect, zone: InsertionZone): ViewportRect {
+  const halfWidth = rect.width / 2
+  const halfHeight = rect.height / 2
+  switch (zone) {
+    case 'left':
+      return { left: rect.left, top: rect.top, width: halfWidth, height: rect.height }
+    case 'right':
+      return { left: rect.left + halfWidth, top: rect.top, width: halfWidth, height: rect.height }
+    case 'top':
+      return { left: rect.left, top: rect.top, width: rect.width, height: halfHeight }
+    case 'bottom':
+      return { left: rect.left, top: rect.top + halfHeight, width: rect.width, height: halfHeight }
+  }
 }

@@ -1,4 +1,4 @@
-import { createContext, useContext, type Dispatch } from 'react'
+import { createContext, useContext, type Dispatch, type PointerEvent as ReactPointerEvent } from 'react'
 import type { WorkbenchAction } from '../state/workbench'
 import type { WorkbenchState } from '../../../shared/types'
 import type { WorkbenchController } from '../../workbenchController'
@@ -15,6 +15,8 @@ export interface WorkbenchContextValue {
   sessions?: any
   /** Opaque DSH theme snapshot; its identity changes when tokens/scheme change. */
   theme?: unknown
+  /** Begin a pointer-driven tiling drag from a window title bar. */
+  beginWindowDrag: (paneId: string, event: ReactPointerEvent<HTMLElement>) => void
 }
 
 export const WorkbenchContext = createContext<WorkbenchContextValue | null>(null)

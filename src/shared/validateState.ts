@@ -1,5 +1,5 @@
 import {
-  LEGACY_SCHEMA_VERSION,
+  LEGACY_SCHEMA_VERSIONS,
   SCHEMA_VERSION,
   type AppKind,
   type PersistedWorkbenchState,
@@ -37,7 +37,7 @@ function isApp(value: unknown): boolean {
 }
 
 /** The schema-independent shape shared by the current and legacy workbench states. */
-function hasCanvasShape(value: Record<string, unknown>): boolean {
+function hasCanvasShape(value: Record<string, unknown>, allowEmptyLayouts: boolean): boolean {
   if (typeof value.workspaceRoot !== 'string' || !Array.isArray(value.pages) || value.pages.length === 0) {
     return false
   }
@@ -49,7 +49,7 @@ function hasCanvasShape(value: Record<string, unknown>): boolean {
         isRecord(page) &&
         typeof page.id === 'string' &&
         typeof page.name === 'string' &&
-        isLayoutNode(page.layout),
+        page.layout === null ? allowEmptyLayouts : isLayoutNode(page.layout),
     )
   ) {
     return false
@@ -66,22 +66,25 @@ export function isValidPersistedState(value: unknown): value is PersistedWorkben
     isRecord(value) &&
     value.schemaVersion === SCHEMA_VERSION &&
     typeof value.modeEnabled === 'boolean' &&
-    hasCanvasShape(value)
+    hasCanvasShape(value, true)
   )
 }
 
 /**
- * The 0.2.0 state had file/editor/terminal pages only. It is a valid base for
- * the 0.3.0 window model, with workbench mode initially off.
+ * Schema 1 (0.2.0) had file/editor/terminal pages only and no mode. Schema 2
+ * (0.3.0) added the global mode and DSH-backed windows. Schema 3 adds empty
+ * workspaces and tiled multi-window arrangements without changing any of the
+ * existing pane/app data, so both earlier shapes migrate losslessly.
  */
 export function migratePersistedState(value: unknown): PersistedWorkbenchState | null {
   if (isValidPersistedState(value)) return value
-  if (
-    !isRecord(value) ||
-    value.schemaVersion !== LEGACY_SCHEMA_VERSION ||
-    !hasCanvasShape(value)
-  ) {
-    return null
+  if (!isRecord(value) || !LEGACY_SCHEMA_VERSIONS.includes(value.schemaVersion as 1 | 2)) return null
+  if (!hasCanvasShape(value, false)) return null
+  if (value.schemaVersion === 2 && typeof value.modeEnabled !== 'boolean') return null
+  const modeEnabled = value.schemaVersion === 2 ? value.modeEnabled === true : false
+  return {
+    ...(value as unknown as PersistedWorkbenchState),
+    schemaVersion: SCHEMA_VERSION,
+    modeEnabled,
   }
-  return { ...(value as unknown as PersistedWorkbenchState), schemaVersion: SCHEMA_VERSION, modeEnabled: false }
 }

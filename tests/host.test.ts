@@ -37,7 +37,7 @@ describe('StateStore', () => {
     expect(await store.load()).toBeNull()
   })
 
-  it('loads the previous schema once as a mode-off schema 2 canvas', async () => {
+  it('loads legacy schema 1 and schema 2 canvases as current mode-aware state', async () => {
     const dir = await tempDir()
     const store = new StateStore(dir)
     const current = toPersistedState(createInitialState(dir))
@@ -45,8 +45,12 @@ describe('StateStore', () => {
     delete legacy.modeEnabled
     await fs.writeFile(store.file, JSON.stringify(legacy), 'utf8')
     const loaded = await store.load()
-    expect(loaded).toMatchObject({ schemaVersion: 2, modeEnabled: false })
+    expect(loaded).toMatchObject({ schemaVersion: 3, modeEnabled: false })
     expect(loaded?.pages).toEqual(current.pages)
+
+    const v2 = { ...current, schemaVersion: 2, modeEnabled: true }
+    await fs.writeFile(store.file, JSON.stringify(v2), 'utf8')
+    expect(await store.load()).toMatchObject({ schemaVersion: 3, modeEnabled: true })
   })
 })
 

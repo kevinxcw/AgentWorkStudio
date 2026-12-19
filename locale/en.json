@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Work Studio",
-    "description": "Turns DSH's main area into a themed workbench: open real session and plugin windows alongside a home file tree, text editor, terminal, and split panes."
+    "description": "Turns DSH's main area into a tiled workbench: real session and plugin windows auto-place into the active workspace and snap across workspaces in four directions, alongside files, editing and terminals in the DSH theme."
   }
 }

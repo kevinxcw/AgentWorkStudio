@@ -1,10 +1,12 @@
-export const SCHEMA_VERSION = 2
-export const LEGACY_SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 3
+export const LEGACY_SCHEMA_VERSIONS = [1, 2] as const
 
 export type LocalAppKind = 'files' | 'editor' | 'terminal'
 /** Session and native DSH-page windows are composed by the Client half. */
 export type AppKind = LocalAppKind | 'session' | 'dsh-page'
 export type SplitDirection = 'row' | 'column'
+/** Four edge snap zones supported by window dragging, plus a whole-workspace drop. */
+export type SnapZone = 'left' | 'right' | 'top' | 'bottom' | 'fill'
 
 export interface Pane {
   id: string
@@ -31,7 +33,11 @@ export type LayoutNode = PaneLeaf | SplitNode
 export interface WorkPage {
   id: string
   name: string
-  layout: LayoutNode
+  /**
+   * A workspace can be an empty canvas: windows are inserted by clicking a
+   * Session/plugin or by dragging an existing window here.
+   */
+  layout: LayoutNode | null
 }
 
 export interface AppInstance {
