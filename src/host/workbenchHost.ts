@@ -2,6 +2,7 @@ import { resolve, join } from 'node:path'
 import { homedir } from 'node:os'
 import { StateStore } from './stateStore.js'
 import { WorkbenchFiles } from './files.js'
+import { WorkbenchDocuments, type WorkbenchDocumentsOptions } from './documents.js'
 import { TerminalManager, type TerminalManagerOptions } from './terminals.js'
 import type { WorkbenchBootstrap } from '../shared/types.js'
 
@@ -10,6 +11,7 @@ export interface WorkbenchHostOptions {
   home?: string
   stateDir: string
   terminal?: Omit<TerminalManagerOptions, 'cwd'> & { cwd?: string }
+  documents?: WorkbenchDocumentsOptions
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -36,6 +38,7 @@ export class WorkbenchHost {
   readonly home: string
   readonly stateDir: string
   readonly files: WorkbenchFiles
+  readonly documents: WorkbenchDocuments
   readonly store: StateStore
   readonly terminals: TerminalManager
 
@@ -44,6 +47,7 @@ export class WorkbenchHost {
     this.home = resolve(options.home ?? process.env.HOME ?? homedir())
     this.stateDir = resolve(options.stateDir)
     this.files = new WorkbenchFiles(this.root, this.home)
+    this.documents = new WorkbenchDocuments(this.files, options.documents)
     this.store = new StateStore(this.stateDir)
     this.terminals = new TerminalManager({
       ...options.terminal,
@@ -72,6 +76,11 @@ export class WorkbenchHost {
         return this.files.readFile(body.path)
       case 'fs/read-image':
         return this.files.readImage(body.path)
+      case 'fs/read-document':
+        return this.documents.read(body.path)
+      case 'fs/open-external':
+        await this.documents.openWithDefault(body.path)
+        return { opened: true }
       case 'fs/write-file':
         return this.files.writeFile(body.path, body.content)
       case 'fs/stat':

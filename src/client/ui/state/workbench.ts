@@ -14,7 +14,13 @@ import {
   type WorkbenchState,
   type WindowPlacement,
 } from '../../../shared/types'
-import { isImagePath } from '../../../shared/fileKinds'
+import {
+  DEFAULT_EDITOR_SETTINGS,
+  editorSettingsEqual,
+  isValidEditorSettings,
+  type EditorSettings,
+} from '../../../shared/editorSettings'
+import { isImagePath, isReadonlyDocumentPath } from '../../../shared/fileKinds'
 import { parentDirectory } from '../../../shared/paths'
 import { newId } from './ids'
 import {
@@ -89,6 +95,7 @@ export function createInitialState(workspaceRoot: string): WorkbenchState {
     activePageId: pages[0].id,
     ...store,
     documents: {},
+    editorSettings: { ...DEFAULT_EDITOR_SETTINGS },
     expandedPaneId: null,
     focusedPaneId: null,
     terminalCwds: {},
@@ -121,7 +128,7 @@ export function paneDirectory(
   const absolute = (value: unknown): string | undefined =>
     typeof value === 'string' && value.startsWith('/') ? value : undefined
   if (app.kind === 'files') return absolute(app.fileRoot) ?? absolute(state.workspaceRoot)
-  if (app.kind === 'editor' || app.kind === 'image') {
+  if (app.kind === 'editor' || app.kind === 'image' || app.kind === 'document') {
     return absolute(app.directory)
       ?? (app.filePath ? absolute(parentDirectory(app.filePath)) : undefined)
       ?? absolute(state.workspaceRoot)
@@ -185,6 +192,8 @@ export type WorkbenchAction =
   | { type: 'setFilesRoot'; paneId: string; root: string }
   | { type: 'setFilesShowHidden'; paneId: string; showHidden: boolean }
   | { type: 'setMarkdownViewMode'; paneId: string; mode: MarkdownViewMode }
+  | { type: 'setEditorSettings'; settings: EditorSettings }
+  | { type: 'resetEditorSettings' }
   | { type: 'setTerminalCwd'; paneId: string; cwd: string }
   | { type: 'toggleExpand'; paneId: string }
   | { type: 'collapseExpanded' }
@@ -199,6 +208,7 @@ export type WorkbenchAction =
   | { type: 'openFile'; paneId: string; path: string }
   | { type: 'openFileSmart'; fromPaneId: string; path: string }
   | { type: 'openImage'; paneId: string; path: string }
+  | { type: 'openDocument'; paneId: string; path: string }
   | { type: 'docLoaded'; path: string; content: string }
   | { type: 'docLoadError'; path: string; error: string }
   | { type: 'docRetry'; path: string }
@@ -284,6 +294,14 @@ function appFromSpec(spec: NewWindowSpec): AppInstance {
       filePath: spec.filePath,
     }
   }
+  if (spec.kind === 'document') {
+    return {
+      id,
+      kind: 'document',
+      directory: spec.directory,
+      filePath: spec.filePath,
+    }
+  }
   if (spec.kind === 'terminal') return { id, kind: 'terminal', directory: spec.directory }
   if (spec.kind === 'session') {
     return {
@@ -304,6 +322,9 @@ function appSpecIsWellFormed(spec: NewWindowSpec): boolean {
       && (spec.filePath === undefined || isAbsoluteFileSystemPath(spec.filePath))
   }
   if (spec.kind === 'image') {
+    return isAbsoluteFileSystemPath(spec.directory) && isAbsoluteFileSystemPath(spec.filePath)
+  }
+  if (spec.kind === 'document') {
     return isAbsoluteFileSystemPath(spec.directory) && isAbsoluteFileSystemPath(spec.filePath)
   }
   if (spec.kind === 'terminal') return isAbsoluteFileSystemPath(spec.directory)
@@ -589,6 +610,17 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       }
     }
 
+    case 'setEditorSettings': {
+      if (!isValidEditorSettings(action.settings)) return state
+      if (editorSettingsEqual(state.editorSettings, action.settings)) return state
+      return { ...state, editorSettings: { ...action.settings } }
+    }
+
+    case 'resetEditorSettings': {
+      if (editorSettingsEqual(state.editorSettings, DEFAULT_EDITOR_SETTINGS)) return state
+      return { ...state, editorSettings: { ...DEFAULT_EDITOR_SETTINGS } }
+    }
+
     case 'setTerminalCwd': {
       if (!action.cwd.startsWith('/') || action.cwd.includes('\0')) return state
       const pane = state.panes[action.paneId]
@@ -716,13 +748,14 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
     case 'openFileSmart': {
       const page = pageContainingPane(state, action.fromPaneId)
       if (!page || !page.layout) return state
-      if (isImagePath(action.path)) {
+      if (isImagePath(action.path) || isReadonlyDocumentPath(action.path)) {
+        const targetKind = isImagePath(action.path) ? 'image' : 'document'
         const target = collectPaneIds(page.layout)
           .map((paneId) => ({ paneId, pane: state.panes[paneId] }))
-          .find(({ pane }) => pane && state.apps[pane.appId]?.kind === 'image')
+          .find(({ pane }) => pane && state.apps[pane.appId]?.kind === targetKind)
         if (target) {
           const opened = workbenchReducer(state, {
-            type: 'openImage',
+            type: targetKind === 'image' ? 'openImage' : 'openDocument',
             paneId: target.paneId,
             path: action.path,
           })
@@ -736,7 +769,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         const paneId = newId('pane')
         const app: AppInstance = {
           id: appId,
-          kind: 'image',
+          kind: targetKind,
           filePath: action.path,
           directory: parentDirectory(action.path),
         }
@@ -788,6 +821,24 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       const pane = state.panes[action.paneId]
       const app = pane ? state.apps[pane.appId] : undefined
       if (!app || app.kind !== 'image') return state
+      const directory = parentDirectory(action.path)
+      if (app.filePath === action.path && app.directory === directory) return state
+      return {
+        ...state,
+        apps: {
+          ...state.apps,
+          [app.id]: { ...app, filePath: action.path, directory },
+        },
+        focusedPaneId: action.paneId,
+      }
+    }
+
+    case 'openDocument': {
+      if (!action.path.startsWith('/') || action.path.includes('\0')) return state
+      if (!isReadonlyDocumentPath(action.path)) return state
+      const pane = state.panes[action.paneId]
+      const app = pane ? state.apps[pane.appId] : undefined
+      if (!app || app.kind !== 'document') return state
       const directory = parentDirectory(action.path)
       if (app.filePath === action.path && app.directory === directory) return state
       return {

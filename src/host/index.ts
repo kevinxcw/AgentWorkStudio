@@ -5,6 +5,7 @@ export const name = 'agent-work-studio'
 export const inject = ['webServer']
 
 const API_PREFIX = '/agent-work-studio/api'
+const ASSET_PREFIX = '/agent-work-studio/assets'
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024
 const HEADER = 'x-agent-work-studio'
 
@@ -94,6 +95,42 @@ function createRoute(host: WorkbenchHost): WebRoute {
   }
 }
 
+function createAssetRoute(host: WorkbenchHost): WebRoute {
+  return {
+    kind: 'prefix',
+    path: ASSET_PREFIX,
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      if (peer?.principal?.kind !== 'owner') {
+        sendJson(res, 403, { ok: false, error: '只有本机所有者可以访问工作台资源。' })
+        return
+      }
+      if (req.method !== 'GET') {
+        sendJson(res, 405, { ok: false, error: '资源接口只支持 GET 请求。' })
+        return
+      }
+      try {
+        const pathname = new URL(req.url ?? '/', 'http://dsh.invalid').pathname
+        if (!pathname.startsWith(`${ASSET_PREFIX}/`)) {
+          sendJson(res, 404, { ok: false, error: '未知资源。' })
+          return
+        }
+        const relative = decodeURIComponent(pathname.slice(ASSET_PREFIX.length + 1))
+        const asset = await host.documents.readPdfAsset(relative)
+        res.writeHead(200, {
+          'content-type': asset.contentType,
+          'content-length': asset.data.length,
+          'cache-control': 'private, max-age=3600',
+          'x-content-type-options': 'nosniff',
+        })
+        res.end(asset.data)
+      } catch {
+        sendJson(res, 404, { ok: false, error: 'PDF 资源不存在或不可读。' })
+      }
+    },
+  }
+}
+
 /**
  * DSH Host entry: registers one same-origin, authenticated API route and owns
  * the terminal processes until the plugin is unloaded.
@@ -102,7 +139,9 @@ export function apply(ctx: HostContext): void {
   const host = new WorkbenchHost(hostDefaultsFromEnvironment())
   ctx.effect(() => {
     const disposeRoute = ctx.webServer.register(createRoute(host))
+    const disposeAssetRoute = ctx.webServer.register(createAssetRoute(host))
     return () => {
+      disposeAssetRoute()
       disposeRoute()
       host.dispose()
     }

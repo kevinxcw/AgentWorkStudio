@@ -53,7 +53,16 @@ describe('user-level Workbench canvas', () => {
     expect(state.workspaceRoot).toBe('/Users/example')
     expect(state.pages.map((page) => page.name)).toEqual(['主页'])
     expect(state.expandedPaneId).toBeNull()
-    expect(state.schemaVersion).toBe(5)
+    expect(state.schemaVersion).toBe(6)
+    expect(state.editorSettings).toEqual({
+      fontFamily: 'system',
+      fontSize: 14,
+      lineHeight: 1.75,
+      codeFontFamily: 'system',
+      tabSize: 2,
+      wordWrap: true,
+      lineNumbers: false,
+    })
     expect(state.modeEnabled).toBe(false)
     expect(state.focusedPaneId).toBeNull()
     expect(state.terminalCwds).toEqual({})
@@ -810,7 +819,8 @@ describe('persistence contract', () => {
     legacy.documents = { 'notes/draft.md': { ...legacyDocument, path: 'notes/draft.md' } }
 
     const migrated = migratePersistedState(legacy)!
-    expect(migrated.schemaVersion).toBe(5)
+    expect(migrated.schemaVersion).toBe(6)
+    expect(migrated.editorSettings).toEqual(toPersistedState(createInitialState('/tmp/home')).editorSettings)
     expect(migrated.apps[editorAppId]).toMatchObject({
       kind: 'editor',
       filePath: absolute,
@@ -836,24 +846,24 @@ describe('persistence contract', () => {
     const current = toPersistedState(createInitialState('/tmp/home'))
     const v2: Record<string, unknown> = { ...current, schemaVersion: 2 }
     const migrated2 = migratePersistedState(v2)
-    expect(migrated2).toMatchObject({ schemaVersion: 5, modeEnabled: false })
+    expect(migrated2).toMatchObject({ schemaVersion: 6, modeEnabled: false })
     expect(migrated2?.pages).toEqual(current.pages)
     expect(migrated2?.documents).toEqual(current.documents)
 
     const v2on: Record<string, unknown> = { ...v2, modeEnabled: true }
-    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 5, modeEnabled: true })
+    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 6, modeEnabled: true })
 
     const v1: Record<string, unknown> = { ...current, schemaVersion: 1 }
     delete v1.modeEnabled
     const migrated1 = migratePersistedState(v1)
-    expect(migrated1).toMatchObject({ schemaVersion: 5, modeEnabled: false })
+    expect(migrated1).toMatchObject({ schemaVersion: 6, modeEnabled: false })
     expect(migrated1?.pages).toEqual(current.pages)
 
     const v3 = { ...current, schemaVersion: 3 }
-    expect(migratePersistedState(v3)).toMatchObject({ schemaVersion: 5 })
+    expect(migratePersistedState(v3)).toMatchObject({ schemaVersion: 6 })
 
     const v4 = { ...current, schemaVersion: 4 }
-    expect(migratePersistedState(v4)).toMatchObject({ schemaVersion: 5 })
+    expect(migratePersistedState(v4)).toMatchObject({ schemaVersion: 6 })
 
     expect(migratePersistedState({ ...v2, workspaceRoot: 42 })).toBeNull()
     expect(migratePersistedState({ ...v2, apps: { broken: { kind: 'session' } } })).toBeNull()
@@ -983,5 +993,102 @@ describe('file-type windows and Markdown view modes', () => {
     const malformed: Record<string, any> = JSON.parse(JSON.stringify(snapshot))
     malformed.apps[firstAppId].markdownViewMode = 'split-preview'
     expect(isValidPersistedState(malformed)).toBe(false)
+  })
+
+  it('opens PDF/Office documents in a read-only window while CSV stays editable', () => {
+    let state = createInitialState(HOME)
+    const files = findPane(state, 'files')
+    const editor = findPane(state, 'editor')
+    state = workbenchReducer(state, {
+      type: 'openFileSmart',
+      fromPaneId: files,
+      path: at('docs/report.pdf'),
+    })
+    const documentPane = state.focusedPaneId!
+    expect(state.apps[state.panes[documentPane].appId]).toMatchObject({
+      kind: 'document',
+      filePath: at('docs/report.pdf'),
+      directory: at('docs'),
+    })
+    expect(state.documents[at('docs/report.pdf')]).toBeUndefined()
+    expect(automaticPaneTitle(state, documentPane)).toBe('report.pdf')
+    expect(paneDirectory(state, documentPane)).toBe(at('docs'))
+    expect(isValidPersistedState(toPersistedState(state))).toBe(true)
+
+    state = workbenchReducer(state, {
+      type: 'openFileSmart',
+      fromPaneId: files,
+      path: at('docs/slides.pptx'),
+    })
+    expect(state.focusedPaneId).toBe(documentPane)
+    expect(state.apps[state.panes[documentPane].appId].filePath).toBe(at('docs/slides.pptx'))
+    expect(Object.values(state.apps).filter((app) => app.kind === 'document')).toHaveLength(1)
+
+    const csv = at('docs/data.csv')
+    state = workbenchReducer(state, { type: 'openFileSmart', fromPaneId: files, path: csv })
+    expect(state.focusedPaneId).toBe(editor)
+    expect(state.documents[csv].status).toBe('loading')
+    expect(Object.values(state.apps).filter((app) => app.kind === 'document')).toHaveLength(1)
+    expect(workbenchReducer(state, {
+      type: 'openDocument',
+      paneId: documentPane,
+      path: csv,
+    })).toBe(state)
+  })
+
+  it('shares validated editor settings globally without touching documents or window modes', () => {
+    let state = createInitialState(HOME)
+    const first = findPane(state, 'editor')
+    const source = at('notes/shared.md')
+    state = workbenchReducer(state, { type: 'openFile', paneId: first, path: source })
+    state = workbenchReducer(state, { type: 'docLoaded', path: source, content: '# shared\n' })
+    state = workbenchReducer(state, { type: 'setMarkdownViewMode', paneId: first, mode: 'read' })
+    const documentsBefore = state.documents
+    const settings = {
+      ...state.editorSettings,
+      fontFamily: 'serif' as const,
+      fontSize: 18,
+      lineHeight: 1.9,
+      tabSize: 4,
+      wordWrap: false,
+      lineNumbers: true,
+    }
+    state = workbenchReducer(state, { type: 'setEditorSettings', settings })
+    expect(state.editorSettings).toEqual(settings)
+    expect(state.documents).toBe(documentsBefore)
+    expect(state.apps[state.panes[first].appId].markdownViewMode).toBe('read')
+    expect(state.apps[state.panes[first].appId].filePath).toBe(source)
+
+    const invalid = workbenchReducer(state, {
+      type: 'setEditorSettings',
+      settings: { ...settings, fontSize: 100 },
+    })
+    expect(invalid).toBe(state)
+    state = workbenchReducer(state, { type: 'setEditorSettings', settings: { ...settings, fontSize: 100 } })
+    expect(state.editorSettings.fontSize).toBe(18)
+
+    const restored = fromPersistedState(toPersistedState(state))
+    expect(restored.editorSettings).toEqual(settings)
+    expect(restored.documents[source].content).toBe('# shared\n')
+    state = workbenchReducer(restored, { type: 'resetEditorSettings' })
+    expect(state.editorSettings).toEqual(createInitialState(HOME).editorSettings)
+  })
+
+  it('adds default editor settings when migrating a schema 5 snapshot', () => {
+    const current = toPersistedState(createInitialState(HOME))
+    const legacy: Record<string, any> = JSON.parse(JSON.stringify(current))
+    legacy.schemaVersion = 5
+    delete legacy.editorSettings
+    const migrated = migratePersistedState(legacy)
+    expect(migrated?.schemaVersion).toBe(6)
+    expect(migrated?.editorSettings).toEqual(current.editorSettings)
+    expect(migrated?.pages).toEqual(current.pages)
+    expect(migrated?.apps).toEqual(current.apps)
+
+    const missingSettings = { ...current } as Record<string, any>
+    delete missingSettings.editorSettings
+    expect(isValidPersistedState(missingSettings)).toBe(false)
+    const invalidSettings = { ...current, editorSettings: { ...current.editorSettings, lineHeight: 0.2 } }
+    expect(isValidPersistedState(invalidSettings)).toBe(false)
   })
 })

@@ -6,6 +6,7 @@ import {
   resolveLocalMarkdownPath,
   resolveMarkdownLink,
 } from '../src/client/markdown/engine'
+import { findMathRanges } from '../src/client/markdown/mathRanges'
 
 describe('Markdown renderer', () => {
   it('renders common Markdown plus tables, task lists and strikethrough', () => {
@@ -93,5 +94,62 @@ describe('Markdown block preview geometry and links', () => {
       href: 'https://example.com/docs',
     })
     expect(resolveMarkdownLink('#heading', doc, '/Users/me')).toBeNull()
+  })
+})
+
+describe('LaTeX math', () => {
+  it('renders inline and display math to offline MathJax SVG', () => {
+    const html = renderMarkdown(
+      '行内 $a^2 + b^2 = c^2$ 文本。\n\n$$\n\\frac{a}{b}\n$$\n\n单个 $$x^2$$ 段落。\n',
+    )
+    expect(html).toContain('class="md-math md-math-inline"')
+    expect(html).toContain('class="md-math-block"')
+    expect(html).toContain('<mjx-container')
+    expect(html).toContain('<svg')
+    expect(html).toContain('data-mml-node="mfrac"')
+    expect(html).not.toContain('md-math-error')
+  })
+
+  it('does not treat code spans, fenced code or escaped dollars as math', () => {
+    const html = renderMarkdown(
+      '`$inline$`\n\n```tex\n$fenced$\n$$\nblock\n$$\n```\n\n价格是 \\$5，不是公式。\n',
+    )
+    expect(html).not.toContain('class="md-math')
+    expect(html).toContain('<code>$inline$</code>')
+    expect(html).toContain('<code class="language-tex">')
+    expect(html).toContain('价格是 $5，不是公式。')
+  })
+
+  it('reports invalid TeX as inline error markup without throwing', () => {
+    const html = renderMarkdown('$\\frac{1}{$\n')
+    expect(html).toContain('class="md-math-error"')
+    expect(html).toContain('md-math-error') // Error details are available via the title.
+    expect(html).not.toContain('<mjx-container')
+  })
+
+  it('filters script URLs and passed-through HTML in formulas', () => {
+    const html = renderMarkdown(
+      '$\\href{javascript:alert(1)}{click}$\n\n$\\htmlClass{owned}{x}$\n\n$\\text{<img src=x onerror=alert(1)>}$\n',
+    )
+    expect(html).not.toContain('href="javascript:')
+    expect(html).not.toContain('<img')
+    expect(html).not.toContain('onerror=')
+  })
+
+  it('finds inline/display ranges with exact TeX boundaries and ignores escaped dollars', () => {
+    const source = 'a $x+y$ b\n\n$$\n\\frac{1}{2}\n$$\n\n\\$5 and $z$'
+    const ranges = findMathRanges(source)
+    expect(ranges.map((range) => source.slice(range.from, range.to))).toEqual([
+      '$x+y$',
+      '$$\n\\frac{1}{2}\n$$',
+      '$z$',
+    ])
+    for (const range of ranges) {
+      expect(source.slice(range.contentFrom, range.contentTo).trim()).not.toBe('')
+    }
+    expect(ranges[0]).toMatchObject({ display: false, block: false })
+    expect(ranges[1]).toMatchObject({ display: true, block: true })
+    expect(findMathRanges('$x$', [{ from: 0, to: 3 }])).toEqual([])
+    expect(findMathRanges('$a$ and `$b$`', [{ from: 8, to: 12 }])).toHaveLength(1)
   })
 })

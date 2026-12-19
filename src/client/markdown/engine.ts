@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it'
 import { parentDirectory, resolveUserPath } from '../../shared/paths'
+import { escapeHtml, renderMath } from './math'
 
 /**
  * One renderer is shared by reading mode and inactive live-preview blocks.
@@ -13,6 +14,157 @@ const markdown = new MarkdownIt({
   breaks: false,
   typographer: false,
 })
+
+function mathMarkup(tex: string, display: boolean): string {
+  const result = renderMath(tex.trim(), display)
+  if (result.error) {
+    const delimiters = display ? '$$' : '$'
+    return `<span class="md-math-error" role="math" title="${escapeHtml(result.error)}">${
+      escapeHtml(`${delimiters}${tex}${delimiters}`)
+    }</span>`
+  }
+  return `<span class="md-math ${display ? 'md-math-display' : 'md-math-inline'}" role="math">${result.html}</span>`
+}
+
+function mathBlockRule(
+  state: {
+    src: string
+    bMarks: number[]
+    tShift: number[]
+    eMarks: number[]
+    sCount: number[]
+    blkIndent: number
+    line: number
+    push: (type: string, tag: string, nesting: number) => {
+      block: boolean
+      content: string
+      markup: string
+      map: [number, number]
+    }
+  },
+  startLine: number,
+  endLine: number,
+  silent: boolean,
+): boolean {
+  if (state.sCount[startLine] - state.blkIndent >= 4) return false
+  const opening = state.bMarks[startLine] + state.tShift[startLine]
+  if (!state.src.startsWith('$$', opening)) return false
+  const contentStart = opening + 2
+  let line = startLine
+  let lineStart = contentStart
+  let lineEnd = state.eMarks[startLine]
+  let closeLine = -1
+  let contentEnd = -1
+  while (line < endLine) {
+    const haystack = state.src.slice(lineStart, lineEnd)
+    let index = -1
+    for (let searchFrom = 0; searchFrom < haystack.length;) {
+      const candidate = haystack.indexOf('$$', searchFrom)
+      if (candidate < 0) break
+      const absolute = lineStart + candidate
+      let slashes = 0
+      for (let cursor = absolute - 1; cursor >= lineStart && state.src[cursor] === '\\'; cursor--) {
+        slashes++
+      }
+      if (slashes % 2 === 0) {
+        index = candidate
+        break
+      }
+      searchFrom = candidate + 2
+    }
+    if (index >= 0) {
+      const absolute = lineStart + index
+      if (state.src.slice(absolute + 2, lineEnd).trim() !== '') return false
+      closeLine = line
+      contentEnd = absolute
+      break
+    }
+    line++
+    if (line < endLine) {
+      lineStart = state.bMarks[line] + state.tShift[line]
+      lineEnd = state.eMarks[line]
+    }
+  }
+  if (closeLine < 0 || contentEnd <= contentStart) return false
+  if (silent) return true
+  const content = state.src.slice(contentStart, contentEnd).trim()
+  if (!content) return false
+  const token = state.push('math_block', 'math', 0)
+  token.block = true
+  token.content = content
+  token.markup = '$$'
+  token.map = [startLine, closeLine + 1]
+  state.line = closeLine + 1
+  return true
+}
+
+function mathInlineRule(
+  state: {
+    src: string
+    pos: number
+    posMax: number
+    push: (type: string, tag: string, nesting: number) => {
+      content: string
+      markup: string
+      meta: { display: boolean; source: string }
+    }
+  },
+  silent: boolean,
+): boolean {
+  const start = state.pos
+  if (state.src[start] !== '$') return false
+  const display = state.src[start + 1] === '$'
+  const delimiter = display ? '$$' : '$'
+  if (!display) {
+    if (start + 1 >= state.posMax || /\s/.test(state.src[start + 1])) return false
+  }
+  let cursor = start + delimiter.length
+  while (cursor < state.posMax) {
+    const character = state.src[cursor]
+    if (character === '\\') {
+      cursor += 2
+      continue
+    }
+    if (!display && character === '\n') return false
+    if (state.src.startsWith(delimiter, cursor)) {
+      if (!display && (cursor === start + 1 || /\s/.test(state.src[cursor - 1]))) {
+        cursor += 1
+        continue
+      }
+      const source = state.src.slice(start, cursor + delimiter.length)
+      const content = state.src.slice(start + delimiter.length, cursor)
+      if (!content.trim()) {
+        cursor += delimiter.length
+        continue
+      }
+      if (!silent) {
+        const token = state.push(display ? 'math_inline_display' : 'math_inline', 'math', 0)
+        token.content = content
+        token.markup = delimiter
+        token.meta = { display, source }
+      }
+      state.pos = cursor + delimiter.length
+      return true
+    }
+    cursor++
+  }
+  return false
+}
+
+function applyMathPlugin(instance: MarkdownIt): void {
+  instance.block.ruler.before('fence', 'aws_math_block', mathBlockRule as never)
+  instance.inline.ruler.after('backticks', 'aws_math_inline', mathInlineRule as never)
+  instance.renderer.rules.math_block = (tokens, index) => {
+    const token = tokens[index]
+    return `<div class="md-math-block">${mathMarkup(token.content, true)}</div>\n`
+  }
+  instance.renderer.rules.math_inline = (tokens, index) =>
+    mathMarkup(tokens[index].content, false)
+  instance.renderer.rules.math_inline_display = (tokens, index) =>
+    `<span class="md-math-inline-display">${mathMarkup(tokens[index].content, true)}</span>`
+}
+
+applyMathPlugin(markdown)
 
 markdown.core.ruler.after('inline', 'aws-task-checkboxes', (state) => {
   const listItems: Array<{ seenInline: boolean }> = []

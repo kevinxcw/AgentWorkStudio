@@ -1,11 +1,12 @@
-import type { ImageMime } from './fileKinds.js'
+import type { EditorSettings } from './editorSettings.js'
+import type { ImageMime, ReadonlyDocumentKind } from './fileKinds.js'
 
-export const SCHEMA_VERSION = 5
-export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4] as const
+export const SCHEMA_VERSION = 6
+export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5] as const
 
 export type LocalAppKind = 'files' | 'editor' | 'terminal'
 /** Session and native DSH-page windows are composed by the Client half. */
-export type AppKind = LocalAppKind | 'image' | 'session' | 'dsh-page'
+export type AppKind = LocalAppKind | 'image' | 'document' | 'session' | 'dsh-page'
 export type MarkdownViewMode = 'edit' | 'source' | 'read'
 export type SplitDirection = 'row' | 'column'
 /** Four edge snap zones supported by window dragging, plus a whole-workspace drop. */
@@ -76,6 +77,7 @@ export type NewWindowSpec =
   | { kind: 'files'; fileRoot: string; showHidden?: boolean }
   | { kind: 'editor'; directory: string; filePath?: string }
   | { kind: 'image'; directory: string; filePath: string }
+  | { kind: 'document'; directory: string; filePath: string }
   | { kind: 'terminal'; directory: string }
   | { kind: 'session'; sessionId: string; title?: string; directory?: string }
   | { kind: 'dsh-page'; panelId: string; title: string }
@@ -109,6 +111,8 @@ export interface WorkbenchState {
   panes: Record<string, Pane>
   apps: Record<string, AppInstance>
   documents: Record<string, DocumentState>
+  /** Global, non-document presentation settings for every editor window. */
+  editorSettings: EditorSettings
   /** Temporary presentation state. Deliberately excluded from persistence. */
   expandedPaneId: string | null
   /** Last window the user interacted with on the visible workspace. */
@@ -150,6 +154,43 @@ export interface ImageReadResult {
   size: number
   mtimeMs: number
 }
+
+export interface SpreadsheetSheet {
+  name: string
+  /** Stringified cell display values, padded to `columnCount`. Host produces no formulas. */
+  rows: string[][]
+  rowCount: number
+  columnCount: number
+  /** True when the source sheet had more rows or columns than the preview limit. */
+  truncated: boolean
+}
+
+export interface SpreadsheetWorkbook {
+  sheets: SpreadsheetSheet[]
+  totalSheets: number
+  truncated: boolean
+}
+
+/**
+ * Read-only PDF-family bytes (`pdf/pdfBase64`) or a parsed spreadsheet. Office
+ * formats are converted to PDF on the Host, so the renderer never receives
+ * untrusted Office HTML or executes document macros.
+ */
+export type DocumentReadResult =
+  | {
+      kind: Exclude<ReadonlyDocumentKind, 'xlsx'>
+      base64: string
+      mime: 'application/pdf'
+      size: number
+      mtimeMs: number
+      converted: boolean
+    }
+  | {
+      kind: 'xlsx'
+      workbook: SpreadsheetWorkbook
+      size: number
+      mtimeMs: number
+    }
 
 export interface WorkbenchBootstrap {
   root: string

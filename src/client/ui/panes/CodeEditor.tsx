@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { basicSetup } from 'codemirror'
 import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { HighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 import { markdown } from '@codemirror/lang-markdown'
 import { javascript } from '@codemirror/lang-javascript'
@@ -12,6 +12,7 @@ import { css } from '@codemirror/lang-css'
 import { html } from '@codemirror/lang-html'
 import { isMarkdownPath } from '../../../shared/fileKinds'
 import type { MarkdownViewMode } from '../../../shared/types'
+import type { EditorSettings } from '../../../shared/editorSettings'
 import { markdownLivePreview } from './markdownLivePreview'
 
 function languageExtension(path: string): Extension[] {
@@ -49,13 +50,13 @@ const workbenchTheme = EditorView.theme(
   {
     '&': {
       height: '100%',
-      fontSize: 'var(--dsh-code-font-size, 13px)',
+      fontSize: 'var(--aws-editor-font-size, 14px)',
       backgroundColor: 'var(--dsw-alias-bg-base)',
       color: 'var(--dsw-alias-label-primary)',
     },
     '.cm-scroller': {
-      fontFamily: 'var(--dsh-font-family-code, "SFMono-Regular", Menlo, Consolas, monospace)',
-      lineHeight: '1.62',
+      fontFamily: 'var(--aws-editor-code-font-family, var(--aws-mono))',
+      lineHeight: 'var(--aws-editor-line-height, 1.75)',
     },
     '.cm-content': { padding: '12px 0', caretColor: 'var(--dsw-alias-brand-primary)' },
     '.cm-gutters': {
@@ -118,6 +119,7 @@ interface CodeEditorProps {
   value: string
   /** Markdown view mode. Non-Markdown editors always pass `source`. */
   mode?: MarkdownViewMode
+  settings: EditorSettings
   home?: string
   onChange: (value: string) => void
   onSave: () => void
@@ -128,6 +130,7 @@ export function CodeEditor({
   path,
   value,
   mode = 'source',
+  settings,
   home = '/',
   onChange,
   onSave,
@@ -141,10 +144,16 @@ export function CodeEditor({
   const homeRef = useRef(home)
   const editableCompartmentRef = useRef<Compartment | null>(null)
   const previewCompartmentRef = useRef<Compartment | null>(null)
+  const wrapCompartmentRef = useRef<Compartment | null>(null)
+  const tabCompartmentRef = useRef<Compartment | null>(null)
   if (!editableCompartmentRef.current) editableCompartmentRef.current = new Compartment()
   if (!previewCompartmentRef.current) previewCompartmentRef.current = new Compartment()
+  if (!wrapCompartmentRef.current) wrapCompartmentRef.current = new Compartment()
+  if (!tabCompartmentRef.current) tabCompartmentRef.current = new Compartment()
   const editableCompartment = editableCompartmentRef.current
   const previewCompartment = previewCompartmentRef.current
+  const wrapCompartment = wrapCompartmentRef.current
+  const tabCompartment = tabCompartmentRef.current
   const markdown = isMarkdownPath(path)
 
   useEffect(() => {
@@ -187,7 +196,11 @@ export function CodeEditor({
         saveKeymap,
         basicSetup,
         ...languageExtension(path),
-        ...(markdown ? [EditorView.lineWrapping] : []),
+        wrapCompartment.of(settings.wordWrap ? EditorView.lineWrapping : []),
+        tabCompartment.of([
+          EditorState.tabSize.of(settings.tabSize),
+          indentUnit.of(' '.repeat(settings.tabSize)),
+        ]),
         workbenchTheme,
         syntaxHighlighting(workbenchHighlight),
         editableCompartment.of(editableFor(mode)),
@@ -226,6 +239,23 @@ export function CodeEditor({
     // reconfigure the existing editor so undo history and selection remain.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: [
+        wrapCompartment.reconfigure(settings.wordWrap ? EditorView.lineWrapping : []),
+        tabCompartment.reconfigure([
+          EditorState.tabSize.of(settings.tabSize),
+          indentUnit.of(' '.repeat(settings.tabSize)),
+        ]),
+      ],
+    })
+    // Only these fields require CodeMirror reconfiguration. Typography is
+    // inherited live through CSS custom properties from the editor shell.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.wordWrap, settings.tabSize])
 
   useEffect(() => {
     const view = viewRef.current

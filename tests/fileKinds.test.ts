@@ -4,6 +4,7 @@ import {
   imageMimeForPath,
   isImagePath,
   isMarkdownPath,
+  readonlyDocumentKindForPath,
   localFileKind,
 } from '../src/shared/fileKinds'
 
@@ -14,7 +15,18 @@ describe('file-extension dispatch', () => {
     expect(isMarkdownPath('/notes/readme.mdx')).toBe(false)
     expect(isMarkdownPath('/notes/.md')).toBe(false)
     expect(localFileKind('/tmp/pic.PNG')).toBe('image')
+    expect(localFileKind('/tmp/report.PDF')).toBe('document')
+    expect(localFileKind('/tmp/report.docx')).toBe('document')
+    expect(localFileKind('/tmp/report.pptx')).toBe('document')
+    expect(localFileKind('/tmp/report.xlsx')).toBe('document')
+    expect(localFileKind('/tmp/report.csv')).toBe('text')
+    expect(localFileKind('/tmp/report.xls')).toBe('text')
     expect(localFileKind('/tmp/code.ts')).toBe('text')
+    expect(readonlyDocumentKindForPath('/tmp/report.PDF')).toBe('pdf')
+    expect(readonlyDocumentKindForPath('/tmp/report.xlsx')).toBe('xlsx')
+    expect(readonlyDocumentKindForPath('/tmp/report.old.xlsx')).toBe('xlsx')
+    expect(readonlyDocumentKindForPath('/tmp/report.xls')).toBeUndefined()
+    expect(readonlyDocumentKindForPath('/tmp/report.xlsx/readme')).toBeUndefined()
   })
 
   it('maps only browser-displayable image extensions to whitelisted MIME types', () => {

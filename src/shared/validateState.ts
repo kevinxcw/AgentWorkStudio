@@ -4,9 +4,18 @@ import {
   type MarkdownViewMode,
   type PersistedWorkbenchState,
 } from './types.js'
+import { DEFAULT_EDITOR_SETTINGS, isValidEditorSettings } from './editorSettings.js'
 import { normalizeAbsolutePath, parentDirectory, resolveLegacyWorkbenchPath } from './paths.js'
 
-const APP_KINDS = new Set<AppKind>(['files', 'editor', 'terminal', 'image', 'session', 'dsh-page'])
+const APP_KINDS = new Set<AppKind>([
+  'files',
+  'editor',
+  'terminal',
+  'image',
+  'document',
+  'session',
+  'dsh-page',
+])
 const MARKDOWN_VIEW_MODES = new Set<MarkdownViewMode>(['edit', 'source', 'read'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -71,9 +80,9 @@ function isLegacyApp(value: unknown): boolean {
 }
 
 /**
- * Schema 5 adds a read-only image window and the optional per-editor Markdown
- * view mode. A files window must own a root and hidden-file preference;
- * editors/terminals must own a directory. Image windows own both their
+ * Schema 6 adds a read-only document window and global editor settings.
+ * A files window must own a root and hidden-file preference; editors and
+ * terminals must own a directory. Image/document windows own both their
  * directory context and an absolute file path, but never a text document.
  */
 function isCurrentApp(value: unknown): boolean {
@@ -89,6 +98,9 @@ function isCurrentApp(value: unknown): boolean {
   if (value.kind === 'image') {
     return isAbsolutePath(value.filePath) && isAbsolutePath(value.directory)
   }
+  if (value.kind === 'document') {
+    return isAbsolutePath(value.filePath) && isAbsolutePath(value.directory)
+  }
   if (value.kind === 'files') {
     return isAbsolutePath(value.fileRoot) && typeof value.showHidden === 'boolean'
   }
@@ -102,10 +114,11 @@ function isCurrentApp(value: unknown): boolean {
   return isAbsolutePath(value.directory)
 }
 
-function hasValidStateBody(value: Record<string, unknown>): boolean {
+function hasValidStateBody(value: Record<string, unknown>, requireEditorSettings = true): boolean {
   return (
     typeof value.modeEnabled === 'boolean' &&
     hasCanvasShape(value, true) &&
+    (!requireEditorSettings || isValidEditorSettings(value.editorSettings)) &&
     Object.values(value.apps as Record<string, unknown>).every(isCurrentApp)
   )
 }
@@ -121,18 +134,27 @@ function resolved(value: unknown, workspaceRoot: string): unknown {
 }
 
 /**
- * Upgrade schema 1 (0.2.0), schema 2 (0.3.0), schema 3 (0.4.0) and schema 4
- * (0.5.0) state. Earlier editor paths and document keys were relative to the
+ * Upgrade schema 1 (0.2.0), schema 2 (0.3.0), schema 3 (0.4.0), schema 4
+ * (0.5.0) and schema 5 (0.6.0) state. Earlier editor paths and document keys were relative to the
  * workspace root; schema 4 rewrites them to absolute paths and seeds each local
  * window's own directory context with that former global root. Schema 4 only
- * needs a version bump because its shapes remain valid. No identity is changed.
+ * needs a version bump because its shapes remain valid. Schema 5 stored the
+ * image app and per-window Markdown mode; schema 6 adds the document app kind
+ * and editorSettings defaults. No identity changes.
  */
 export function migratePersistedState(value: unknown): PersistedWorkbenchState | null {
   if (isValidPersistedState(value)) return value
   if (!isRecord(value)) return null
-  if (value.schemaVersion === 4) {
-    if (!hasValidStateBody(value)) return null
-    return { ...(value as unknown as PersistedWorkbenchState), schemaVersion: SCHEMA_VERSION }
+  if (value.schemaVersion === 4 || value.schemaVersion === 5) {
+    if (!hasValidStateBody(value, false)) return null
+    const existing = isValidEditorSettings(value.editorSettings)
+      ? value.editorSettings
+      : DEFAULT_EDITOR_SETTINGS
+    return {
+      ...(value as unknown as PersistedWorkbenchState),
+      schemaVersion: SCHEMA_VERSION,
+      editorSettings: existing,
+    }
   }
   if (value.schemaVersion !== 1 && value.schemaVersion !== 2 && value.schemaVersion !== 3) return null
   const schema = value.schemaVersion
@@ -173,6 +195,7 @@ export function migratePersistedState(value: unknown): PersistedWorkbenchState |
   return {
     ...(value as unknown as PersistedWorkbenchState),
     schemaVersion: SCHEMA_VERSION,
+    editorSettings: DEFAULT_EDITOR_SETTINGS,
     workspaceRoot,
     modeEnabled: schema === 1 ? false : (value.modeEnabled as boolean),
     apps: migratedApps as PersistedWorkbenchState['apps'],

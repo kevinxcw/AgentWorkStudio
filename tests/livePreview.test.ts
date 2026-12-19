@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest'
+import { EditorSelection, EditorState } from '@codemirror/state'
+import {
+  analyzeMarkdown,
+  createLivePreviewState,
+} from '../src/client/ui/panes/markdownLivePreview'
+
+const options = {
+  documentPath: '/tmp/home/notes/readme.md',
+  home: '/tmp/home',
+}
+
+function decorations(source: string, selectionAt: number) {
+  const state = EditorState.create({
+    doc: source,
+    selection: EditorSelection.cursor(selectionAt),
+  })
+  const preview = createLivePreviewState(state, analyzeMarkdown(source), options)
+  const decorations: Array<{ from: number; to: number; spec: any }> = []
+  preview.decorations.between(0, source.length + 1, (from, to, value) => {
+    decorations.push({ from, to, spec: value.spec })
+  })
+  return { state, preview, decorations }
+}
+
+describe('inline Markdown Live Preview decorations', () => {
+  it('keeps heading line typography active and only reveals the marker for the touched heading', () => {
+    const source = '# Heading\n\nparagraph'
+    const inactive = decorations(source, source.indexOf('paragraph'))
+    const headingLines = inactive.decorations.filter((item) => item.spec.class?.includes('cm-md-h1'))
+    expect(headingLines.length).toBeGreaterThan(0)
+    expect(inactive.decorations.some((item) => item.from === 0 && item.to === 2 && !item.spec.class)).toBe(true)
+    expect(inactive.decorations.some((item) => item.from === 0 && item.to === source.indexOf('\n'))).toBe(false)
+
+    const active = decorations(source, 4)
+    expect(active.decorations.some((item) => item.spec.class?.includes('cm-md-h1'))).toBe(true)
+    expect(active.decorations.some((item) => item.from === 0 && item.to === 2 && !item.spec.class)).toBe(false)
+  })
+
+  it('hides only emphasis markers away from the cursor and leaves raw markup when editing it', () => {
+    const source = 'a **bold** b'
+    const inactive = decorations(source, 0)
+    expect(inactive.decorations.some((item) => item.from === 2 && item.to === 4 && !item.spec.class)).toBe(true)
+    expect(inactive.decorations.some((item) => item.from === 8 && item.to === 10 && !item.spec.class)).toBe(true)
+    expect(inactive.decorations.some((item) => item.spec.class === 'cm-md-strong')).toBe(true)
+
+    const active = decorations(source, 6)
+    expect(active.decorations.some((item) => item.from === 2 && item.to === 4 && !item.spec.class)).toBe(false)
+    expect(active.decorations.some((item) => item.from === 8 && item.to === 10 && !item.spec.class)).toBe(false)
+    expect(active.decorations.some((item) => item.spec.class === 'cm-md-strong')).toBe(true)
+  })
+
+  it('replaces inactive inline math with a math widget and exposes source plus activeMath while editing', () => {
+    const source = 'A $x^2$ B'
+    const inactive = decorations(source, 0)
+    const math = inactive.decorations.find((item) => item.from === 2 && item.to === 7)
+    expect(math?.spec.widget?.constructor.name).toBe('MathWidget')
+    expect(math?.spec.block).toBeUndefined()
+    expect(inactive.preview.activeMath).toBeUndefined()
+
+    const active = decorations(source, 4)
+    expect(active.decorations.some((item) => item.from === 2 && item.to === 7)).toBe(false)
+    expect(active.preview.activeMath).toMatchObject({
+      tex: 'x^2',
+      display: false,
+      from: 2,
+      to: 7,
+    })
+  })
+
+  it('renders display math as a block widget only while the caret is outside it', () => {
+    const source = 'before\n\n$$\n\\frac{a}{b}\n$$\n\nafter'
+    const inactive = decorations(source, 0)
+    const math = inactive.decorations.find(
+      (item) => item.spec.widget?.constructor.name === 'MathBlockWidget',
+    )
+    expect(math).toBeDefined()
+    expect(math?.spec.block).toBe(true)
+
+    const active = decorations(source, source.indexOf('frac') + 2)
+    expect(active.decorations.some((item) => item.spec.widget?.constructor.name === 'MathBlockWidget')).toBe(false)
+    expect(active.preview.activeMath).toMatchObject({
+      tex: '\\frac{a}{b}',
+      display: true,
+    })
+  })
+
+  it('leaves invalid formulas as source markup instead of creating an error widget', () => {
+    const source = 'A $\\frac{1}{$ B'
+    const preview = decorations(source, 0)
+    expect(preview.preview.activeMath).toBeUndefined()
+    expect(preview.decorations.some((item) => item.spec.widget?.constructor.name === 'MathWidget')).toBe(false)
+    expect(preview.decorations.some((item) => item.spec.class?.includes('cm-md-math-unrendered'))).toBe(true)
+  })
+
+  it('keeps tables as a rendered block until the caret enters their source range', () => {
+    const source = '| a | b |\n| --- | --- |\n| 1 | 2 |\n\nafter'
+    const inactive = decorations(source, source.indexOf('after'))
+    const table = inactive.decorations.find(
+      (item) => item.spec.widget?.constructor.name === 'RenderedMarkdownBlock',
+    )
+    expect(table?.spec.block).toBe(true)
+    const active = decorations(source, source.indexOf('1 | 2'))
+    expect(active.decorations.some((item) => item.spec.widget?.constructor.name === 'RenderedMarkdownBlock')).toBe(false)
+  })
+})

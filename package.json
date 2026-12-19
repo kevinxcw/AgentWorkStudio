@@ -1,9 +1,9 @@
 {
   "name": "@local/agent-work-studio",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
-  "description": "A DeepSeek Harness plugin that turns the main area into a tiled workbench with real session/plugin views, per-window directories, Markdown live-edit/source/read modes and a read-only image viewer.",
+  "description": "A DeepSeek Harness plugin that turns the main area into a tiled workbench with real session/plugin views, inline Markdown Live Preview and LaTeX, read-only PDF/Office/image viewers and global editor settings.",
   "main": "./out/host/index.js",
   "exports": {
     ".": "./out/host/index.js",
@@ -46,7 +46,10 @@
     "codemirror": "^6.0.2",
     "ghostty-web": "0.4.0",
     "lucide-react": "^1.94.0",
-    "markdown-it": "^14.3.4"
+    "markdown-it": "^14.3.4",
+    "mathjax-full": "^3.2.2",
+    "pdfjs-dist": "^5.4.624",
+    "read-excel-file": "^9.3.29"
   },
   "devDependencies": {
     "@types/markdown-it": "^14.2.0",

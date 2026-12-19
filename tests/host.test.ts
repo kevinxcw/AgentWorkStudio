@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
+import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -45,12 +46,12 @@ describe('StateStore', () => {
     delete legacy.modeEnabled
     await fs.writeFile(store.file, JSON.stringify(legacy), 'utf8')
     const loaded = await store.load()
-    expect(loaded).toMatchObject({ schemaVersion: 5, modeEnabled: false })
+    expect(loaded).toMatchObject({ schemaVersion: 6, modeEnabled: false })
     expect(loaded?.pages).toEqual(current.pages)
 
     const v2 = { ...current, schemaVersion: 2, modeEnabled: true }
     await fs.writeFile(store.file, JSON.stringify(v2), 'utf8')
-    expect(await store.load()).toMatchObject({ schemaVersion: 5, modeEnabled: true })
+    expect(await store.load()).toMatchObject({ schemaVersion: 6, modeEnabled: true })
   })
 })
 
@@ -97,5 +98,37 @@ describe('WorkbenchHost transport-neutral API', () => {
     const second = new WorkbenchHost({ root, home: root, stateDir: join(base, 'state') })
     expect(await second.handle('bootstrap', {})).toEqual({ root, home: root, state: snapshot })
     second.dispose()
+  })
+
+  it('routes read-only documents and default-app opening through the Host API', async () => {
+    const base = await tempDir()
+    const root = join(process.cwd(), 'tests', 'fixtures', 'documents')
+    let openedPath: string | undefined
+    const host = new WorkbenchHost({
+      root,
+      home: root,
+      stateDir: join(base, 'state'),
+      documents: {
+        launch: ((_command: string, args: string[]) => {
+          openedPath = args[0]
+          const child = new EventEmitter() as any
+          child.unref = () => undefined
+          queueMicrotask(() => child.emit('spawn'))
+          return child
+        }) as any,
+      },
+    })
+    try {
+      const pdf = await host.handle('fs/read-document', { path: 'sample.pdf' }) as { kind: string; mime: string }
+      expect(pdf).toMatchObject({ kind: 'pdf', mime: 'application/pdf' })
+      const xlsx = await host.handle('fs/read-document', { path: 'sample.xlsx' }) as { kind: string; workbook: unknown }
+      expect(xlsx.kind).toBe('xlsx')
+      expect(xlsx.workbook).toBeTruthy()
+      await expect(host.handle('fs/open-external', { path: 'sample.docx' })).resolves.toEqual({ opened: true })
+      expect(openedPath).toBe(join(root, 'sample.docx'))
+      await expect(host.handle('fs/open-external', { path: 'missing.pdf' })).rejects.toThrow()
+    } finally {
+      host.dispose()
+    }
   })
 })

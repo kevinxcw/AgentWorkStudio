@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, LoaderCircle, RefreshCw, ZoomIn, ZoomOut } from 'lucide-react'
 import { errorMessage, workbenchApi } from '../../api'
 import { useWorkbench } from '../components/WorkbenchContext'
+import { DefaultAppButton } from '../components/DefaultAppButton'
 
 interface LoadedImage {
   url: string
@@ -137,6 +138,7 @@ export function ImagePane({ appId }: { appId: string }) {
           {natural ? `${natural.width} × ${natural.height} · ` : ''}
           {formatBytes(loaded.size)} · {loaded.mime.replace('image/', '').toUpperCase()}
         </span>
+        <DefaultAppButton path={path} />
         <div className="image-zoom-controls" role="group" aria-label="图片缩放">
           <button
             type="button"

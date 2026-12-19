@@ -41,6 +41,18 @@ export class WorkbenchFiles {
     return resolve(this.root, input)
   }
 
+  /** Resolve an existing regular file for another read-only Host service. */
+  async resolveExistingFile(value: unknown): Promise<{
+    target: string
+    size: number
+    mtimeMs: number
+  }> {
+    const target = await fs.realpath(this.requestedPath(value))
+    const info = await fs.stat(target)
+    if (!info.isFile()) throw new Error('这不是一个普通文件。')
+    return { target, size: info.size, mtimeMs: info.mtimeMs }
+  }
+
   async listDir(path: unknown): Promise<FileEntry[]> {
     const target = await fs.realpath(this.requestedPath(path))
     const info = await fs.stat(target)

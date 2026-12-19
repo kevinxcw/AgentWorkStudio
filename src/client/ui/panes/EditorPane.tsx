@@ -11,11 +11,14 @@ import {
 } from 'lucide-react'
 import { CodeEditor } from './CodeEditor'
 import { MarkdownView } from '../components/MarkdownView'
+import { DefaultAppButton } from '../components/DefaultAppButton'
+import { EditorSettingsButton } from '../components/EditorSettingsButton'
 import { useWorkbench } from '../components/WorkbenchContext'
 import { isDocumentDirty } from '../state/workbench'
 import { errorMessage, workbenchApi } from '../../api'
 import { isMarkdownPath } from '../../../shared/fileKinds'
 import type { MarkdownViewMode } from '../../../shared/types'
+import { editorTypographyStyle } from '../editorTypography'
 
 function messageOf(error: unknown): string {
   return errorMessage(error)
@@ -30,7 +33,7 @@ const MARKDOWN_MODES: Array<{
   {
     id: 'edit',
     label: '编辑',
-    title: '实时编辑：光标所在块显示 Markdown 源码，其他块就地渲染',
+    title: '行内实时预览：光标处显示 Markdown 标记，其余内容保持最终排版',
     Icon: PencilLine,
   },
   {
@@ -58,6 +61,7 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
     : 'source'
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [openError, setOpenError] = useState<string | null>(null)
   const savingRef = useRef(false)
   const openLinkedPath = useCallback(
     (target: string) => {
@@ -84,6 +88,7 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
 
   useEffect(() => {
     setSaveError(null)
+    setOpenError(null)
   }, [path])
 
   const save = async () => {
@@ -163,7 +168,13 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
     dispatch({ type: 'setMarkdownViewMode', paneId, mode: nextMode })
   }
   return (
-    <div className="editor-shell" data-testid="editor-shell">
+    <div
+      className={`editor-shell ${markdown ? 'editor-markdown-shell' : ''} ${
+        state.editorSettings.lineNumbers ? '' : 'editor-hide-gutters'
+      }`}
+      data-testid="editor-shell"
+      style={editorTypographyStyle(state.editorSettings)}
+    >
       <div className="editor-toolbar">
         <div className="editor-file-meta">
           <span className="editor-file-name">{document.name}</span>
@@ -201,6 +212,8 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
             ))}
           </div>
         )}
+        <EditorSettingsButton />
+        <DefaultAppButton path={path} onError={setOpenError} />
         <button
           type="button"
           className="editor-save-button"
@@ -218,6 +231,11 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
           <AlertTriangle size={13} aria-hidden="true" /> 保存失败：{saveError}
         </div>
       )}
+      {openError && (
+        <div className="editor-save-error" role="alert">
+          <AlertTriangle size={13} aria-hidden="true" /> 无法用默认应用打开：{openError}
+        </div>
+      )}
       <div className="editor-content">
         <div className="editor-source-layer" hidden={markdown && mode === 'read'}>
           <CodeEditor
@@ -225,6 +243,7 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
             path={document.path}
             value={document.content}
             mode={mode}
+            settings={state.editorSettings}
             home={home}
             onChange={(content) => dispatch({ type: 'docChange', path: document.path, content })}
             onSave={() => void save()}

@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-19。版本 `0.6.0`，DSH Desktop `0.3.0-rc.4`。下面保留 0.4.0 的工作区/拖动基线和 0.5.0 的窗口上下文，并在「0.6.0 文件类型与 Markdown 实时预览」补上当前结构。
+更新：2026-12-19。版本 `0.7.0`，DSH Desktop `0.3.0-rc.4`。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史，当前结构见「0.7.0 行内预览、数学与文档」。
 
 ## 总览
 
@@ -19,14 +19,15 @@ DSH Desktop / DSH Web Client
 │        ├─ Workspace (WorkPage) ← 一个工作区，layout 可以为 null（空白）
 │        │  └─ LayoutNode（可嵌套 split）
 │        │     └─ Window (Pane leaf) ─ AppInstance
-│        │        ├─ 文件 / 文本编辑器 / 图片 / 终端
+│        │        ├─ 文件 / 文本编辑器 / 图片 / 只读文档 / 终端
 │        │        ├─ Session → SessionProvider(自有 ref)
 │        │        │              → conversation.content(embedded)
 │        │        └─ 原生页面 → 捕获到的真实 DSH main 组件 + props
 │        └─ 拖动层：跟随标签、四向落点预览
 └─ Host
-   ├─ /agent-work-studio/api：bootstrap / state/save / fs / pty
-   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 5）
+   ├─ /agent-work-studio/api：bootstrap / state/save / fs / pty（owner POST）
+   ├─ /agent-work-studio/assets/pdfjs/...：PDF.js CMap/字体/WASM（owner GET）
+   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 6）
    └─ Python PTY bridge
 ```
 
@@ -90,7 +91,51 @@ DSH Desktop / DSH Web Client
 - `nativeBridge.ts` 仍是按当前 DSH 版本适配的 live main entry wrapper：模式关渲染 original props，模式开捕获真实组件/props 后由 `NativePageWindow` 渲染；dispose 只在 entry.component 仍等于 wrapper 时恢复。
 - `SessionWindow` 仍以 `SessionProvider(session=ref)` + `conversation.content(embedded)` 显示真实 DSH 对话；一个工作区现在可同时容纳多个 Session 窗口。
 
-## 0.6.0 文件类型与 Markdown 实时预览
+## 0.7.0 行内预览、数学与文档
+
+### 文件分流与数据模型
+
+- `fileKinds.localFileKind` 在 markdown/image 之外增加 `document`：`.pdf/.docx/.pptx/.xlsx`（大小写不敏感）→ document；`.csv/.tsv` 仍是 text editor；`.md/.markdown` 仍是 editor。`AppKind` 增加 `document`，`NewWindowSpec`/`appFromSpec`/`appSpecIsWellFormed`/`paneDirectory`/标题/图标/`NewWindowDialog`/`PaneView` 都有对应分支。document app 只持久化绝对 `filePath`/`directory`，**不创建 documents 缓冲、没有保存/脏状态**。
+- `openFileSmart` 对 document 复用当前工作区已有 document 窗口（`openDocument` 更换路径）或从点击的文件窗格右侧分出新窗口。`WorkbenchDocuments.read(path)` 先通过共享 `WorkbenchFiles.resolveExistingFile` 做 realpath/stat/普通文件校验，再按扩展名读取。
+- `WorkbenchState.editorSettings` 为全局持久字段；`markdownViewMode` 仍按 editor app。schema **6**（见下）。
+
+### Markdown 行内 Live Preview
+
+- 不再使用 0.6 的顶层块全文替换。`markdownLivePreview.ts` 每次文档变化用 `@codemirror/lang-markdown` 的 parser 重新解析（语法树），为标题行加 `cm-md-heading cm-md-h1..h6`，为该行的 `HeaderMark` 在选区不相交时加 replace-empty；光标进入标题只那行的 `#` 重新出现，标题字号/行高/字重不随活动态切换。
+- `StrongEmphasis` / `Emphasis` / `Strikethrough` / `InlineCode` / `Link` / `Autolink` / `TaskMarker` / `Image` 使用 Lezer node offsets。未相交时隐藏 marker/URL（用空 replace）并用 mark 或 widget 呈现；相交时保留整个单元原文。嵌套样式各自判断；离开后标记重新隐藏。`TaskMarker` 在非活动时变成禁用 checkbox，图片经 `renderMarkdownInline` + `hydrateMarkdownDom` 作为 inline image widget；链接 mark 带 `data-md-href`，Cmd/Ctrl 点击由 `EditorView.domEventHandlers` 打开。
+- 结构块保留 block widget 方案：顶层 Table、FencedCode/CodeBlock、HorizontalRule 与 `block:true` 的显示数学非活动时整块替换成 `RenderedMarkdownBlock` 或 `MathBlockWidget`；进入其范围显示源码。widget 的 `eq` 比原文/路径（math 比 TeX/editPos），所以其它位置输入不重建同内容 widget；外层 `white-space:normal`/`display:flow-root` 防 CodeMirror 的 whitespace 继承与 margin 折叠。
+- `createLivePreviewState` 返回 `{analysis, activeMath, decorations, inactiveBlocks}`。`inactiveBlocks` 是所有被 block widget 覆盖的行范围；`Prec.highest` 的 ArrowUp/Down 使用 `view.moveVertically`，若目标跳过未活动块（`block.from > caret && block.from <= moved.head` 正向；反向对称）则改为落到块边界展开源码。普通块内视觉行/折叠/多光标/非空选区仍交回 CodeMirror。
+- `styles.css` 的 `.md-body` 字体/字号/行高原先硬编码 14px/1.75，现为全局 CSS vars；markdown 编辑器（`editor-markdown-shell`）的 `.cm-scroller` 使用正文 family，普通 code editor 仍 code family；标题 line class 用同一 em 比例；inline code/活动 fenced code 才使用 code font。`EditorView.lineWrapping`、tab size、indentUnit 在 `CodeEditor` 的 Compartment 里可重配。lineNumbers 通过 `.editor-hide-gutters .cm-gutters { display:none }` 隐藏 basicSetup 的 gutter（fold gutter 也一起隐藏）。
+
+### MathJax 与公式悬浮预览
+
+- `src/client/markdown/math.ts` 懒初始化单个 `mathjax-full` 3.2 渲染器：`liteAdaptor` + `RegisterHTMLHandler` + `SafeHandler`，TeX packages = `AllPackages` 排除 `require`/`autoload`/`html`，`SVG({fontCache:'none'})`；`safeOptions.allow.URLs='none'`。所有渲染是同步 SVG；返回 HTML + 可选 `data-mjx-error` 错误文本，500 项 LRU。不产生 `MathJax` startup/CSS 异步加载，也不联网。
+- `engine.ts` 的 markdown-it 实例调用 `applyMathPlugin`：block ruler 识别行首 `$$...$$`（单行/多行）；inline rule 识别 `$...$` 与段内 `$$...$$`。inline/block 渲染到 `.md-math`/`.md-math-block`；TeX 解析错误输出 `.md-math-error` 原文 span，不抛到编辑器。代码段、fenced code、URL/CodeInfo 是 excluded ranges，`findMathRanges` 不给这些起点开公式；转义 `\$` 跳过。
+- `markdownLivePreview` 先由 `analyzeMarkdown` 得到 `mathRanges`；非活动且成功的公式替换成 `MathWidget`（inline）或 block `MathBlockWidget`；错误只留原文并标 `cm-md-math-unrendered`。`selectionTouches` 相接的 math range 成为 `activeMath`（TeX trim），源码不再替换；showTooltip 只在有 `activeMath` 时返回 above tooltip。TooltipView.update 从 StateField 再读 activeMath 重绘 `MathPreviewTooltip`：标签 + SVG；错误时是文本错误，不抢焦点。点击 widget 的锚点是 `editPos`（contentFrom + trimStart 偏移），必须保持它在 TeX 内而不是 `$` 边界。
+- 阅读 `.md-body` 中的公式由 markdown-it 直接输出同一 MathJax SVG；独立公式居中、横向滚动兜底；CSS 继承文字颜色并 max-width 缩放。所有公式源码仍是原始 Markdown。
+
+### 全局编辑器设置
+
+- `src/shared/editorSettings.ts`：`fontFamily ('system'|'sans'|'serif')`、`codeFontFamily ('system'|'menlo'|'consolas')`、`fontSize 11..28`、`lineHeight 1.25..2.4`、`tabSize 2..8 integer`、`wordWrap`、`lineNumbers`；`DEFAULT_EDITOR_SETTINGS`、`isValidEditorSettings`、`editorSettingsEqual`。schema 6 与 reducer 都校验，非法值不可保存。
+- `EditorPane` 工具栏 `EditorSettingsButton` 打开可聚焦的 modal 面板；滑块 `onChange` dispatch `setEditorSettings`，恢复按钮 dispatch `resetEditorSettings`。状态写入全局 state，因此所有编辑器窗口共享；修改只更新 settings，不触 `documents`、dirty、模式。
+- `editorTypographyStyle` 把设置映射为 shell 上的 `--aws-editor-font-size/line-height/font-family/code-font-family` CSS vars；`EditorPane` 和只读 `DocumentPane`（给 spreadsheet 网格用）都加在 root。`.aws-root` 提供 14px/1.75 默认值；`.md-body`、markdown `.cm-scroller`、PDF 独立画布之外的表单控件继承这些 vars。`CodeEditor` 的 wrap/tab Compartment 在 settings 变化时 dispatch reconfigure（不给 undo 增加改动）；font/lineHeight 只走 CSS 无需重构。
+
+### 只读 PDF / Office / XLSX
+
+- **PDF.js**：`pdfjs-dist@^5.4.624` 的 legacy ESM 主入口被 Vite 打进 CJS client；worker 用 `pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker&inline` + `PDFWorker.create({port:new PdfWorker()})`。`getDocument({data,worker,cMapUrl,cMapPacked:true,standardFontDataUrl,wasmUrl,iccUrl,useWorkerFetch:true,isEvalSupported:false})`；`PdfViewer` 自己管理 `PDFDocumentLoadingTask`，卸载 destroy，worker 随 document。页数、像素比 canvas（cap 2）、IntersectionObserver 懒渲染、取消 renderTask、缩放/适应宽度/整页。**canvas 必须由 React ref 渲染，不可 `host.replaceChildren(canvas)`**：原做法与 React pending span 冲突会触发 NotFoundError 并使全工作台空白；局部 PaneErrorBoundary 仅兜底。
+- **PDF assets**：`/agent-work-studio/assets` 是 owner auth GET route；`WorkbenchDocuments.readPdfAsset` 正则仅允许 `pdfjs/(cmaps|standard_fonts|wasm|iccs)/[A-Za-z0-9_.-]+`，用 `createRequire(import.meta.url).resolve('pdfjs-dist/package.json')` 找包目录、限制 8 MB、设置 MIME/nosniff；不接受用户路径。CMaps/标准字体/WASM 可离线使用。Client 默认 URL 为 `/agent-work-studio/assets/pdfjs/.../`。
+- **Office**：`WorkbenchDocuments` 只有 `docx|pptx` 走 `OfficeConverter`；看到 `.pdf` 直接读 bytes，`.xlsx` 走 readSpreadsheetPreview。转换复制为 workDir 中 `source.<ext>`、独立 `UserInstallation`、`--headless --norestore --invisible --nodefault --nolockcheck --nologo --convert-to pdf --outdir`，超时 kill（默认 90s）；读 `out/source.pdf` 返回 base64 PDF；恢复删除整个 workdir。内存 LRU 最多 4 个任务结果，key 包含 path/size/mtimeMs；失败 Promise 不缓存。
+- **macOS 字体**：LibreOffice 26.8 Homebrew cask 在全新 profile 下不读系统字体（实测中文 DOCX 变空白），`office.ts` 在 darwin 把 Fontconfig 指向 `/System/Library/Fonts`、`/System/Library/Fonts/Supplemental`、`/Library/Fonts`、`~/Library/Fonts` 与解引用后的 LibreOffice `Resources/fonts/truetype`，用每 workDir 的 `fontconfig.conf` + 共享 `tempRoot/fontcache` 作为子进程 `FONTCONFIG_FILE`。不要删；这是中文 DOCX/PPTX 真实验证通过的依赖。
+- **XLSX**：`read-excel-file/node` 在 Host 读取 Buffer，返回 `{sheet,data}[]`；`formatCell` 转 string/boolean/UTC date/空值，上限 5000 行 × 200 列 × 200k 格，每格最多 4000 字符，`SpreadsheetSheet.truncated`。Client `SpreadsheetViewer` 只读：sheet tabs、行列号、sticky headers、滚动、截断提示。无公式执行/重算、无样式/合并/图表；CSV 不进这个 viewer。
+- **默认应用**：`openDefault.ts` 的 `defaultAppCommand` 返回 platform-specific argv（darwin `/usr/bin/open [path]`、win32 `explorer.exe [path]`、linux `xdg-open [path]`），`openWithDefaultApplication` spawn `detached:true,stdio:'ignore'`，`spawn` 后 unref；无 shell。`WorkbenchDocuments.openWithDefault` 先 realpath/stat，host route `fs/open-external`。`DefaultAppButton` 在 editor/image/document toolbar，异步错误由 pane 的错误条显示。
+
+### 0.7.0 已知边界
+
+行内预览只覆盖常用内联 Markdown：列表的 `ListMark` 不加样式替换（仍显示原文 `-`），Table/FencedCode/显示 math 仍整块展开；无 Mermaid/双链/Callout/frontmatter/脚注/嵌入。MathJax 不是完整 TeX 发行版；`\require` 外部宏、网络资源、任意用户宏包不可用。PDF 只有 canvas 查看，没有文本层/搜索/表单/密码输入。默认应用真实外部 launch、Windows/Linux 未在实机验证。应用无自动文件 watcher：外部改动需重新点文件或重试。
+
+## 0.6.0 历史：文件类型与 Markdown 块级预览
+
+> 以下为 0.6.0 交付时的结构记录；0.7.0 已用上面的行内 Live Preview 取代其编辑装饰实现。图片查看、markdown-it 安全渲染和文件分流仍沿用。
 
 ### 文件类型分流与只读图片
 
@@ -106,7 +151,7 @@ DSH Desktop / DSH Web Client
 - `src/client/markdown/engine.ts` 建立唯一 markdown-it 实例：`html:false`（原始 HTML 按文字转义）、可靠 URL 校验，链接加 `target=_blank`/`rel=noopener noreferrer`；自写 core rule 将列表项开头的 `[ ]/[x]` 变为禁用 checkbox（阅读只见状态），GFM table/strikethrough 使用 markdown-it 内建。相对/绝对/`~` 本地图片先变成无 `src` 的 `data-aws-local-image` 标记，远程 https/协议相对/data:image 保持 `<img src>`。
 - `src/client/markdown/assets.ts` 在 React 阅读视图或实时预览块挂载后 hydrate：相对图片按文档父目录解析，通过 `workbenchApi.readImage` 读为 data URL，缓存按绝对路径去重，失败替换为可见错误文本；点击链接由委托处理器解析，本地路径派发 `openFileSmart`，http(s)/mailto 用新窗口打开，当前 DSH 页面不导航。`MarkdownView` 使用 `dangerouslySetInnerHTML` 的仅是 markdown-it 已转义产物，容器没有 `contenteditable`。
 
-### 块级实时编辑
+### 0.6.0 块级实时编辑（已被 0.7.0 取代）
 
 - `markdownBlocks(source)` 取 markdown-it 顶层 token 的 `map` 转成精确原文偏移，并裁掉尾部空白分隔行；标题、段落、列表（含嵌套项的整体）、引用、表格、fenced code 各自为一个结构块。`activeMarkdownBlockIndexes(blocks,ranges,docLength)` 决定活动块：空光标包含其所在块，非空选择展开所有相交块；文档末尾仍属于最后一块，纯空白分隔行不属于任何块。
 - `markdownLivePreview.ts` 的 StateField 在文档变化时重算块；只移动光标时复用块列表仅重建 Decorations。非活动块用 `Decoration.replace({block:true,widget:RenderedMarkdownBlock})` 原地替换，widget 的 DOM 是 `md-body md-live-block`；活动块不加替换、保留源码并由 `.cm-md-active-block` 标出各行。widget 的 `eq` 只比较块范围/原文/路径，因此输入其他位置时不会无故重建等高的渲染块。
@@ -120,7 +165,7 @@ DSH Desktop / DSH Web Client
 
 - `AppInstance` 增补：`fileRoot/showHidden`（每个 files 窗口独立）、`directory`（editor/terminal/Session 的目录上下文）、`customTitle`（窗口重命名；空白恢复自动标题）。`filePath` 与 `documents` 的键从旧 home 相对路径改成**绝对路径**。
 - 旧全局 `workspaceRoot` 保留用于 boot 的 root 一致性检查与 schema3→4 迁移，**不再是 UI 的默认根**。旧 schema 的 files/editor/terminal 的根/目录上下文初始化为旧 `workspaceRoot`，旧相对文档键迁移为绝对路径；schema 1/2/3 的布局和 pane/app id 不变。
-- UI 临时状态（不进持久化）：`focusedPaneId`（最近交互窗口，切工作区清空）、`expandedPaneId`、`terminalCwds`（Host 实时回传的 paneId→cwd）。`toPersistedState` 明确剔除三者；当前 schema5 校验要求每个 files 窗口带绝对 `fileRoot`+boolean `showHidden`，editor/terminal/image 带绝对 `directory`，image 另需绝对 `filePath`。
+- UI 临时状态（不进持久化）：`focusedPaneId`（最近交互窗口，切工作区清空）、`expandedPaneId`、`terminalCwds`（Host 实时回传的 paneId→cwd）。`toPersistedState` 明确剔除三者；当前 schema6 继续要求每个 files 窗口带绝对 `fileRoot`+boolean `showHidden`，editor/terminal/image/document 带绝对 `directory`，image/document 另需绝对 `filePath`。
 - `src/shared/paths.ts` 是浏览器和 Host 共用的小型 POSIX 路径工具（`~` 展开、归一化、父目录、home 缩写）；Host 仍用真实 `fs.stat/readdir` 结果做存在性/类型校验，不把客户端字符串当授权。
 
 ### 焦点与窗口元数据
@@ -161,34 +206,35 @@ DSH Desktop / DSH Web Client
 - `.aws-root` 的字体族来自 DSH 已解析的 `--aws-font: var(--dsw-font-family, …)`（以及 `--ds-font-family-code`），内容字号仍是 `--dsh-content-font-size`，与原生页面同源，不再自己拼一套字体回退。
 - `tests/styles.test.ts` 防止以后把高特异性通用按钮 reset 加回来。
 
-## 状态 schema 5 与旧版本迁移
+## 状态 schema 6 与旧版本迁移
 
 ```ts
 WorkbenchState {
-  schemaVersion: 5
+  schemaVersion: 6
   workspaceRoot: string
   modeEnabled: boolean
   pages: WorkPage[]          // 工作区；layout: LayoutNode | null
   activePageId: string
-  panes/apps/documents       // apps: fileRoot/showHidden/directory/customTitle/markdownViewMode；image 窗口
+  panes/apps/documents       // apps: fileRoot/showHidden/directory/customTitle/markdownViewMode；image/document 窗口
+  editorSettings             // 全局正文字体/字号/行高/代码字体/Tab/换行/行号
   expandedPaneId             // 仅内存
   focusedPaneId              // 仅内存
   terminalCwds               // 仅内存
 }
 ```
 
-- 0.6.0 当前为 schema 5；validator 在 schema 4 的绝对路径/每窗口上下文要求上，增加可选 `markdownViewMode`（只能是 edit/source/read）与非文本缓冲的 `image` app。`AppInstance.customTitle` 仍为可选。
-- `migratePersistedState` 接受合法 schema 1（无 mode 或补 false；若带非法 mode 则拒绝）、schema 2/3（保留 boolean mode），把三者路径/目录升为 schema 4 形状后统一返回 schema 5；schema 4 只把版本字段改成 5，不改布局、app、文档。schema2 的非法 mode 值会被拒绝。Host `StateStore.load` 和 controller boot 都走迁移，保存只接受 schema 5。
+- 0.7.0 当前为 schema 6；validator 在 schema 5 的形状上增加 `document` app 与全局 `editorSettings`（`isValidEditorSettings` 限制字体枚举、11–28px、1.25–2.4 行高、2–8 整数 Tab 与布尔值）。`markdownViewMode` 继续仅允许 edit/source/read。`AppInstance.customTitle` 仍可选。
+- `migratePersistedState` 接受合法 schema 1（无 mode 或补 false；若带非法 mode 则拒绝）、schema 2/3（保留 boolean mode），把三者路径/目录升为 schema 4 形状后统一返回 6；schema 4/5 检查结构后补/保留合法 `editorSettings` 并升 6，不改布局、app、文档。schema 5 若缺/坏 settings 就补默认值；当前 schema 6 保存则必须带合法 settings。Host `StateStore.load` 和 controller boot 都走迁移。
 - schema3 迁移把旧相对 editor.filePath/documents 键转成 `resolve(workspaceRoot, path)` 的绝对路径，给 files/editor/terminal 各窗口补自己的 `fileRoot/showHidden/directory`，保留 pages/layout/panes/apps id 和文本内容；0.3.0 多标签状态同样保留。
 - `toPersistedState` 剔除 `expandedPaneId`、`focusedPaneId`、`terminalCwds`。root 不匹配时沿用丢弃/新建策略；旧 Electron 状态不导入。
 
 ## Host 与包
 
-Host 仍是同一同源 owner API（POST、请求头、JSON、8 MB、PTY/文件操作）；0.6.0 新增 `fs/read-image` 返回 base64 图片（32 MB 原始大小上限），并保留 `fs/stat`、bootstrap 中的 `home`、PTY cwd 请求/回传。无新增权限模型或跨域路由。`package.json` 版本 **0.6.0**；Vite 输出约 2.1 MB 的 Client bundle，React 由 DSH 提供，Ghostty wasm 内联。
+Host 仍是同一同源 owner API（POST、x-agent-work-studio header、JSON、8 MB 请求，PTY/文件操作）；0.7.0 新增 `fs/read-document`、`fs/open-external` 与 `plugins` 内部 PDF 资源的 owner GET route（`/agent-work-studio/assets`），并保留 `fs/stat`、bootstrap 中的 `home`、PTY cwd。读取文件仍由同用户 OS 权限约束，没有新增权限模型或跨域网络请求。`package.json` 版本 **0.7.0**；Vite 输出约 5.48 MB Client bundle（gzip 约 1.74 MB），React 由 DSH 提供，Ghostty wasm 与 PDF.js worker 内联。新增依赖：`mathjax-full`、`pdfjs-dist`、`read-excel-file`（无已报 audit 漏洞）。
 
 ## 测试、真实验证与风险
 
-- 自动化 **10 个文件 90 项**：`workbench.test.ts`（含窗口设置/图片 app/Markdown 模式/焦点/目录上下文、`createWindow` 四向与空区、Session/native 去重、schema1/2/3/4→5 迁移）、`markdown.test.ts`（渲染安全/任务列表/表格、块边界、活动块和链接路径解析）、`fileKinds.test.ts`、`files.test.ts`（含图片 MIME/base64/大小上限）、`layout.test.ts`、`controller.test.ts`、`host.test.ts`、`terminals.test.ts`、`paths.test.ts`、`styles.test.ts`。
-- 真实验证见 STATUS：DSH Desktop 0.3.0-rc.4 上验证了 0.6.0 的真实 Markdown 编辑/源码/阅读切换、点击渲染块进入可编辑源码、上下箭头跨块、输入后其他块实时渲染、撤销、未保存修改在模式切换后保留、模式跨插件 reload 持久化、只读图片窗口加载与缩放；之前 0.5.0 的文件根/隐藏/标题菜单/新建/终端 cwd 等验证记录仍在历史提交与 README。
+- 自动化 **12 个文件 111 项**：`livePreview.test.ts`（行内装饰几何/公式 widget/activeMath/表格进入源码）、`markdown.test.ts`（MathJax 行内块/安全/错误/范围）、`documents.test.ts`（PDF/XLSX、fake 转换、默认应用命令、PDF 资产白名单）、`workbench.test.ts`（document 分流、settings、schema5→6）、`host.test.ts`（文档/默认应用路由）、`fileKinds.test.ts` 等；其余 layout/controller/files/terminals/paths/styles 保留。
+- 真实验证见 STATUS：DSH Desktop 0.3.0-rc.4 上验证了 0.7.0 的真实行内标题/粗体标记、公式浮动预览输入更新/撤销/上下导航、源码/阅读模式、设置即时效果/持久化、PDF 渲染缩放、DOCX/PPTX 转换中文显示、XLSX 多 sheet、CSV 编辑保存；0.5.0/0.6.0 的完整手测未在本版重跑。
 - 剩余风险：live main entry 捕获 / `conversation.content(embedded)` / SessionProvider / theme tokens 仍是随 DSH 升级变化的版本适配接口；未做冷重启、多平台验证。跨工作区移动不是保活 React 实例，只保证持久数据/会话/PTY 保留。`lsof` cwd 轮询依赖本地 shell 进程（macOS），SSH 远端/子进程内部 chdir 不覆盖；新窗口切换未捕获 native page 时有短暂 main 面板切换。
 - 仍然没有操作系统级窗口；所有工作区、预览和窗口都在 DSH 右侧主区域内。

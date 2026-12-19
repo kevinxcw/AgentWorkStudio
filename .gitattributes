@@ -1,0 +1,4 @@
+tests/fixtures/documents/*.pdf binary
+tests/fixtures/documents/*.docx binary
+tests/fixtures/documents/*.pptx binary
+tests/fixtures/documents/*.xlsx binary

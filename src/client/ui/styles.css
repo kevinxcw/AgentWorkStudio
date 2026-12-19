@@ -24,6 +24,10 @@
   --aws-font: var(--dsw-font-family, var(--dsh-font-family-text, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif));
   --aws-mono: var(--ds-font-family-code, var(--dsh-font-family-code, "SFMono-Regular", Menlo, Consolas, monospace));
   --aws-content-size: var(--dsh-content-font-size, 13px);
+  --aws-editor-font-size: 14px;
+  --aws-editor-line-height: 1.75;
+  --aws-editor-font-family: var(--aws-font);
+  --aws-editor-code-font-family: var(--aws-mono);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -1213,6 +1217,7 @@
 
 /* Editor */
 .aws-root .editor-shell {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -1391,15 +1396,20 @@
 
 .aws-root .editor-code .cm-scroller {
   overflow: auto;
-  font-family: var(--aws-mono);
+  font-family: var(--aws-editor-code-font-family, var(--aws-mono));
+  line-height: var(--aws-editor-line-height, 1.75);
 }
 
 .aws-root .editor-code .cm-line {
   padding: 0 10px 0 5px;
 }
 
-.aws-root .editor-code .cm-markdown-live .cm-gutters {
+.aws-root .editor-shell.editor-hide-gutters .editor-code .cm-gutters {
   display: none;
+}
+
+.aws-root .editor-markdown-shell .editor-code .cm-scroller {
+  font-family: var(--aws-editor-font-family, var(--aws-font));
 }
 
 .aws-root .editor-code .cm-markdown-live .cm-content {
@@ -1408,10 +1418,6 @@
 
 .aws-root .editor-code .cm-markdown-live .cm-line {
   padding: 0 18px 0 12px;
-}
-
-.aws-root .editor-code .cm-markdown-live .cm-line.cm-md-active-block {
-  background: color-mix(in srgb, var(--aws-hover) 60%, transparent);
 }
 
 /* Markdown, shared by reading mode and inactive live-preview blocks. */
@@ -1448,9 +1454,9 @@
 
 .aws-root .md-body {
   color: var(--aws-text);
-  font-family: var(--aws-font);
-  font-size: 14px;
-  line-height: 1.75;
+  font-family: var(--aws-editor-font-family, var(--aws-font));
+  font-size: var(--aws-editor-font-size, 14px);
+  line-height: var(--aws-editor-line-height, 1.75);
   overflow-wrap: anywhere;
 }
 
@@ -1565,7 +1571,7 @@
 .aws-root .md-body pre code {
   padding: 0;
   background: transparent;
-  font-size: 12px;
+  font-size: 0.9em;
   white-space: pre;
 }
 
@@ -2816,4 +2822,632 @@ body.is-moving-window * {
   .aws-root .page-tabs {
     max-width: 52vw;
   }
+}
+
+/* Inline Markdown Live Preview: one source, final typography at all times. */
+.aws-root .editor-code .cm-line.cm-md-heading {
+  font-family: var(--aws-editor-font-family, var(--aws-font));
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.aws-root .editor-code .cm-line.cm-md-heading.cm-md-h1 {
+  padding-bottom: 0.28em;
+  border-bottom: 1px solid var(--aws-border-soft);
+  font-size: 1.75em;
+}
+
+.aws-root .editor-code .cm-line.cm-md-heading.cm-md-h2 {
+  padding-bottom: 0.2em;
+  border-bottom: 1px solid color-mix(in srgb, var(--aws-border-soft) 70%, transparent);
+  font-size: 1.4em;
+}
+
+.aws-root .editor-code .cm-line.cm-md-heading.cm-md-h3 { font-size: 1.2em; }
+.aws-root .editor-code .cm-line.cm-md-heading.cm-md-h4 { font-size: 1.07em; }
+.aws-root .editor-code .cm-line.cm-md-heading.cm-md-h5 { font-size: 1em; }
+.aws-root .editor-code .cm-line.cm-md-heading.cm-md-h6 { color: var(--aws-text-soft); font-size: 0.94em; }
+
+.aws-root .editor-code .cm-md-strong { font-weight: 650; }
+.aws-root .editor-code .cm-md-em { font-style: italic; }
+.aws-root .editor-code .cm-md-strike { text-decoration: line-through; color: var(--aws-muted); }
+
+.aws-root .editor-code .cm-md-inline-code {
+  padding: 0.12em 0.32em;
+  border-radius: 4px;
+  background: var(--aws-bg-soft);
+  font-family: var(--aws-editor-code-font-family, var(--aws-mono));
+  font-size: 0.9em;
+}
+
+.aws-root .editor-code .cm-md-link {
+  color: var(--aws-link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--aws-link) 40%, transparent);
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+
+.aws-root .editor-code .cm-md-list-mark {
+  color: var(--aws-muted);
+}
+
+.aws-root .editor-code .cm-md-quote-line {
+  border-left: 3px solid color-mix(in srgb, var(--aws-accent) 48%, var(--aws-border));
+  color: var(--aws-text-soft);
+}
+
+.aws-root .editor-code .cm-md-codeblock {
+  padding-left: 16px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-text);
+  font-family: var(--aws-editor-code-font-family, var(--aws-mono));
+  font-size: 0.9em;
+  line-height: 1.55;
+}
+
+.aws-root .editor-code .cm-md-task-checkbox {
+  display: inline-flex;
+  vertical-align: -1px;
+}
+
+.aws-root .editor-code .cm-md-task-checkbox input {
+  width: 13px;
+  height: 13px;
+  margin: 0 0.34em 0 0;
+  accent-color: var(--aws-accent);
+  pointer-events: none;
+}
+
+.aws-root .editor-code .cm-md-math-unrendered {
+  color: var(--aws-error);
+  text-decoration: underline dotted;
+}
+
+.aws-root .editor-code .cm-md-inline-image-widget {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+  cursor: text;
+}
+
+.aws-root .cm-md-inline-image-widget .md-image {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.25em 0;
+  border-radius: 6px;
+  vertical-align: middle;
+}
+
+.aws-root .editor-code .cm-md-math-widget {
+  vertical-align: middle;
+  cursor: text;
+}
+
+/* MathJax SVG (offline, no fonts or scripts are fetched). */
+.aws-root .md-math .mjx-container {
+  display: inline-block;
+  margin: 0 !important;
+  line-height: 1.2;
+}
+
+.aws-root .md-math svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.aws-root .md-math-inline-display {
+  display: block;
+  margin: 0.72em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.aws-root .md-math-inline-display .mjx-container,
+.aws-root .md-math-block .mjx-container {
+  display: block !important;
+  margin: 0 !important;
+  text-align: center;
+}
+
+.aws-root .md-math-block {
+  margin: 0.8em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.aws-root .md-math-error {
+  color: var(--aws-error);
+  text-decoration: underline dotted;
+}
+
+.aws-root .editor-code .md-math-block-widget {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.aws-root .editor-code .cm-tooltip.md-math-preview-popover {
+  width: max-content;
+  max-width: min(720px, calc(100vw - 32px));
+  max-height: min(50vh, 420px);
+  padding: 8px 12px 10px;
+  overflow: hidden;
+  border: 1px solid var(--aws-border);
+  border-radius: 9px;
+  background: var(--aws-bg-overlay);
+  box-shadow: 0 10px 30px color-mix(in srgb, #000 24%, transparent);
+  color: var(--aws-text);
+  font-family: var(--aws-font);
+  font-size: 13px;
+  line-height: 1.45;
+  pointer-events: none;
+  user-select: none;
+  z-index: 500;
+}
+
+.aws-root .md-math-preview-label {
+  margin-bottom: 5px;
+  color: var(--aws-muted);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+
+.aws-root .md-math-preview-body {
+  overflow: auto;
+  text-align: center;
+}
+
+.aws-root .md-math-preview-body .mjx-container {
+  display: block !important;
+  margin: 0 !important;
+  text-align: center;
+}
+
+.aws-root .md-math-preview-error {
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--aws-error) 10%, transparent);
+  color: var(--aws-error);
+  font-size: 11px;
+  text-align: left;
+}
+
+/* Editor toolbar controls and global settings dialog. */
+.aws-root .editor-tool-icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 8px;
+  border: 1px solid var(--aws-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--aws-text-soft);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.aws-root .editor-tool-icon-button:hover:not(:disabled) {
+  background: var(--aws-hover);
+  color: var(--aws-text);
+}
+
+.aws-root .editor-tool-icon-button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.aws-root .editor-default-app-error {
+  flex: none;
+  color: var(--aws-error);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.aws-root .editor-settings-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 160;
+}
+
+.aws-root .editor-settings-scrim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, var(--aws-bg) 36%, transparent);
+  cursor: default;
+}
+
+.aws-root .editor-settings-panel {
+  position: absolute;
+  top: 42px;
+  right: 12px;
+  width: min(430px, calc(100% - 24px));
+  max-height: calc(100% - 58px);
+  padding: 14px;
+  overflow: auto;
+  border: 1px solid var(--aws-border);
+  border-radius: 11px;
+  outline: none;
+  background: var(--aws-bg-overlay);
+  box-shadow: 0 14px 40px color-mix(in srgb, #000 28%, transparent);
+  color: var(--aws-text);
+  font-family: var(--aws-font);
+  font-size: 12px;
+}
+
+.aws-root .editor-settings-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.aws-root .editor-settings-header h3 {
+  margin: 0 0 3px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.aws-root .editor-settings-header p {
+  margin: 0;
+  color: var(--aws-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.aws-root .editor-settings-grid {
+  display: grid;
+  gap: 9px;
+}
+
+.aws-root .editor-setting-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 29px;
+  color: var(--aws-text-soft);
+  font-size: 11.5px;
+}
+
+.aws-root .editor-setting-row select {
+  width: 100%;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--aws-border);
+  border-radius: 6px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-text);
+  font-size: 11.5px;
+}
+
+.aws-root .editor-setting-range {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.aws-root .editor-setting-range input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--aws-accent);
+}
+
+.aws-root .editor-setting-range output {
+  width: 38px;
+  flex: none;
+  color: var(--aws-text);
+  font-family: var(--aws-mono);
+  font-size: 11px;
+  text-align: right;
+}
+
+.aws-root .editor-setting-checks {
+  display: flex;
+  gap: 18px;
+}
+
+.aws-root .editor-setting-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.aws-root .editor-setting-checks input {
+  accent-color: var(--aws-accent);
+}
+
+.aws-root .editor-settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 13px;
+  padding-top: 10px;
+  border-top: 1px solid var(--aws-border-soft);
+  color: var(--aws-faint);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.aws-root .editor-settings-reset {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 7px;
+  border: 1px solid var(--aws-border);
+  border-radius: 6px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-text-soft);
+  font-size: 10.5px;
+}
+
+.aws-root .editor-settings-reset:disabled {
+  opacity: 0.38;
+}
+
+/* Read-only PDF / Office viewer. */
+.aws-root .document-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.aws-root .document-kind-label,
+.aws-root .document-converted-label {
+  flex: none;
+  color: var(--aws-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.aws-root .document-kind-label {
+  padding: 2px 6px;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 5px;
+  background: var(--aws-bg-soft);
+}
+
+.aws-root .document-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.aws-root .pdf-viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--aws-bg);
+}
+
+.aws-root .pdf-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--aws-border-soft);
+}
+
+.aws-root .pdf-page-status {
+  color: var(--aws-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.aws-root .pdf-zoom-controls .image-zoom-label {
+  min-width: 42px;
+}
+
+.aws-root .pdf-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: color-mix(in srgb, var(--aws-bg-soft) 82%, var(--aws-bg));
+}
+
+.aws-root .pdf-pages {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 20px 24px 48px;
+}
+
+.aws-root .pdf-page {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 3px;
+  background: var(--aws-bg);
+  box-shadow: 0 3px 14px color-mix(in srgb, #000 10%, transparent);
+}
+
+.aws-root .pdf-page-canvas {
+  display: block;
+}
+
+.aws-root .pdf-page-pending,
+.aws-root .pdf-page-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--aws-faint);
+  font-size: 11px;
+}
+
+.aws-root .pdf-page-error {
+  padding: 20px;
+  color: var(--aws-error);
+  text-align: center;
+}
+
+.aws-root .pdf-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--aws-muted);
+  font-size: 11.5px;
+}
+
+/* Read-only spreadsheet grid. */
+.aws-root .spreadsheet-viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--aws-bg);
+}
+
+.aws-root .spreadsheet-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--aws-border-soft);
+  background: var(--aws-bg);
+}
+
+.aws-root .spreadsheet-tab {
+  flex: none;
+  max-width: 180px;
+  height: 24px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--aws-muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aws-root .spreadsheet-tab:hover {
+  background: var(--aws-hover);
+  color: var(--aws-text);
+}
+
+.aws-root .spreadsheet-tab.is-active {
+  border-color: var(--aws-border-soft);
+  background: var(--aws-bg-soft);
+  color: var(--aws-text);
+}
+
+.aws-root .spreadsheet-summary {
+  flex: none;
+  margin-left: auto;
+  padding-left: 10px;
+  color: var(--aws-faint);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.aws-root .spreadsheet-notice {
+  flex: none;
+  padding: 5px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--aws-warn) 18%, transparent);
+  background: color-mix(in srgb, var(--aws-warn) 7%, transparent);
+  color: var(--aws-warn);
+  font-size: 10.5px;
+}
+
+.aws-root .spreadsheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--aws-bg);
+}
+
+.aws-root .spreadsheet-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  color: var(--aws-text);
+  font-family: var(--aws-editor-font-family, var(--aws-font));
+  font-size: var(--aws-editor-font-size, 13px);
+  line-height: 1.5;
+}
+
+.aws-root .spreadsheet-table th,
+.aws-root .spreadsheet-table td {
+  min-width: 86px;
+  max-width: 420px;
+  padding: 4px 7px;
+  overflow: hidden;
+  border-right: 1px solid var(--aws-border-soft);
+  border-bottom: 1px solid var(--aws-border-soft);
+  text-align: left;
+  text-overflow: ellipsis;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.aws-root .spreadsheet-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 28px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-muted);
+  font-family: var(--aws-font);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.aws-root .spreadsheet-table tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 42px;
+  min-width: 42px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-faint);
+  font-family: var(--aws-font);
+  font-size: 10px;
+  font-weight: 400;
+  text-align: right;
+}
+
+.aws-root .spreadsheet-table thead .spreadsheet-corner {
+  left: 0;
+  z-index: 3;
+  min-width: 42px;
+  width: 42px;
 }

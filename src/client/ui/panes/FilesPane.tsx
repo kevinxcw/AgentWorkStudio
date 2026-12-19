@@ -5,10 +5,12 @@ import {
   ChevronRight,
   File,
   FileCode2,
+  FileSpreadsheet,
   FileText,
   Folder,
   FolderOpen,
   Image as ImageIcon,
+  Presentation,
   LoaderCircle,
   RefreshCw,
   X,
@@ -27,6 +29,9 @@ function iconForFile(name: string) {
   if (/\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/.test(lower)) {
     return ImageIcon
   }
+  if (lower.endsWith('.xlsx')) return FileSpreadsheet
+  if (lower.endsWith('.pptx')) return Presentation
+  if (lower.endsWith('.pdf') || lower.endsWith('.docx')) return FileText
   if (
     lower.endsWith('.md') ||
     lower.endsWith('.txt') ||

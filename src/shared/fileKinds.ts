@@ -9,7 +9,8 @@ export type ImageMime =
   | 'image/bmp'
   | 'image/svg+xml'
 
-export type LocalFileKind = 'markdown' | 'image' | 'text'
+export type ReadonlyDocumentKind = 'pdf' | 'docx' | 'pptx' | 'xlsx'
+export type LocalFileKind = 'markdown' | 'image' | 'document' | 'text'
 
 const IMAGE_MIME_BY_EXTENSION: Record<string, ImageMime> = {
   png: 'image/png',
@@ -20,6 +21,13 @@ const IMAGE_MIME_BY_EXTENSION: Record<string, ImageMime> = {
   avif: 'image/avif',
   bmp: 'image/bmp',
   svg: 'image/svg+xml',
+}
+
+const READONLY_DOCUMENT_KIND_BY_EXTENSION: Record<string, ReadonlyDocumentKind> = {
+  pdf: 'pdf',
+  docx: 'docx',
+  pptx: 'pptx',
+  xlsx: 'xlsx',
 }
 
 /** Lowercase extension without the dot; dotfiles such as `.gitignore` have none. */
@@ -46,7 +54,18 @@ export function isImagePath(path: string): boolean {
   return imageMimeForPath(path) !== undefined
 }
 
+export function readonlyDocumentKindForPath(path: string): ReadonlyDocumentKind | undefined {
+  return READONLY_DOCUMENT_KIND_BY_EXTENSION[fileExtension(path)]
+}
+
+export function isReadonlyDocumentPath(path: string): boolean {
+  return readonlyDocumentKindForPath(path) !== undefined
+}
+
 export function localFileKind(path: string): LocalFileKind {
   if (isImagePath(path)) return 'image'
+  if (isReadonlyDocumentPath(path)) return 'document'
+  // CSV/TSV intentionally stay in the editor: their source text is directly
+  // editable. "Open with default app" is the route to a spreadsheet UI.
   return markdownFileKind(path)
 }
