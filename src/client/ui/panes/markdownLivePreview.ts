@@ -621,10 +621,23 @@ export function createLivePreviewState(state: EditorState, analysis: MarkdownTre
     if (node.name === 'Blockquote') {
       addLineDecoration(ranges, state, node.from, node.to, 'cm-md-quote-line')
       if (!active) {
-        for (const mark of directChildren(node, 'QuoteMark')) {
-          const trailingSpace = source[mark.to] === ' ' ? 1 : 0
-          ranges.push(Decoration.replace({}).range(mark.from, mark.to + trailingSpace))
+        // Lezer only attaches the first line's QuoteMark directly to the
+        // Blockquote. Continuation markers live inside its Paragraph (and
+        // nested inline containers), so walking direct children alone leaves
+        // the second and later lines' ">" visible in Live Preview. Nested
+        // Blockquotes are skipped here and handled by their own visit below.
+        const hideQuoteMarks = (parent: SyntaxNode): void => {
+          for (const child of directChildren(parent)) {
+            if (child.name === 'Blockquote') continue
+            if (child.name === 'QuoteMark') {
+              const trailingSpace = source[child.to] === ' ' ? 1 : 0
+              ranges.push(Decoration.replace({}).range(child.from, child.to + trailingSpace))
+              continue
+            }
+            hideQuoteMarks(child)
+          }
         }
+        hideQuoteMarks(node)
       }
       for (const child of directChildren(node)) walkInline(child)
       return

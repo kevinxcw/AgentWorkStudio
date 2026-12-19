@@ -25,6 +25,7 @@ import { EditorPane } from '../panes/EditorPane'
 import { ImagePane } from '../panes/ImagePane'
 import { DocumentPane } from '../panes/DocumentPane'
 import { TerminalPane } from '../panes/TerminalPane'
+import { DshTerminalPane } from '../panes/DshTerminalPane'
 import { SessionWindow } from './SessionWindow'
 import { NativePageWindow } from './NativePageWindow'
 import { PaneErrorBoundary } from './PaneErrorBoundary'
@@ -35,6 +36,7 @@ const KIND_ICON: Record<AppKind, LucideIcon> = {
   image: ImageIcon,
   document: FileText,
   terminal: SquareTerminal,
+  'dsh-terminal': SquareTerminal,
   session: MessageSquareText,
   'dsh-page': PanelsTopLeft,
 }
@@ -209,6 +211,7 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
           </PaneErrorBoundary>
         )}
         {app.kind === 'terminal' && <TerminalPane appId={app.id} paneId={paneId} />}
+        {app.kind === 'dsh-terminal' && <DshTerminalPane appId={app.id} paneId={paneId} />}
         {app.kind === 'session' && <SessionWindow app={app} />}
         {app.kind === 'dsh-page' && <NativePageWindow app={app} />}
       </div>

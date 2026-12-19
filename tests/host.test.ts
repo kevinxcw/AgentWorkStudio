@@ -46,12 +46,12 @@ describe('StateStore', () => {
     delete legacy.modeEnabled
     await fs.writeFile(store.file, JSON.stringify(legacy), 'utf8')
     const loaded = await store.load()
-    expect(loaded).toMatchObject({ schemaVersion: 7, modeEnabled: false })
+    expect(loaded).toMatchObject({ schemaVersion: 8, modeEnabled: false })
     expect(loaded?.pages).toEqual(current.pages)
 
     const v2 = { ...current, schemaVersion: 2, modeEnabled: true }
     await fs.writeFile(store.file, JSON.stringify(v2), 'utf8')
-    expect(await store.load()).toMatchObject({ schemaVersion: 7, modeEnabled: true })
+    expect(await store.load()).toMatchObject({ schemaVersion: 8, modeEnabled: true })
   })
 })
 

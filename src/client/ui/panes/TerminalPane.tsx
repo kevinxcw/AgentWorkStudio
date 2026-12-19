@@ -30,7 +30,7 @@ export const TERMINAL_FONT_FAMILY = [
 
 export const TERMINAL_FONT_SIZE = 13
 
-function getGhostty(): Promise<Ghostty> {
+export function getGhostty(): Promise<Ghostty> {
   if (!ghosttyPromise) ghosttyPromise = Ghostty.load(ghosttyWasmUrl)
   return ghosttyPromise
 }

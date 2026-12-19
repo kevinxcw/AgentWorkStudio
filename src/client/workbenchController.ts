@@ -2,6 +2,7 @@ import type { WindowPlacement, WorkbenchState } from '../shared/types'
 import { errorMessage, workbenchApi } from './api'
 import { PANEL_KEY } from './constants'
 import { normalizeAbsolutePath } from '../shared/paths'
+import { collectPaneIds, largestPaneId } from './ui/state/layout'
 import {
   createInitialState,
   fromPersistedState,
@@ -35,6 +36,13 @@ interface ControllerSnapshot {
 interface HeldSession {
   sessionId: string
   reference: any
+}
+
+/** Capabilities the sidebar bridge lends to the controller-owned workbench. */
+export interface WorkbenchSidebarBridge {
+  viewForDshTerminal(app: any, paneId: string): any
+  closeDshTerminal(app: any, paneId: string): void
+  refresh(): void
 }
 
 const PANEL_TITLES: Record<string, string> = {
@@ -74,6 +82,10 @@ export class WorkbenchController {
     placement: WindowPlacement | undefined
   } | null = null
   private pendingNativeTimer: ReturnType<typeof setTimeout> | undefined
+  private sidebarBridge: WorkbenchSidebarBridge | undefined
+  private unsubscribeSessionList: (() => void) | undefined
+  private readonly sessionRetainWarnings = new Set<string>()
+  private sessionSyncScheduled = false
 
   constructor(private readonly ctx: any) {}
 
@@ -89,6 +101,7 @@ export class WorkbenchController {
   start(): void {
     if (this.started || this.disposed) return
     this.started = true
+    this.unsubscribeSessionList = this.ctx.sessions?.list?.subscribe?.(() => this.scheduleSessionSync())
     void this.boot()
   }
 
@@ -115,6 +128,83 @@ export class WorkbenchController {
 
   getSessionReference(appId: string): any | undefined {
     return this.sessionReferences.get(appId)?.reference
+  }
+
+  setSidebarBridge(bridge: WorkbenchSidebarBridge | undefined): void {
+    this.sidebarBridge = bridge
+  }
+
+  /** Resolve (and lazily create) the DSH persistent-terminal model for a bridge window. */
+  getDshTerminalView(app: any, paneId: string): any {
+    return this.sidebarBridge?.viewForDshTerminal(app, paneId)
+  }
+
+  /** Recompute DSH terminal window holds after a view creates its content binding. */
+  refreshSidebarBridge(): void {
+    this.sidebarBridge?.refresh()
+  }
+
+  /** Best source pane for a sidebar-initiated window open. */
+  anchorPaneForSession(sessionId?: string): string | undefined {
+    const state = this.snapshot.state
+    if (!state) return undefined
+    const focused = state.focusedPaneId
+    const focusedApp = focused && state.panes[focused] ? state.apps[state.panes[focused]!.appId] : undefined
+    if (
+      focused
+      && (focusedApp?.kind === 'session' || focusedApp?.kind === 'dsh-terminal')
+      && (!sessionId || focusedApp.sessionId === sessionId)
+    ) {
+      return focused
+    }
+    const active = state.pages.find((page) => page.id === state.activePageId) ?? state.pages[0]
+    if (sessionId && active) {
+      for (const paneId of collectPaneIds(active.layout)) {
+        const app = state.apps[state.panes[paneId]?.appId]
+        if ((app?.kind === 'session' || app?.kind === 'dsh-terminal') && app.sessionId === sessionId) {
+          return paneId
+        }
+      }
+    }
+    if (focused && state.panes[focused]) return focused
+    return active ? largestPaneId(active.layout) ?? undefined : undefined
+  }
+
+  /** Source conversation of the most recent window interaction, when it is a Session. */
+  sourceSessionId(): string | undefined {
+    const state = this.snapshot.state
+    if (!state) return undefined
+    const focused = state.focusedPaneId
+    const app = focused && state.panes[focused] ? state.apps[state.panes[focused]!.appId] : undefined
+    if (app?.kind === 'session' || app?.kind === 'dsh-terminal') return app.sessionId
+    return undefined
+  }
+
+  /**
+   * Last-resort default DSH behavior for sidebar content the workbench cannot
+   * host: leave workbench mode, show the source Session in the native main
+   * area, and let the original DSH action open its real right Sidebar.
+   */
+  async fallbackToNativeSidebar(sessionId?: string): Promise<boolean> {
+    if (!this.isEnabled()) return true
+    this.setModeEnabled(false)
+    if (sessionId) {
+      try {
+        this.ctx.uiWorkspace?.openSession?.(sessionId)
+      } catch (error) {
+        console.warn('[agent-work-studio] sidebar fallback could not select the Session:', errorMessage(error))
+      }
+    }
+    const sidebar = this.ctx.get?.('sidebarRight') ?? this.ctx.sidebarRight
+    for (let attempt = 0; attempt < 180; attempt++) {
+      if (!this.isEnabled()) {
+        const mounted = sidebar?.mounted?.getSnapshot?.()
+        if (sessionId ? mounted === sessionId : mounted !== undefined) return true
+      }
+      await new Promise((resolve) => setTimeout(resolve, 16))
+    }
+    console.warn('[agent-work-studio] sidebar fallback timed out waiting for a DSH Session surface')
+    return false
   }
 
   /** Host home for `~` display/resolution; available after bootstrap. */
@@ -284,6 +374,10 @@ export class WorkbenchController {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.unsubscribeSessionList?.()
+    this.unsubscribeSessionList = undefined
+    this.sessionRetainWarnings.clear()
+    this.sessionSyncScheduled = false
     if (this.saveTimer !== undefined) clearTimeout(this.saveTimer)
     this.clearPendingNativeOpen()
     const current = this.snapshot.state
@@ -326,6 +420,15 @@ export class WorkbenchController {
   }
 
   private commit(next: WorkbenchState): void {
+    const previous = this.snapshot.state
+    if (previous && this.sidebarBridge) {
+      for (const [paneId, pane] of Object.entries(previous.panes)) {
+        const app = previous.apps[pane.appId]
+        if (app?.kind !== 'dsh-terminal') continue
+        if (next.panes[paneId]?.appId === app.id) continue
+        this.sidebarBridge.closeDshTerminal(app, paneId)
+      }
+    }
     this.syncSessionReferences(next)
     this.patch({ state: next, saveError: null })
     this.scheduleSave()
@@ -345,15 +448,37 @@ export class WorkbenchController {
     for (const app of Object.values(state.apps)) {
       if (app.kind !== 'session' || !app.sessionId || this.sessionReferences.has(app.id)) continue
       try {
-        const reference = this.ctx.sessions.retain(app.sessionId, {
+        const target = app.sessionParentId && app.sessionMode
+          ? {
+              parentSessionId: app.sessionParentId,
+              childSessionId: app.sessionId,
+              mode: app.sessionMode,
+            }
+          : app.sessionId
+        const reference = this.ctx.sessions.retain(target, {
           source: 'agentWorkStudio',
           facets: { conversation: true },
         })
         this.sessionReferences.set(app.id, { sessionId: app.sessionId, reference })
+        this.sessionRetainWarnings.delete(app.id)
       } catch (error) {
-        console.warn('[agent-work-studio] could not retain Session:', errorMessage(error))
+        if (!this.sessionRetainWarnings.has(app.id)) {
+          this.sessionRetainWarnings.add(app.id)
+          console.warn('[agent-work-studio] could not retain Session:', errorMessage(error))
+        }
       }
     }
+  }
+
+  /** The list publishes its first hydrated entries after boot; coalesce retries. */
+  private scheduleSessionSync(): void {
+    if (this.sessionSyncScheduled || this.disposed) return
+    this.sessionSyncScheduled = true
+    queueMicrotask(() => {
+      this.sessionSyncScheduled = false
+      const state = this.snapshot.state
+      if (!this.disposed && state) this.syncSessionReferences(state)
+    })
   }
 
   private scheduleSave(): void {

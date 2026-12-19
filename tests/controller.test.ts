@@ -142,6 +142,29 @@ describe('WorkbenchController', () => {
     booted.controller.dispose()
   })
 
+  it('retains subagent child Sessions through their parent-and-mode address', async () => {
+    const booted = await bootedController(null, true)
+    booted.controller.dispatch({
+      type: 'openSessionWindow',
+      sessionId: 'child-session',
+      title: 'Child',
+      parentSessionId: 'parent-session',
+      mode: 'continuable',
+    })
+    expect(booted.sessions.retain).toHaveBeenCalledWith(
+      {
+        parentSessionId: 'parent-session',
+        childSessionId: 'child-session',
+        mode: 'continuable',
+      },
+      { source: 'agentWorkStudio', facets: { conversation: true } },
+    )
+    const state = booted.controller.getSnapshot().state!
+    const app = Object.values(state.apps).find((candidate) => candidate.sessionId === 'child-session')!
+    expect(booted.controller.getSessionReference(app.id)).toBeDefined()
+    booted.controller.dispose()
+  })
+
   it('creates a DSH-native blank Session through workspace membership and picks directories on request', async () => {
     const booted = await bootedController(null, true)
     expect(await booted.controller.pickDirectory()).toBe('/tmp/data')

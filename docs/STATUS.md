@@ -1,10 +1,16 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-19。版本 `0.8.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-19。版本 `0.9.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
 
 ## 结论
 
-`0.8.0` 在 0.7.0 基础上完成：按钮文字修复、按窗口视图状态持久化（schema 7）、显示公式编辑高度稳定、Obsidian 双链/嵌入、Mermaid、PDF/Office/XLSX/图片的 Ctrl+滚轮缩放，以及终端字体回退和 DOM 滚动条。
+`0.9.0` 在 0.8.0 基础上完成：Session 本地链接修复、通用 `sidebarRight` 打开/关闭窗口桥、多行 Markdown 引用标记修复、PDF 缩放双缓冲/预览渲染，以及 schema 8 迁移。
+
+- **Session 链接与侧栏桥**：`sidebarRight` 的 `openResource/openResourceIn/openTab/openTabIn/openContent/openTabFromTarget` 在工作台模式下先于 DSH `require()` 捕获。文件资源走工作台窗口；`subagentchat` 创建带 `sessionParentId/sessionMode` 的真实 Session 窗口；`terminal` 创建 `dsh-terminal` 窗口，绑定 DSH `TerminalView`（持久进程、hold、关闭清理）。其余资源或文件适配失败时退出工作台并回到默认 DSH；外部应用动作不经桥拦。
+- **持久终端语义**：Agent 运行中的终端由桥接层 `webTerminals.watch` 自动开窗；`retainTabs` 联合原来的 DSH 侧栏 tabs 与工作台终端窗口。用户关闭窗口调用 `webTerminals.close`（结束进程）；进程自然退出窗口保留并显示状态；Agent 控制终端离开 roster 时按 DSH 插件规则关闭，用户控制的终端保留。终端输入/输出/接管通过 DSH `TerminalView`，Ghostty 仅做渲染；`snapshot.screen` 为空时直接 ack，避免 Ghostty WASM 的零长度写异常。
+- **多行引用**：`markdownLivePreview.ts` 递归隐藏 Blockquote 下各行的 `QuoteMark`（包括 Paragraph 内的后续行和嵌套引用）；光标在引用块内时保留原文。
+- **PDF 缩放**：全局状态/PDF.js 不再随每个 wheel 事件更新。`--pdf-preview-scale` + 页面矩形锚定先在 rAF 拉伸已完成的画面；停止 140ms 后才改 `renderScale`，可见页面双 canvas 后台重绘并只在成功后交换。每页缓存最后完成的 `(pdf, scale)`，离开视口取消任务，旧画面保持可见。缩放稳定后写一次 `paneUi`；滚轮/按钮共用同一路径。
+- **schema 8**：`AppKind` 增加 `dsh-terminal`；Session 可带父路由；新增持久终端字段。schema 7 只升版本并通过当前 validator；schema 1–6 原迁移链升到 8。旧三工作区在真实 reload 后保留。
 
 - **按钮**：主按钮前景改用 DSH `--dsw-alias-label-primary-foreground`；原来误用的 `brand-primary-invert` 与品牌填充其实指向同一颜色。「创建窗口」「重试启动」在真实界面可见；≤1040px 不再隐藏顶栏按钮文本。
 - **窗口视图持久化**：`paneUi` 按 `paneId` 保存文件树展开路径/滚动、编辑器选区/滚动/阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表/缩放/滚动、图片缩放/滚动。文件目录列表仅内存缓存；schema 7 从 1–6 兼容迁移。
@@ -14,7 +20,20 @@
 - **查看器缩放**：仅 PDF/DOCX/PPTX、XLSX、图片响应 Ctrl+滚轮（含触控板 Ctrl+wheel）；每个窗口独立持久化、临时百分比 HUD、Ctrl+0 恢复。PDF/Office 以真实 PDF.js scale 重绘；图片以光标锚定；XLSX 通过 `--aws-sheet-zoom` 缩放表格字体/行高/列宽。Markdown、文本编辑器、CSV 仍只由全局编辑器设置控制；终端与 Session 不缩放。
 - **终端**：Ghostty VT/WASM + Canvas 仍是渲染层，未嵌入 Ghostty 原生 GUI。默认字体栈优先 `JetBrainsMono Nerd Font Mono` / `JetBrainsMonoNL Nerd Font Mono`，回退 Sarasa Mono SC、SFMono、Apple Symbols/Color Emoji 等；新增可拖动/键盘可操作的 DOM 滚动条（存在 scrollback 才显示）。Ghostty 状态里的 Kitty/Sixel 图形协议不实现。
 
-## 已完成
+## 0.9.0 自动与真实 DSH 验证
+
+- **自动验证**：**15 个测试文件，142/142 通过**；`npm run typecheck`、strict `--noUnusedLocals --noUnusedParameters`（Client+Host）、`npm run build`、`git diff --check` 通过。新增 `tests/sidebarBridge.test.ts`（地址解析、子智能体/终端路由、回退后原 DSH 动作、方法恢复）；`livePreview.test.ts` 覆盖多行/嵌套引用；`workbench.test.ts` 覆盖 schema 7→8、session 父路由、dsh-terminal 去重与字段校验；`viewContracts.test.ts` 覆盖桥接与 PDF 热路径契约。
+- **真实 DSH Desktop（macOS，0.3.0-rc.4）**：
+  - 点击 示例工作区 A 会话里“已写入 示例文档.md…”的文件链接：在来源会话窗口下方分屏打开真实 Markdown 编辑器，可看到保存状态与正文，整页 reload 后窗口和文档仍恢复；不再出现 `sidebarRight: no session surface is mounted`。
+  - 真实 示例文档多行引用（首行和后续 `>` 行）在实时预览中全部收为引用排版；焦点进入引用块可显示原文；撤销后文件与磁盘一致。
+  - PDF：真实 46 页论文 viewer 初次渲染、工具栏 `+` 从 99%→119%、快捷连续四次 →247%、适应宽度回 99% 均正常；快速点击中现场截图无空白帧（旧图拉伸可见，HUD/百分比更新），停止后清晰重绘；`--pdf-preview-scale` 的锚定与双缓冲在真实渲染中验证。来源文档未被改动。
+  - 持久终端：用真实的 DSH `sidebarRight.openTabIn(...,'terminal',...)` 触发，窗口内显示 DSH 持久终端（`DSH 持久终端`、`运行中`、zsh 提示符），执行 `echo AWS_TERMINAL_OK` 得到回显；关闭窗口后 app 状态被清理，`webTerminals` 调用关闭流程；重载后持有同一 Host 终端并恢复屏幕。修复了首次空 snapshot 写入导致 Ghostty WASM `RangeError: offset is out of bounds` 的崩溃后再次复测通过。
+  - 回退：对未适配的侧栏内容（日志中的 `compaction-summary`；变更审查按钮同属未适配资源类）触发后，确认工作台模式关闭、原生主区域和右侧栏显示内容；重新打开工作台模式后测试窗口仍在（后恢复验证前用户状态）。
+  - schema：真实状态从 7 自动迁到 8 后读写；测试结束恢复验证前快照并让新 Host 再次迁移，原三工作区、7 个 apps、文档与设置与备份一致。
+- **验证边界**：子智能体聊天窗口的路由/父模式保留由单元测试与同一 Session 渲染路径覆盖，未在真实 UI 中点击一个运行中的子智能体条目；agent-origin 终端自动打开的真实 roster 事件未生成（实际验证是通过真实 `openTabIn` 建立同一 Host 终端并重载恢复）。`sidebarRight` 其他资源类型按设计回退 DSH，不声称都已窗口化。PDF 的高频按钮/快速缩放实测为旧图平滑拉伸+停止后清晰重绘；未做真实物理触控板捏合或逐帧性能量化。
+- **保留的 0.8.0 边界**：见下方历史清单中的 Obsidian 子集、Mermaid strict、数学守卫覆盖、终端字体依赖和平台限制，0.9.0 未扩大这些能力范围。
+
+## 0.8.0 历史验证清单
 
 - [x] **按钮与窄栏 CSS**：`--aws-accent-invert` 与模式开关 thumb 用 DSH paired foreground；1040px 媒体查询仅隐藏品牌文字，不隐藏 `新工作区/新建窗口/退出模式` 的 span。`tests/styles.test.ts` 防回归。
 - [x] **schema 7**：`PaneUiState` 为平铺可选字段；`SCHEMA_VERSION=7`，`LEGACY_SCHEMA_VERSIONS=[1..6]`。`isValidPaneUiState` 校验路径列表、缩放/滚动、工作表索引、缩放模式；`isValidPersistedState` 要求合法 `paneUi`。schema 6 加空映射；schema 4/5 加 `editorSettings` 与空映射；schema 1–3 原逻辑后补空映射，均保留布局/apps/documents。

@@ -1,6 +1,7 @@
 import rawStyles from './ui/styles.css?raw'
 import { PANEL_KEY, SESSION_SLOT } from './constants'
 import { installNativeBridge } from './nativeBridge'
+import { installSidebarRightBridge } from './sidebarRightBridge'
 import { WorkbenchController } from './workbenchController'
 import { WorkbenchPanel } from './ui/WorkbenchPanel'
 import { WorkbenchModeToggle } from './ui/components/WorkbenchModeToggle'
@@ -18,7 +19,9 @@ export function apply(ctx: any): void {
     document.head.append(style)
     controller.start()
     const disposeBridge = installNativeBridge(ctx, controller)
+    const disposeSidebarBridge = installSidebarRightBridge(ctx, controller)
     return () => {
+      disposeSidebarBridge()
       disposeBridge()
       style.remove()
       controller.dispose()

@@ -16,8 +16,10 @@ const APP_KINDS = new Set<AppKind>([
   'document',
   'session',
   'dsh-page',
+  'dsh-terminal',
 ])
 const MARKDOWN_VIEW_MODES = new Set<MarkdownViewMode>(['edit', 'source', 'read'])
+const SUBAGENT_WINDOW_MODES = new Set(['one-shot', 'continuable', 'unknown'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -69,6 +71,7 @@ function hasCanvasShape(value: Record<string, unknown>, allowEmptyLayouts: boole
 function isCommonApp(value: Record<string, unknown>): boolean {
   if (typeof value.id !== 'string' || !APP_KINDS.has(value.kind as AppKind)) return false
   if (value.customTitle !== undefined && typeof value.customTitle !== 'string') return false
+  if (value.title !== undefined && typeof value.title !== 'string') return false
   return true
 }
 
@@ -89,6 +92,15 @@ function isLegacyApp(value: unknown): boolean {
 function isCurrentApp(value: unknown): boolean {
   if (!isRecord(value) || !isCommonApp(value)) return false
   if (value.kind === 'session') {
+    const parent = value.sessionParentId
+    const mode = value.sessionMode
+    if (
+      (parent !== undefined || mode !== undefined)
+      && (typeof parent !== 'string' || parent.length === 0
+        || typeof mode !== 'string' || !SUBAGENT_WINDOW_MODES.has(mode))
+    ) {
+      return false
+    }
     return (
       typeof value.sessionId === 'string' &&
       value.sessionId.length > 0 &&
@@ -96,6 +108,17 @@ function isCurrentApp(value: unknown): boolean {
     )
   }
   if (value.kind === 'dsh-page') return typeof value.panelId === 'string' && value.panelId.length > 0
+  if (value.kind === 'dsh-terminal') {
+    return (
+      typeof value.sessionId === 'string' &&
+      value.sessionId.length > 0 &&
+      (value.directory === undefined || isAbsolutePath(value.directory)) &&
+      (value.dshTerminalId === undefined
+        || (typeof value.dshTerminalId === 'string' && value.dshTerminalId.length > 0)) &&
+      (value.dshShellPath === undefined
+        || (typeof value.dshShellPath === 'string' && value.dshShellPath.length > 0))
+    )
+  }
   if (value.kind === 'image') {
     return isAbsolutePath(value.filePath) && isAbsolutePath(value.directory)
   }
@@ -215,6 +238,10 @@ function resolved(value: unknown, workspaceRoot: string): unknown {
 export function migratePersistedState(value: unknown): PersistedWorkbenchState | null {
   if (isValidPersistedState(value)) return value
   if (!isRecord(value)) return null
+  if (value.schemaVersion === 7) {
+    const upgraded = { ...value, schemaVersion: SCHEMA_VERSION }
+    return isValidPersistedState(upgraded) ? upgraded : null
+  }
   if (value.schemaVersion === 6) {
     if (!hasValidStateBody(value)) return null
     return {

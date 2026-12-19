@@ -143,6 +143,10 @@ export function paneDirectory(
     const summary = sessions?.byId?.[app.sessionId ?? '']
     return absolute(summary?.cwd) ?? absolute(app.directory)
   }
+  if (app.kind === 'dsh-terminal') {
+    const summary = sessions?.byId?.[app.sessionId ?? '']
+    return absolute(app.directory) ?? absolute(summary?.cwd) ?? absolute(state.workspaceRoot)
+  }
   return undefined
 }
 
@@ -178,8 +182,24 @@ export type WorkbenchAction =
   | { type: 'addPage' }
   | { type: 'addLocalWindow'; kind: LocalAppKind; pageId?: string }
   | { type: 'createWindow'; spec: NewWindowSpec; placement?: WindowPlacement }
-  | { type: 'openSessionWindow'; sessionId: string; title?: string; placement?: WindowPlacement }
+  | {
+      type: 'openSessionWindow'
+      sessionId: string
+      title?: string
+      parentSessionId?: string
+      mode?: AppInstance['sessionMode']
+      placement?: WindowPlacement
+    }
   | { type: 'openNativeWindow'; panelId: string; title: string; placement?: WindowPlacement }
+  | {
+      type: 'openDshTerminalWindow'
+      sessionId: string
+      terminalId?: string
+      shellPath?: string
+      title?: string
+      directory?: string
+      placement?: WindowPlacement
+    }
   | {
       type: 'movePane'
       paneId: string
@@ -476,7 +496,39 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       if (existing) return focusExistingApp(state, existing)
       const title = action.title?.trim() || '会话'
       const page = state.pages.find((candidate) => candidate.id === state.activePageId) ?? state.pages[0]
-      const app: AppInstance = { id: newId('app'), kind: 'session', sessionId: action.sessionId, title }
+      const app: AppInstance = {
+        id: newId('app'),
+        kind: 'session',
+        sessionId: action.sessionId,
+        title,
+        ...(action.parentSessionId && action.mode
+          ? { sessionParentId: action.parentSessionId, sessionMode: action.mode }
+          : {}),
+      }
+      return createAppInPage(state, page, app, action.placement)
+    }
+
+    case 'openDshTerminalWindow': {
+      if (!action.sessionId) return state
+      if (action.terminalId) {
+        const existing = locateApp(
+          state,
+          (app) => app.kind === 'dsh-terminal'
+            && app.sessionId === action.sessionId
+            && app.dshTerminalId === action.terminalId,
+        )
+        if (existing) return focusExistingApp(state, existing)
+      }
+      const page = state.pages.find((candidate) => candidate.id === state.activePageId) ?? state.pages[0]
+      const app: AppInstance = {
+        id: newId('app'),
+        kind: 'dsh-terminal',
+        sessionId: action.sessionId,
+        title: action.title?.trim() || 'DSH 终端',
+        ...(action.terminalId ? { dshTerminalId: action.terminalId } : {}),
+        ...(action.shellPath ? { dshShellPath: action.shellPath } : {}),
+        ...(action.directory ? { directory: action.directory } : {}),
+      }
       return createAppInPage(state, page, app, action.placement)
     }
 

@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.8.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.9.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -26,6 +26,14 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
+
+### 0.9.0：Session 链接与侧栏窗口桥、PDF 缩放流畅度、多行引用修复
+
+- **Session 本地链接**：DSH 会话消息里的本地文件链接、文件引用和“在侧边栏预览”等入口，在工作台模式下直接打开工作台窗口：已有同文件窗口则聚焦，否则在来源窗口旁新建分屏；不再因为 DSH 没有“屏幕上的 Session”而报 `sidebarRight: no session surface is mounted`。
+- **通用 `sidebarRight` 打开/关闭桥**：在工作台模式下，文件资源走工作台编辑器/图片/文档窗口；子智能体聊天打开为带父子/模式路由的真实 Session 窗口；DSH 持久终端标签打开为绑定同一 Host 进程的工作台终端窗口（使用 ghostty-web 渲染 DSH `TerminalView` 的帧）。其他从会话触发、尚未有工作台窗口适配的侧栏内容（例如压缩摘要/变更审查）回退到默认 DSH：退出工作台模式并让原生主区域/右侧栏接管。文件路由失败时同样回退；用户明确选择的外部应用不受桥接影响。后台任务自然结束保留窗口中输出，只有显式关闭窗口或 DSH Agent 终止且离开 roster 的控制终端才同步关闭；关闭窗口会结束对应持久终端进程。
+- **多行 Markdown 引用**：行内 Live Preview 递归隐藏引用块中每一行的 `QuoteMark`（含嵌套引用），光标进入引用块后恢复可编辑原文；其他块/行内装饰与安全边界不变。
+- **PDF 缩放**：交互缩放变为预览 + 静止后栅格化。wheel 每帧只更新 CSS 预览比例并把指针下的页面点固定住，不 dispatch 全局 state；停止后再用 rAF/节流后的一个 `renderScale` 重绘。每个页面有两块 React 管理的 canvas，新比例只画到隐藏画布，成功后才切换，旧图在等待期间保持可见并随预览缩放，消除变白闪烁；只对进入视口的页面重绘，缩放/滚动/缩放模式仍在静止后持久化，文档不重新加载。
+- **schema 8**：在 schema 7 上允许 `dsh-terminal` 窗口、子智能体会话的 `sessionParentId/sessionMode` 和持久终端字段 `dshTerminalId/dshShellPath`；合法 schema 1–7 自动迁移，旧布局/apps/documents 不变。
 
 ### 0.8.0：窗口持久化、公式稳定、双链/Mermaid 与查看器缩放
 
@@ -96,7 +104,7 @@ widthFit/heightFit 重罚低于 19% 宽 / 27% 高的候选
 - **默认应用打开**：编辑器、图片和文档窗口的「默认应用」按钮调用 Host；Host 校验该路径是普通文件后通过系统默认应用打开，不通过 shell，不改变编辑器缓冲或磁盘内容。
 - **终端**：Ghostty VT/WASM 渲染真实 Host PTY，支持输入输出、尺寸变化、重启和独立 DOM 滚动条；优先 Nerd Font Mono/CJK/emoji 字体回退。终端由插件 Host 管理，以窗口的稳定 pane id 识别；模式关/开、拖动/重排只卸载和重挂 UI，不杀终端进程；重新打开后接管同一 shell 并回放输出。每个终端的起始目录独立，`cd` 后实时 cwd 会更新标题与默认目录。关闭对应窗口或删除工作区才释放 PTY。
 - **状态保存**：工作区、窗口布局/比例、Session 目标、原生页面标识、文件路径、未保存文档缓冲以及每窗口视图状态（`paneUi`）持久化；临时展开仍不持久化。状态由插件 Host 原子写入文件。
-- **版本迁移**：状态 schema 为 7。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再统一升级；schema 4/5 补 `editorSettings`，schema 6 保留文档与设置，schema 7 加空 `paneUi`。原布局/文档/窗口全部保留。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
+- **版本迁移**：状态 schema 为 8。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再统一升级；schema 4/5 补 `editorSettings`，schema 6 保留文档与设置并补 `paneUi`，schema 7 原样升为 8（新增可选窗口字段不丢旧窗口）。原布局/文档/窗口全部保留。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
 
 ### DSH 继续负责的部分
 
@@ -156,11 +164,11 @@ src/host/workbenchHost.ts              无传输依赖的 bootstrap/state/fs/pty
 src/host/files.ts                      任意绝对/~/相对 fallback 路径的列目录、stat、读写
 src/host/terminals.ts                  PTY 管理、输出缓冲、生命周期
 src/host/stateStore.ts                 原子 JSON 状态存储 + 旧 schema 迁移
-src/shared/types.ts                    schema 7、工作区/窗口/应用、paneUi、Markdown 模式、文档/表格、设置、PTY 类型
+src/shared/types.ts                    schema 8、工作区/窗口/应用、paneUi、Markdown 模式、文档/表格、设置、PTY 类型
 src/shared/editorSettings.ts           全局编辑器设置的默认值、枚举、范围与校验
 src/shared/fileKinds.ts                扩展名 → Markdown / 图片 MIME / 只读文档 / 文本分流
 src/shared/paths.ts                    前后端共用的 POSIX 路径/~/显示辅助
-src/shared/validateState.ts            结构校验与 schema 1/2/3/4/5 → 6 迁移
+src/shared/validateState.ts            结构校验与 schema 1–7 → 8 迁移
 src/client/index.tsx                   Client apply：controller、style、bridge、slot 注册
 src/client/workbenchController.ts      全局模式、Session 引用、保存、导航编排
 src/client/nativeBridge.ts             捕获真实 DSH main 页面并转成工作台窗口

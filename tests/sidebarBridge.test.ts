@@ -1,0 +1,125 @@
+import { describe, expect, it, vi } from 'vitest'
+import {
+  installSidebarRightBridge,
+  parseFileAddress,
+  parseSubagentChatAddress,
+} from '../src/client/sidebarRightBridge'
+
+function fixture() {
+  const dispatched: any[] = []
+  const controller: any = {
+    subscribe: () => () => undefined,
+    getSnapshot: () => ({
+      state: { apps: {}, panes: {}, pages: [], activePageId: 'page' },
+    }),
+    isEnabled: () => true,
+    dispatch: (action: any) => dispatched.push(action),
+    sourceSessionId: () => 'parent-session',
+    anchorPaneForSession: () => undefined,
+    setSidebarBridge: vi.fn(),
+    fallbackToNativeSidebar: vi.fn(async () => true),
+  }
+  const sidebar: any = {
+    openResource: vi.fn(),
+    openResourceIn: vi.fn(),
+    openTab: vi.fn(),
+    openTabIn: vi.fn(),
+    openContent: vi.fn(),
+    openTabFromTarget: vi.fn(),
+  }
+  const sessions: any = {
+    list: {
+      getSnapshot: () => ({
+        byId: {
+          'parent-session': { displayTitle: 'Parent' },
+          child: { displayTitle: 'Child' },
+        },
+      }),
+    },
+  }
+  const ctx: any = {
+    get: (name: string) => (name === 'sidebarRight' ? sidebar : undefined),
+    sessions,
+  }
+  return { dispatched, controller, sidebar, ctx }
+}
+
+describe('DSH sidebar-right bridge routing', () => {
+  it('parses encoded file and subagent resource addresses', () => {
+    expect(parseFileAddress('dsh-resource://file/session/s1/home/me/a%20b%23c.md')).toEqual({
+      scope: 'session',
+      sessionId: 's1',
+      path: 'home/me/a b#c.md',
+    })
+    expect(parseFileAddress('dsh-resource://file/absolute/home/me/a%20b.md')).toEqual({
+      scope: 'absolute',
+      path: '/home/me/a b.md',
+    })
+    expect(parseFileAddress('dsh-resource://file/absolute/C:/notes/a.md')).toEqual({
+      scope: 'absolute',
+      path: 'C:/notes/a.md',
+    })
+    expect(parseFileAddress('https://example.com/a.md')).toBeUndefined()
+
+    expect(parseSubagentChatAddress(
+      'dsh-resource://subagentchat/session/child?parent=parent-session&mode=continuable',
+    )).toEqual({ sessionId: 'child', parentSessionId: 'parent-session', mode: 'continuable' })
+    expect(parseSubagentChatAddress('dsh-resource://subagentchat/session/root')).toEqual({
+      sessionId: 'root',
+    })
+    expect(parseSubagentChatAddress(
+      'dsh-resource://subagentchat/session/child?parent=parent-session&mode=bad',
+    )).toBeUndefined()
+  })
+
+  it('turns subagent resources and terminal tabs into workbench windows', () => {
+    const { dispatched, controller, sidebar, ctx } = fixture()
+    const dispose = installSidebarRightBridge(ctx as any, controller)
+    sidebar.openResource(
+      'dsh-resource://subagentchat/session/child?parent=parent-session&mode=continuable',
+      { kind: 'subagentchat' },
+    )
+    expect(dispatched[0]).toMatchObject({
+      type: 'openSessionWindow',
+      sessionId: 'child',
+      parentSessionId: 'parent-session',
+      mode: 'continuable',
+      title: 'Child',
+    })
+
+    sidebar.openTabIn('parent-session', 'terminal', { params: { terminalId: 'terminal-1' } })
+    expect(dispatched[1]).toMatchObject({
+      type: 'openDshTerminalWindow',
+      sessionId: 'parent-session',
+      terminalId: 'terminal-1',
+    })
+    expect(dispatched).toHaveLength(2)
+    dispose()
+  })
+
+  it('replays unsupported content through DSH after leaving workbench mode', async () => {
+    const { controller, sidebar, ctx } = fixture()
+    const originalOpenContent = sidebar.openContent
+    const dispose = installSidebarRightBridge(ctx as any, controller)
+    sidebar.openContent('compaction-summary', { summaryMarkdown: '# summary' }, { key: 'one' })
+    await vi.waitFor(() => {
+      expect(controller.fallbackToNativeSidebar).toHaveBeenCalledWith('parent-session')
+      expect(originalOpenContent).toHaveBeenCalledWith(
+        'compaction-summary',
+        { summaryMarkdown: '# summary' },
+        { key: 'one' },
+      )
+    })
+    dispose()
+  })
+
+  it('restores the DSH methods when the bridge is disposed', () => {
+    const { controller, sidebar, ctx } = fixture()
+    const original = sidebar.openTab
+    const dispose = installSidebarRightBridge(ctx as any, controller)
+    expect(sidebar.openTab).not.toBe(original)
+    dispose()
+    expect(sidebar.openTab).toBe(original)
+    expect(controller.setSidebarBridge).toHaveBeenLastCalledWith(undefined)
+  })
+})

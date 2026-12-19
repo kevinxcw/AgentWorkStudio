@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-19。版本 `0.8.0`，DSH Desktop `0.3.0-rc.4`。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史，当前增量见「0.8.0 窗口视图持久化、双链、Mermaid 与缩放」及「0.7.0 行内预览、数学与文档」。
+更新：2026-12-19。版本 `0.9.0`，DSH Desktop `0.3.0-rc.4`。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史，当前增量见「0.9.0 侧栏/链接窗口桥与 PDF 缩放渲染」以及「0.8.0/0.7.0」历史章节。
 
 ## 总览
 
@@ -28,7 +28,7 @@ DSH Desktop / DSH Web Client
    ├─ /agent-work-studio/api：bootstrap / state/save / fs / pty（owner POST）
    ├─ /agent-work-studio/assets/pdfjs/...：PDF.js CMap/字体/WASM（owner GET）
    ├─ /agent-work-studio/assets/mermaid/mermaid.min.js：按需加载的本地 Mermaid UMD（owner GET）
-   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 7）
+   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 8）
    └─ Python PTY bridge
 ```
 
@@ -195,6 +195,36 @@ DSH Desktop / DSH Web Client
 
 - 工作区 tab 的 `onContextMenu` 只显示三项：新建工作区(`addPage`)、重命名(内联 input，Enter/blur 提交，Esc 取消，不允许空名/上限40)、关闭(`deletePage`，最后一个禁用，仍走脏文档确认+PTY kill)。没有关闭其他/复制。双击 tab 也进入同一内联重命名；「新工作区」按钮保留。
 - `PageSurface` 使用 `useLayoutEffect` 量每个 `.pane-slot` 的 `getBoundingClientRect`，布局/展开状态改变时做 FLIP：已有窗口从旧矩形 `translate+scale` 到新矩形，新窗口淡入/轻微 scale；`takeLayoutOrigin(paneId)` 从拖拽 pointerup 的 preview 矩形提供起始运动原点。窗口关闭先 `is-closing` 150ms 淡出，再删结构，FLIP 让邻窗平滑补位；`split` 分隔线拖动期间 (`body.is-resizing-split`) 不做 FLIP，避免延迟。`prefers-reduced-motion` 跳过 JS 动画并 CSS 关闭过渡；不改变布局/状态逻辑。
+
+## 0.9.0 Session 链接、sidebarRight 窗口桥与 PDF 缩放
+
+### Session 本地链接与 sidebarRight 桥
+
+- **入口**：`src/client/sidebarRightBridge.ts` 在工作台模式下包装 `sidebarRight` 实例的 `openResource/openResourceIn/openTab/openTabIn/openContent/openTabFromTarget`。DSH 原生侧栏打开通常走 `require()`，但工作台模式没有 on-screen Session surface；必须在调用原方法前截住。普通模式（`modeEnabled=false`）原样透传。安装由 `index.tsx` 的 Client effect 管理，dispose 恢复原方法、停止 watch、释放自有 retain。
+- **来源 Session**：显式 `openResourceIn/openTabIn` 使用传入的 sessionId；`file` 资源地址的 `session/<id>` / `subagentchat` 地址的 parent 优先；其余用 `controller.sourceSessionId()`（当前聚焦的 Session/dsh-terminal 窗口），必要时回退到 activeElement 的 `[data-testid="workbench-session-window"]`。
+- **文件资源**：复制 DSH `fileAddress` 解码规则（`dsh-resource://file/session/<id>/<path>` 与 `absolute/<path>`；逐段 decode，保留四字节 Unicode/空格/`#`）。相对路径用 `sessions.list.byId[id].cwd` 解析；`workbenchApi.statPath` 后目录→工作台 files 窗口，image/只读 document→现有 viewer，其余先 `readFile` 验证文本再→editor。目标窗口复用/分屏走 reducer 的 `openLinkedFile`，带 `requestHeadingReveal`。stat/read/未知二进制失败→DSH fallback，不自动用外部应用（仅用户明确操作才 external）。
+- **子智能体会话**：解析 `dsh-resource://subagentchat/session/<child>[?parent=<parent>&mode=<mode>]`，创建 `session` app 并保留 `sessionParentId/sessionMode`；`WorkbenchController.syncSessionReferences` 用 `{parentSessionId,childSessionId,mode}` 调用 `sessions.retain(...,{facets:{conversation:true}})`，`SessionWindow` 继续用 `SessionProvider`+`conversation.content(embedded)`，不复制聊天 UI。
+- **DSH 持久终端**：`openTabIn(session,'terminal',...)` 或桥接层/DSH terminal plugin 的 open 转成 `dsh-terminal` app（`sessionId`, `dshTerminalId?`, `dshShellPath?`）。`DshTerminalPane` 通过 controller 取得 `ctx.webTerminals.view(sessionId, paneId, 'aws-dsh-terminal:<paneId>', terminalId, shellPath)`；`view.state` 经 `useSyncExternalStore` 读取，`mount/refresh/connect/write/resize/acknowledge` 驱动 DSH 持久终端，`ghostty-web` 只负责渲染 snapshot/output 帧（不是原生 Ghostty GUI）。空 snapshot 直接 acknowledge（Ghostty WASM 零长度写会 RangeError）。
+- **终端持有/关闭语义**：桥包装 `webTerminals.retainTabs`，保留 DSH 自己传入的 nativeTabs，并把工作台 dsh-terminal 窗口加入；每个自己的 tab `{sessionId, tabId:paneId, contentId:'aws-dsh-terminal:'+paneId}`。controller 状态变化时重算 ownTabs 并重新 retain；`DshTerminalPane` mount 后调用 `refreshSidebarBridge()`，让新 view 的 binding 建立 hold。用户关闭窗口/删工作区→commit 发现 app 被删→`webTerminals.close(sessionId,paneId,contentId,terminalId?)`（结束进程）；进程自然结束保留窗口并显示退出态；`webTerminals.watch` 监听每个包含会话窗口的 session：running Agent terminal 自动开窗（按 sessionId+terminalId 去重），Agent 控制且离开 roster 的终端按其插件同样规则关闭，用户控制或仍在列表的退出终端保留。模式关/开、拖动仅卸载 UI，不杀进程；重载后以保存的 `dshTerminalId`/content binding reattach。
+- **回退**：没有窗口适配器、文件路由失败、DSH terminal service 不存在时，`fallbackToNativeSidebar(sessionId)` 关闭工作台模式，`uiWorkspace.openSession(sessionId)` 选中来源 Session，轮询 `sidebarRight.mounted` 至该 Session 后执行原 DSH 方法。因此默认侧栏/原生 main 接管，并可能切换出工作台模式；不支持的类型不假装存在窗口。用户明确用默认/外部应用的 DSH 或工作台 action 不经桥。
+- **子智能体/终端组件**：`PaneView` 新 `dsh-terminal` icon/render；`windowPresentation` 标题；`WorkbenchController` 新增 source/anchor 解析、`fallbackToNativeSidebar`、`getDshTerminalView`、`sidebarBridge` 清理。`SessionWindow` 的 View 仍由 `conversation.content` 提供。会话列表异步 hydrated 时 `sessions.list.subscribe` 会微任务合并重试 `syncSessionReferences`，避免 reload 初期的 `unknown session` 让已有窗口一直 loading。
+
+### Markdown 多行引用
+
+`markdownLivePreview.ts` 的 Blockquote 规则不能只枚举 `directChildren(node,'QuoteMark')`：Lezer 只把首行 QuoteMark 挂在 Blockquote 下，后续行挂在 Paragraph（嵌套引用也各自嵌套）。当引用块不在选区时递归隐藏所有后代 QuoteMark（跳过嵌套 Blockquote 交给其自身访问），保留每个 marker 后的一个空格删除；`active` 时恢复整块原文；`cm-md-quote-line` 仍按行装饰。
+
+### PDF 缩放渲染
+
+- **热路径**：`PdfViewer` 不再每个 wheel 调 `setCustom` + `dispatch(updatePaneUi)` 并重建全工作台。wheel 事件只调用 `preventDefault/stopPropagation`（`{passive:false}`），累积 `targetScaleRef`，记录指针坐标，rAF 一次 `applyVisualScale`；`customScaleRef/modeRef/scaleRef` 等用 ref，切换监听器只在 `[error,pdf]` 重装，HUD 消失等普通重渲染不重装。键盘 Ctrl+0、工具栏按钮和 fit width/page 走同一 `schedulePreview→scheduleSettle` 路径；停止 140ms 后才 `commitZoom`：最终视觉 scale、`setRenderScale`、一次 `updatePaneUi` 持久化、HUD 1.1s。
+- **预览与锚定**：`.pdf-pages` 的 `--pdf-preview-scale` 是 CSS 变量，`.pdf-page` 宽高= `--pdf-page-base-width/height × scale`；每个 `PdfPageCanvas` 以 scale=1 真实 viewport 作为 baseSize（首屏前用第 1 页估计）。`applyVisualScale` 找指针下（或最近）的 `.pdf-page`，保存点击的归一化 u,v，改 CSS 后读取同一元素新 rect，按 `after.left+u*width-pointerX` 调整 `stage.scrollLeft/scrollTop`；没有页面的加载期回退中心比例。
+- **无闪双缓冲**：每页有两个 React ref 管理的 `<canvas>`（`.pdf-page-canvas`，absolute 铺满，opacity 切换），`activeSlotRef` 当前显示。renderScale 改变时 effect 用非活动槽作为目标，`pdf.getPage`+viewport+render 到隐藏 canvas；只有成功才 `activeSlotRef=targetSlot` 并 `setActiveSlot`。旧 canvas 在等待/取消期间不动、不 resize、不消失；新的失败只加错误叠加层。`renderedRef` 缓存 `(pdf,scale)`，离开视口/重新进入同 scale 不重画，复用最后 canvas；IntersectionObserver 用 root 700px margin，既能懒渲染也避免缩放时全 46 页重排。`pdf.getPage` 的 page 在 cleanup 时释放。首屏 page 1 可先渲染随后由观察器校正可见性。
+- **版本/状态**：缩放最终只写已有的 `documentZoomMode/documentScale`，scroll 仍 180ms 节流；文档不重载。根仍是 `PdfViewer` 组件管理 base64 loading task，不使用 host.replaceChildren（保持 0.7 约束）。
+
+### schema 8
+
+- `SCHEMA_VERSION=8`、`LEGACY_SCHEMA_VERSIONS=[1..7]`。`AppKind`/`APP_KINDS` 增 `'dsh-terminal'`；`AppInstance` 增 `sessionParentId?/sessionMode? ('one-shot'|'continuable'|'unknown')/dshTerminalId?/dshShellPath?`。有效 session 若带父/模式则必须成对且合法；dsh-terminal 需非空 sessionId、可选合法 directory/id/shell path、字符串 title。`isCommonApp` 现在拒绝非字符串 `title`。
+- `migratePersistedState`：当前 schema8 直接返回；schema7 置版本后用同一 validator 检查（旧字段可选，因此旧 state 全部通过）；schema6 补空 `paneUi` 升当前；schema4/5 补 `editorSettings`+`paneUi`；schema1–3 按原绝对路径/目录迁移后补空 `paneUi/editorSettings`。schema7 的 `AppKind` 不包含 `dsh-terminal`，所以迁移不会凭空生成新 app，只保留原 windows。
+- reducer：`openSessionWindow` 接受 `parentSessionId/mode` 并写入 session app；新增 `openDshTerminalWindow`（按 sessionId+terminalId 去重、无 terminalId 可新建 shell 窗口，带 directory/title）；`openLinkedFile` 不变。`paneDirectory` 对 dsh-terminal 回退 session cwd/file directory。`WorkbenchController.commit` 比较前后 panes：被移除/替换的 dsh-terminal app 调 sidebridge close；`syncSessionReferences` 对带 parent/mode 的 session app 使用 SubagentAddress target，仍以 `source:'agentWorkStudio',facets:{conversation:true}` retain。
 
 ## 0.8.0 窗口视图持久化、双链、Mermaid 与缩放
 

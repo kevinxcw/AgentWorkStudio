@@ -53,7 +53,7 @@ describe('user-level Workbench canvas', () => {
     expect(state.workspaceRoot).toBe('/Users/example')
     expect(state.pages.map((page) => page.name)).toEqual(['主页'])
     expect(state.expandedPaneId).toBeNull()
-    expect(state.schemaVersion).toBe(7)
+    expect(state.schemaVersion).toBe(8)
     expect(state.editorSettings).toEqual({
       fontFamily: 'system',
       fontSize: 14,
@@ -819,7 +819,7 @@ describe('persistence contract', () => {
     legacy.documents = { 'notes/draft.md': { ...legacyDocument, path: 'notes/draft.md' } }
 
     const migrated = migratePersistedState(legacy)!
-    expect(migrated.schemaVersion).toBe(7)
+    expect(migrated.schemaVersion).toBe(8)
     expect(migrated.editorSettings).toEqual(toPersistedState(createInitialState('/tmp/home')).editorSettings)
     expect(migrated.apps[editorAppId]).toMatchObject({
       kind: 'editor',
@@ -846,24 +846,24 @@ describe('persistence contract', () => {
     const current = toPersistedState(createInitialState('/tmp/home'))
     const v2: Record<string, unknown> = { ...current, schemaVersion: 2 }
     const migrated2 = migratePersistedState(v2)
-    expect(migrated2).toMatchObject({ schemaVersion: 7, modeEnabled: false })
+    expect(migrated2).toMatchObject({ schemaVersion: 8, modeEnabled: false })
     expect(migrated2?.pages).toEqual(current.pages)
     expect(migrated2?.documents).toEqual(current.documents)
 
     const v2on: Record<string, unknown> = { ...v2, modeEnabled: true }
-    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 7, modeEnabled: true })
+    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 8, modeEnabled: true })
 
     const v1: Record<string, unknown> = { ...current, schemaVersion: 1 }
     delete v1.modeEnabled
     const migrated1 = migratePersistedState(v1)
-    expect(migrated1).toMatchObject({ schemaVersion: 7, modeEnabled: false })
+    expect(migrated1).toMatchObject({ schemaVersion: 8, modeEnabled: false })
     expect(migrated1?.pages).toEqual(current.pages)
 
     const v3 = { ...current, schemaVersion: 3 }
-    expect(migratePersistedState(v3)).toMatchObject({ schemaVersion: 7 })
+    expect(migratePersistedState(v3)).toMatchObject({ schemaVersion: 8 })
 
     const v4 = { ...current, schemaVersion: 4 }
-    expect(migratePersistedState(v4)).toMatchObject({ schemaVersion: 7 })
+    expect(migratePersistedState(v4)).toMatchObject({ schemaVersion: 8 })
 
     expect(migratePersistedState({ ...v2, workspaceRoot: 42 })).toBeNull()
     expect(migratePersistedState({ ...v2, apps: { broken: { kind: 'session' } } })).toBeNull()
@@ -1080,7 +1080,7 @@ describe('file-type windows and Markdown view modes', () => {
     legacy.schemaVersion = 5
     delete legacy.editorSettings
     const migrated = migratePersistedState(legacy)
-    expect(migrated?.schemaVersion).toBe(7)
+    expect(migrated?.schemaVersion).toBe(8)
     expect(migrated?.editorSettings).toEqual(current.editorSettings)
     expect(migrated?.pages).toEqual(current.pages)
     expect(migrated?.apps).toEqual(current.apps)
@@ -1093,7 +1093,7 @@ describe('file-type windows and Markdown view modes', () => {
   })
 })
 
-describe('schema 7 per-window view state and linked navigation', () => {
+describe('schema 8 per-window view state, windows and linked navigation', () => {
   it('persists per-window UI state and removes it when a window or workspace is closed', () => {
     let state = createInitialState(HOME)
     const files = findPane(state, 'files')
@@ -1166,7 +1166,7 @@ describe('schema 7 per-window view state and linked navigation', () => {
     legacy.schemaVersion = 6
     delete legacy.paneUi
     const migrated = migratePersistedState(legacy)!
-    expect(migrated.schemaVersion).toBe(7)
+    expect(migrated.schemaVersion).toBe(8)
     expect(migrated.paneUi).toEqual({})
     expect(migrated.pages).toEqual(current.pages)
     expect(migrated.documents).toEqual(current.documents)
@@ -1181,6 +1181,103 @@ describe('schema 7 per-window view state and linked navigation', () => {
       ...current,
       paneUi: { p: { documentZoomMode: 'custom', documentScale: 1.2, imageZoom: 'fit' } },
     })).toBe(true)
+  })
+
+  it('migrates valid schema 7 state without changing its windows', () => {
+    const current = toPersistedState(createInitialState(HOME))
+    const legacy: Record<string, any> = JSON.parse(JSON.stringify(current))
+    legacy.schemaVersion = 7
+    const migrated = migratePersistedState(legacy)!
+    expect(migrated.schemaVersion).toBe(8)
+    expect(migrated.pages).toEqual(current.pages)
+    expect(migrated.apps).toEqual(current.apps)
+    expect(migrated.documents).toEqual(current.documents)
+    expect(migrated.paneUi).toEqual(current.paneUi)
+    expect(isValidPersistedState(migrated)).toBe(true)
+  })
+
+  it('opens subagent Session windows with their durable parent route and dedupes the child', () => {
+    let state = createInitialState(HOME)
+    state = workbenchReducer(state, {
+      type: 'openSessionWindow',
+      sessionId: 'child-a',
+      title: 'Child A',
+      parentSessionId: 'parent-a',
+      mode: 'continuable',
+    })
+    const app = Object.values(state.apps).find((candidate) => candidate.sessionId === 'child-a')!
+    expect(app).toMatchObject({
+      kind: 'session',
+      sessionId: 'child-a',
+      sessionParentId: 'parent-a',
+      sessionMode: 'continuable',
+    })
+    state = workbenchReducer(state, {
+      type: 'openSessionWindow',
+      sessionId: 'child-a',
+      title: 'Other title',
+      parentSessionId: 'parent-a',
+      mode: 'continuable',
+    })
+    expect(Object.values(state.apps).filter((candidate) => candidate.sessionId === 'child-a')).toHaveLength(1)
+    expect(isValidPersistedState(toPersistedState(state))).toBe(true)
+
+    const badParent = { ...app, sessionParentId: '', sessionMode: 'continuable' }
+    const badMode = { ...app, sessionParentId: 'parent-a', sessionMode: 'made-up' }
+    expect(isValidPersistedState({
+      ...toPersistedState(state),
+      apps: { ...state.apps, [app.id]: badParent },
+    })).toBe(false)
+    expect(isValidPersistedState({
+      ...toPersistedState(state),
+      apps: { ...state.apps, [app.id]: badMode },
+    })).toBe(false)
+  })
+
+  it('bridges DSH terminal windows by identifying one terminal without duplicates', () => {
+    let state = createInitialState(HOME)
+    state = workbenchReducer(state, {
+      type: 'openDshTerminalWindow',
+      sessionId: 'session-a',
+      terminalId: 'terminal-1',
+      title: 'Agent terminal',
+      directory: HOME,
+    })
+    const app = Object.values(state.apps).find((candidate) => candidate.kind === 'dsh-terminal')!
+    expect(app).toMatchObject({
+      kind: 'dsh-terminal',
+      sessionId: 'session-a',
+      dshTerminalId: 'terminal-1',
+      title: 'Agent terminal',
+      directory: HOME,
+    })
+    const count = Object.keys(state.apps).length
+    state = workbenchReducer(state, {
+      type: 'openDshTerminalWindow',
+      sessionId: 'session-a',
+      terminalId: 'terminal-1',
+    })
+    expect(Object.keys(state.apps)).toHaveLength(count)
+    expect(state.focusedPaneId).toBeTruthy()
+    expect(isValidPersistedState(toPersistedState(state))).toBe(true)
+
+    state = workbenchReducer(state, {
+      type: 'openDshTerminalWindow',
+      sessionId: 'session-a',
+      shellPath: '/bin/zsh',
+    })
+    const fresh = Object.values(state.apps).filter((candidate) => candidate.kind === 'dsh-terminal')
+    expect(fresh).toHaveLength(2)
+    expect(fresh.some((candidate) => candidate.dshShellPath === '/bin/zsh')).toBe(true)
+
+    expect(isValidPersistedState({
+      ...toPersistedState(state),
+      apps: { ...state.apps, [app.id]: { ...app, sessionId: '' } },
+    })).toBe(false)
+    expect(isValidPersistedState({
+      ...toPersistedState(state),
+      apps: { ...state.apps, [app.id]: { ...app, dshTerminalId: '' } },
+    })).toBe(false)
   })
 
   it('opens a linked file in a new split window instead of replacing an unrelated editor, then reuses exact matches', () => {

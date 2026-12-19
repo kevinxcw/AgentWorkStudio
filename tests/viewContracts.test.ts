@@ -33,4 +33,31 @@ describe('view interaction contracts', () => {
     expect(source).toContain('role="scrollbar"')
     expect(source).not.toContain('onRender(updateScrollbar)')
   })
+
+  it('keeps PDF zoom off the global-state hot path and swaps finished canvases', () => {
+    const source = read('src/client/ui/components/PdfViewer.tsx')
+    expect(source).toContain('--pdf-preview-scale')
+    expect(source).toContain('schedulePreview')
+    expect(source).toContain('scheduleSettle')
+    expect(source).toContain('activeSlotRef')
+    expect(source).toContain('canvasARef')
+    expect(source).toContain('canvasBRef')
+    expect(source).toContain('renderedRef')
+    // The wheel handler itself must not dispatch state or cancel/render a page.
+    const wheelStart = source.indexOf('const onWheel')
+    const keyStart = source.indexOf('const onKeyDown', wheelStart)
+    expect(wheelStart).toBeGreaterThan(-1)
+    expect(source.slice(wheelStart, keyStart)).not.toContain('dispatch(')
+    expect(source.slice(wheelStart, keyStart)).not.toContain('setRenderScale')
+  })
+
+  it('bridges workbench sidebar opens and preserves DSH terminal fallbacks', () => {
+    const bridge = read('src/client/sidebarRightBridge.ts')
+    expect(bridge).toContain('fallbackToNativeSidebar')
+    expect(bridge).toContain('openDshTerminalWindow')
+    expect(bridge).toContain('retainTabs')
+    const terminal = read('src/client/ui/panes/DshTerminalPane.tsx')
+    expect(terminal).toContain('payload.length === 0')
+    expect(terminal).toContain('view.acknowledge(render.revision)')
+  })
 })

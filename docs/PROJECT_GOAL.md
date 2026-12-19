@@ -1,6 +1,6 @@
 # Agent Work Studio 项目目标
 
-> 2026-12-19，0.8.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ 当前 0.8.0（按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
+> 2026-12-19，0.9.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ `5bb35ee`（0.8.0 按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）→ 当前 0.9.0（Session 链接与 sidebarRight 窗口桥、持久终端窗口、多行引用修复、PDF 缩放双缓冲/预览渲染、schema 8）。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
 
 ## 一句话目标
 
@@ -106,6 +106,14 @@
 6. 自动测试 **12 文件 111/111**、typecheck、build、noUnused、diff 检查通过；真实结果、IME/大文档等未测边界写入 STATUS。
 
 未交付/未验证项以 STATUS 为准。
+
+## 0.9.0 验收基线（已交付/已验证部分）
+
+1. Session 消息中的本地文件链接直接打开工作台窗口；同文件复用、否则新分屏，原编辑器/文档不被覆盖。`sidebarRight.openResource/openTab/openTabIn` 等在工作台模式下被桥接：文件→工作台窗口，子智能体→带父/模式路由的 Session 窗口，DSH 持久终端→真实 Host 终端窗口。没有对应窗口或打开失败→退出工作台模式并使用默认 DSH 右侧栏/主区域；用户明确使用外部应用保持原指令。
+2. 持久终端窗口关闭=DSH `webTerminals.close`（结束进程），自然结束后窗口保留输出，Agent 控制且离开 roster 按 DSH 插件关闭；重载后保留/重连同一下层 Host 终端。窗口用自带的 Ghostty 渲染 DSH TerminalView 帧，不声称原生 Ghostty GUI。
+3. Markdown 多行引用 `>` 在行内 Live Preview 中光标离开后整个引用块（含嵌套块）一致收起，光标进入回到原文。
+4. PDF 连续滚轮/工具栏缩放不逐事件 dispatch 全局状态，不把当前 canvas 清空；隐藏 canvas 完成再切换，交互中旧图可见缩放，停止后清晰重绘，滚动锚点保持，缩放/滚动最终持久化。
+5. 状态 schema 8 兼容 schema 1–7 迁移；测试前用户工作区、窗口、文档、设置保留。自动测试 15 文件 142/142、typecheck/strict/build/audit/diff 通过；真实 DSH 验证细节和未测项以 [STATUS.md](STATUS.md) 为准。
 
 ## 0.8.0 验收基线（已交付/已验证部分）
 

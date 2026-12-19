@@ -1,16 +1,28 @@
-# Handoff — DSH 平铺式工作台 0.8.0
+# Handoff — DSH 平铺式工作台 0.9.0
 
-更新：2026-12-19。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。
+更新：2026-12-19。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。0.8.0 的细节保留在下文历史段落，当前实现与边界以 0.9.0 段落及 STATUS 为准。
 
 ## 当前状态
 
-- 包 `@local/agent-work-studio`，版本 **0.8.0**，纯 DSH Host + Client 插件；已 build 并链接进当前 Desktop profile。
-- 当前用户 state 为 **schema 7**：从验证前 schema 6 快照自动迁移；原三个工作区、布局、apps、documents、editorSettings 与备份逐一核对相同，另有 2 个可见 editor 的 `paneUi` 选区记录。此后用户继续使用 DSH 会正常改变 activePage/state hash，不要拿某个固定 hash 当契约。
-- 本轮验证夹具 `/tmp/aws-ui-0.8.0`、备份和临时截图已清理；测试创建的「工作区 4」「工作区 5」已从用户 state 移除。不要用任何历史备份覆盖当前状态。
+- 包 `@local/agent-work-studio`，版本 **0.9.0**，纯 DSH Host + Client 插件；已 build 并链接进当前 Desktop profile。自动测试 **15 文件 142/142**。
+- 当前用户 state 为 **schema 8**：先用 `plugin_manager` 停用插件，把测试前 schema 7 备份写回 `~/.dsh/agent-work-studio/workbench-state.json`，在插件停用期间刷新页面清掉旧 Client 内存，再启用插件并重新加载，让新 Host 读回备份并迁到 schema 8。真实比较：三工作区、布局、7 个 apps、1 个 document/editor 缓冲、editorSettings 均与备份一致；**没有**测试用的 示例文档 editor、DSH terminal 或新工作区。唯一剩余差异是 PDF 窗口在重新挂载时 `paneUi.documentScrollTop` 由 13095 被页面高度上限钳到 12988（同一 width/scale，不是测试缩放残留）。不要用任何历史备份覆盖当前状态；用户继续操作会正常改变 activePage/state hash。
+- 本轮 `/tmp/aws-ui-0.8.0` 旧夹具不再存在；本轮 `/tmp/aws-state-before-0.9.0-1797691630.json`、构建日志与截图已在结束清理（若仍存在可删）。测试期间临时打开的 示例文档 链接窗口曾验证后被撤销/关闭，最终用户文档磁盘内容与备份一致。
 - 本机已安装 `/Applications/LibreOffice.app`（26.8.3.1，Homebrew cask）。DOCX/PPTX 只读预览依赖它；不是 npm 依赖。macOS Fontconfig 配置必须保留，否则 DOCX/PPTX 中文为空白。
 - 用户当前没有新的代码提交以外的 git commit（若交付前需要 commit，请统一提交）；工作树有本轮代码/文档/依赖改动。**不要假定已提交。**
 
-## 0.8.0 关键实现
+## 0.9.0 关键实现
+
+1. **sidebarRight 通用桥**：`src/client/sidebarRightBridge.ts` 的 `installSidebarRightBridge` 在 `index.tsx` 与 `controller.start()` 同 effect 安装，包装实例的 `openResource/openResourceIn/openTab/openTabIn/openContent/openTabFromTarget`。工作台模式关闭时完全透传原方法；dispose 恢复原方法（不是 bound wrapper）、停 `webTerminals.watch`、恢复 `retainTabs` 原 wrapper 并释放自己 tabs。
+2. **资源路由**：`file` 地址解码复制 DSH 规则（session/absolute，逐段 decode），用 Session summary cwd 解析相对路径；stat 后目录→files 窗口、图片/只读 document→现有 viewer、其余先 `readFile` 验证文本→`openLinkedFile`（工作台新分屏/复用）。stat/read/未知文件的失败在 `openFileResource` catch 后走 fallback；绝不自动 external。`subagentchat` 地址解析 child/parent/mode，`openSessionWindow` 写 `sessionParentId/sessionMode`，`syncSessionReferences` 用 `{parentSessionId,childSessionId,mode}` target 调 `sessions.retain`。`controller` 的 `sourceSessionId/anchorPaneForSession` 从聚焦 pane / 当前页解析。
+3. **持久终端**：`dsh-terminal` app + `DshTerminalPane`；`controller` 借 `WorkbenchSidebarBridge` 适配对象调用 sidebar bridge 的 `viewForDshTerminal/closeDshTerminal/refresh`。view key=paneId，contentId=`aws-dsh-terminal:<paneId>`。桥包装 `webTerminals.retainTabs`：保留 DSH 传入的 native tabs 并 union 自己的窗口 tabs；controller 状态提交/挂载 view 后重算。`DshTerminalPane` 用 `useSyncExternalStore` 订阅 `TerminalView.state`，mount/detach、refresh/connect、write(typed gesture 250ms)/resize/acknowledge，Ghostty 只渲染 snapshot/output。**空 snapshot/data 直接 acknowledge**，否则 Ghostty WASM 0 长度 Uint8Array.set 会 RangeError 整个 main 崩溃。`watch` roster 运行中 agent terminal → `openDshTerminalWindow`，Agent 控制且离开 roster 的 ID → `closePane`；用户控制/已退出但仍在 roster 的保留窗口。窗口关闭/无 terminalId 新终端经 `commit` 前后 pane 对比调 `webTerminals.close` 结束进程；重载用 app.dshTerminalId 或 saved binding reattach。这是 DSH 插件语义，不是“任务结束自动关闭”。
+4. **回退**：`WorkbenchController.fallbackToNativeSidebar(sessionId?)` → `setModeEnabled(false)`、`uiWorkspace.openSession(sessionId)`、轮询 `sidebarRight.mounted` 至该 session → 执行原 DSH 方法；不支持资源种类/文件适配失败/terminal service 缺失时使用。失败会退出工作台模式，因此用户能在默认 DSH UI 看到侧栏。不要在没有 source session 的测试路径假定能准确定位；真实指针在 pane 内由 `focusPane`/activeElement 提供。
+5. **引用修复**：`markdownLivePreview.ts` 对 Blockquote 递归遍历后代 QuoteMark（跳过嵌套 Blockquote 由其自身处理），`active` 时保留原文；`tests/livePreview.test.ts` 多行+嵌套覆盖。
+6. **PDF 缩放**：`PdfViewer.tsx` helper `scaleForZoomMode/fitScaleFor/clampScale`；wheel 只累积 ref + 指针 + rAF `schedulePreview`；140ms `scheduleSettle→commitZoom` 才 setRenderScale/updatePaneUi（HUD 1.1s）。CSS `--pdf-preview-scale`；`applyVisualScale` 计算指针所在/最近页的归一化 u,v 并调整 scroll。`PdfPageCanvas` 两个 React canvas A/B：隐藏槽渲染新 viewport，成功后 `activeSlotRef` 切换；`renderedRef` 比较 `(pdf,renderScale)` 跳过同 scale 重画，IntersectionObserver 使不在 700px rootMargin 的页释放任务（仅 `visible=true` 时渲染）。`firstPageRef/renderScale` 初始值在 loading task 完成后计算，避免 flash scale=1。`tests/viewContracts.test.ts` 锁了 wheel 热路径无 dispatch/setRenderScale。
+7. **schema 8**：`SCHEMA_VERSION=8`、`LEGACY_SCHEMA_VERSIONS=[1..7]`；`AppKind`/`APP_KINDS` 增 `'dsh-terminal'`；`AppInstance` 增 `sessionParentId/sessionMode/dshTerminalId/dshShellPath`；`isCommonApp` 校验 title 字符串；`isCurrentApp` 校验 session 父模式成对合法与 dsh-terminal 所需字段。`migratePersistedState`：7→8 置版本后跑当前 validator；6→8 补空 paneUi；4/5→8 补 settings+paneUi；1–3 原路径迁移后补空 paneUi/settings。`WorkbenchState` 仍不持久化 expanded/focused/terminalCwds。
+8. **reload 恢复**：`controller.start()` 订阅 `sessions.list`，`scheduleSessionSync` 微任务合并并重试 `syncSessionReferences`，对每个 app 只 warn 一次；解决重载初期 list 未 hydrate 时 `sessions.retain: unknown session` 让恢复的 Session windows 永远停在“正在接管会话…”。`PdfViewer` 的 visible 逻辑、`sidebarRightBridge` original 方法恢复都要保留。
+9. **已知残留/约束**：subagent 真实 UI 条目未逐一点击验证（已做 bridge 路由单测、parent/mode retain 单测、Session 渲染路径和 live parent Session）；agent-origin 终端自动打开的 roster 事件未真实产生（live 用真实 `sidebarRight.openTabIn` 建终端、echo、close、reload reattach 验证同一 Host view/hold）。DSH 所有资源类型未全适配，未适配回退即设计。tmux 无窗口式 DSH 终端 native panel 的 `new terminal` id 等细节未另测。
+
+## 0.8.0 历史实现（保留上下文）
 
 1. **按钮配色/文字**：根因是 DSH `--dsw-alias-brand-primary-invert` 和 `brand-primary` 都是同一中性 token，不是反色；`.primary-button`/`.aws-primary-button` 前景=背景而消失。`styles.css` 的 `--aws-accent-invert` 与 `.aws-mode-toggle` thumb 改 `var(--dsw-alias-label-primary-foreground, light-dark(#fff,#222))`。宽度 ≤1040px 只隐藏 `.workbench-brand span`，不要恢复 `.window-add-button span` / `.exit-workbench-button span` 的 `display:none`。`tests/styles.test.ts` 防回归。
 2. **schema 7 paneUi**：`types.ts` 新增 `PaneUiState`（flat 可选字段）；`validateState.ts` 的 `isValidPaneUiState` 验证范围/路径/枚举；`SCHEMA_VERSION=7`；`migratePersistedState`：schema 6 加空 `paneUi`，4/5 补 `editorSettings` + 空 `paneUi`，1–3 原路径迁移后补空 `paneUi`。reducer `updatePaneUi` 合并 patch，`undefined` 删除；`closePane/deletePage` 清对应 UI；`setFilesRoot` 清 files 展开/滚动。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
@@ -31,7 +43,7 @@
 - **CM DOM/React**：md 渲染 widget `white-space:normal`、block flow-root；PDF canvas 由 React ref 管理（不要 host.replaceChildren(canvas)）；`.cm-line` 的 style 不要手动写，用 CM line decoration。
 - **设置**：全局 `editorSettings` 11–28px、1.25–2.4 行高、Tab 2–8、字体枚举；非法拒绝保存；改设置不写文档/dirty。Markdown 模式按窗口。本轮 zoom 不改 editorSettings。
 - **安全**：Markdown raw HTML 禁用、MathJax SafeHandler/URL none/排除 require-autoload-html；Mermaid strict/禁 htmlLabels/禁网络；Host owner gate、PDF/Mermaid 资产白名单（不接受用户路径）、wiki 搜索有限额；默认应用 argv 无 shell。不要引入外部 CDN。
-- **schema**：`SCHEMA_VERSION=7`；schema 1–6 迁移不丢 pages/apps/documents/editorSettings；新增状态必须同时在 Host validator 与 Client reducer/迁移验证；改 Host 必须重建并 reload Host。旧 `expandedPaneId/focusedPaneId/terminalCwds` 仅运行时。
+- **schema**：`SCHEMA_VERSION=8`；schema 1–7 迁移不丢 pages/apps/documents/editorSettings；新增状态必须同时在 Host validator 与 Client reducer/迁移验证；改 Host 必须重建并 reload Host。旧 `expandedPaneId/focusedPaneId/terminalCwds` 仅运行时。
 - **DSH reload 流程**：`plugin_manager set_plugin target include:agent-work-studio enabled:false` 等 4–5 秒，再 enabled:true 等 5 秒。若页面仍用旧 client，可用 DevTools（Cmd+Opt+I）聚焦 console 后 Cmd+R 强制 reload 页面；reload 后 DSH 前端可能短暂报 405/404 然后恢复。验证后要在 plugin disable 期间恢复 state（此沙盒写 home 状态需要 `danger-full-access` 或经 DSH UI）。
 - **Mermaid/主题**：Mermaid 13 的 `initialize` 配置传 `theme:'dark'|'default'`（目前按 body data-ds-dark-theme 初始化；主题变更后不会重渲已有图）。图 SVG 需 `max-width:100%`；`.md-mermaid-source` 默认隐藏，`.is-error` 显示，错误消息用 textContent。
 - **终端生命周期**：Host 管理 PTY；切模式/面板卸载/拖动不杀；关闭最后一个终端窗口/删工作区/停插件/DSH 退出才释放；终端 effect 重跑必须清 interval/observer/subscription，host.replaceChildren()。字体栈依赖本机安装，非 macOS 未测，Kitty/Sixel 未实现。
@@ -43,6 +55,15 @@
 - `src/client/ui/panes/markdownLivePreview.ts`（MathHeightGuard、Wiki widgets）、`EditorPane.tsx`（openLinkedPath/headingReveal/editor UI state）、`CodeEditor.tsx`（selection/scroll 恢复+回写、reveal）、`FilesPane.tsx`（cache/persist）、`DocumentPane.tsx`、`ImagePane.tsx`、`PdfViewer.tsx`、`SpreadsheetViewer.tsx`、`TerminalPane.tsx`、`styles.css`。
 - `src/host/files.ts`（findWikiFile）、`documents.ts`（readMermaidAsset）、`workbenchHost.ts`、`index.ts`（fs/find-wiki-file、mermaid asset route）、`client/api.ts`。
 - tests：`tests/wikiMermaid.test.ts`、`tests/viewContracts.test.ts`，更新既有 6 个测试文件。
+
+### 0.9.0 新增/改动
+
+- `src/client/sidebarRightBridge.ts`：`installSidebarRightBridge`、地址解析、资源/终端路由、DSH fallback、terminal tab retain 包装与 `webTerminals.watch`。
+- `src/client/ui/panes/DshTerminalPane.tsx`：DSH `TerminalView` 的 Ghostty 渲染/输入界面；`TerminalPane.tsx` 仅导出 `getGhostty`。
+- `src/client/ui/components/PdfViewer.tsx`：rAF 预览比例/锚定 + 双 canvas + 可见性缓存；`styles.css` 的 `.pdf-page` CSS 变量尺寸、absolute canvas crossfade 状态。
+- `src/client/ui/panes/markdownLivePreview.ts`：Blockquote 递归 QuoteMark。`src/client/workbenchController.ts`：sidebarBridge 适配、source/anchor、native fallback、session list 重试、commit 清理 dsh-terminal。
+- `src/client/ui/state/workbench.ts`/`windowPresentation.ts`/`PaneView.tsx`/`src/shared/types.ts`/`validateState.ts`：dsh-terminal app、Session 父路由、schema 8 校验/迁移/标题。
+- tests：新增 `tests/sidebarBridge.test.ts`；扩大 `workbench/livePreview/viewContracts/controller/host`；当前 **15 文件 142/142**。
 
 ## 验证 / 重现
 

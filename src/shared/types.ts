@@ -1,12 +1,14 @@
 import type { EditorSettings } from './editorSettings.js'
 import type { ImageMime, ReadonlyDocumentKind } from './fileKinds.js'
 
-export const SCHEMA_VERSION = 7
-export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6] as const
+export const SCHEMA_VERSION = 8
+export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7] as const
 
 export type LocalAppKind = 'files' | 'editor' | 'terminal'
 /** Session and native DSH-page windows are composed by the Client half. */
-export type AppKind = LocalAppKind | 'image' | 'document' | 'session' | 'dsh-page'
+export type AppKind = LocalAppKind | 'image' | 'document' | 'session' | 'dsh-page' | 'dsh-terminal'
+/** DSH's subagent route identity used when retaining a child conversation. */
+export type SubagentWindowMode = 'one-shot' | 'continuable' | 'unknown'
 export type MarkdownViewMode = 'edit' | 'source' | 'read'
 export type SplitDirection = 'row' | 'column'
 /** Four edge snap zones supported by window dragging, plus a whole-workspace drop. */
@@ -66,8 +68,15 @@ export interface AppInstance {
   directory?: string
   /** Session windows are bound to one durable DSH Session identity. */
   sessionId?: string
+  /** Subagent child chats need their exact parent/mode route to retain and render. */
+  sessionParentId?: string
+  sessionMode?: SubagentWindowMode
   /** Non-conversation windows mirror one registered main-slot page. */
   panelId?: string
+  /** Workbench window bridged from DSH's right-sidebar terminal tab type. */
+  dshTerminalId?: string
+  /** New persistent terminals chosen from a shell path instead of an existing id. */
+  dshShellPath?: string
   /** Title captured when a native DSH page was opened as a window. */
   title?: string
 }

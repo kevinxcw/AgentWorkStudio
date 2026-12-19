@@ -37,6 +37,35 @@ describe('inline Markdown Live Preview decorations', () => {
     expect(active.decorations.some((item) => item.from === 0 && item.to === 2 && !item.spec.class)).toBe(false)
   })
 
+  it('hides every quote marker of a multi-line blockquote away from the caret', () => {
+    const source = '> first line\n> second line\n> third line\n\nafter'
+    const inactive = decorations(source, source.indexOf('after'))
+    const quoteMarks = [...source.matchAll(/>/g)].map((match) => match.index ?? -1)
+    for (const at of quoteMarks) {
+      expect(inactive.decorations.some(
+        (item) => item.from === at
+          && item.to === at + 2
+          && item.spec.class === undefined
+          && item.spec.widget === undefined,
+      )).toBe(true)
+    }
+    expect(inactive.decorations.filter((item) => item.spec.class === 'cm-md-quote-line').length).toBeGreaterThan(0)
+
+    const active = decorations(source, source.indexOf('second line'))
+    for (const at of quoteMarks) {
+      expect(active.decorations.some((item) => item.from === at && item.to === at + 2 && !item.spec.class)).toBe(false)
+    }
+  })
+
+  it('hides quote markers for nested and continuation blockquotes', () => {
+    const source = '> outer\n> > nested first\n> > nested second\n\noutside'
+    const inactive = decorations(source, source.indexOf('outside'))
+    for (const match of source.matchAll(/>/g)) {
+      const at = match.index ?? -1
+      expect(inactive.decorations.some((item) => item.from === at && !item.spec.class)).toBe(true)
+    }
+  })
+
   it('hides only emphasis markers away from the cursor and leaves raw markup when editing it', () => {
     const source = 'a **bold** b'
     const inactive = decorations(source, 0)
