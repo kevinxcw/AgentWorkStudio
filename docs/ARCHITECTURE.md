@@ -1,141 +1,148 @@
-# 架构 — DSH 内的用户级工作台插件
+# 架构 — DSH 中的工作台模式窗口管理器
 
-更新：2026-12-18。目标是让 **DSH 保持唯一壳与共享状态的所有者**，工作台只提供用户级本地画布。
+更新：2026-12-19。版本 `0.3.0`，DSH Desktop `0.3.0-rc.4`。
 
 ## 总览
 
 ```text
-DSH Desktop (0.3.0-rc.4)
-├─ 原生左侧栏：工作区、会话、会话操作、设置
-├─ 全局面板图标 (sidebar.panellist)
-│   ├─ 插件
-│   ├─ 工作台 ← 本插件，id = agent-work-studio, order = 1
-│   └─ ...
-├─ 主区域 (main keyed slot)
-│   ├─ conversation ← DSH 原生会话
-│   └─ agent-work-studio ← WorkbenchPanel
-│       ├─ 页面标签 / 新页面
-│       ├─ 文件树(FilesPane) ─ CodeMirror(EditorPane) ─ Ghostty(TerminalPane)
-│       └─ 页面/窗格 reducer + 文档缓冲 + 布局
-└─ Host 进程
-    ├─ @local/agent-work-studio Host 行
-    │   └─ /agent-work-studio/api（同源、已认证、仅 owner）
-    │       ├─ bootstrap / state/save
-    │       ├─ fs/list-dir / fs/read-file / fs/write-file
-    │       └─ pty/start / pty/read / pty/write / pty/resize / pty/kill
-    ├─ ~/.dsh/agent-work-studio/workbench-state.json
-    └─ Python pty_bridge.py ← 真实用户 shell
+DSH Desktop / DSH Web Client
+├─ 原生侧栏（保持不变）
+│  ├─ 工作区 / Session / 插件 / 分屏视图 / 自动化任务 / 代码评审 / Agents / 设置
+│  └─ sidebar.footer.action
+│     └─ WorkbenchModeToggle ← 全局「工作台模式」开关
+├─ AppFrame main slot
+│  ├─ conversation（原生） ← 关闭模式时正常渲染
+│  ├─ plugins / schedules / split-view / …
+│  └─ agent-work-studio（工作台模式）
+│     └─ WorkbenchPanel
+│        ├─ 窗口条：切换、重命名、关闭、新窗口
+│        └─ Window（原 WorkPage）
+│           ├─ 文件 / 编辑器 / 终端窗格（可嵌套分屏、拖动、展开）
+│           ├─ Session 窗口 → SessionProvider(自有 ref)
+│           │  └─ agent-work-studio.session → conversation.content(embedded)
+│           └─ 原生页面窗口 → 捕获到的真实 DSH main 组件 + props
+└─ Host
+   ├─ /agent-work-studio/api：bootstrap / state/save / fs / pty
+   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 2）
+   └─ Python PTY bridge
 ```
 
-工作台不拥有 DSH 会话、插件、技能数据，不启动第二个 Host，也不保存连接凭据。因此之前的“Desktop 私有 Host 无法作为第二客户端接入”不再出现在工作台数据路径上。
+工作台仍只通过 DSH Client 插件和同一 Host 的 Host 插件运行；没有独立 Electron 壳、webview、第二套认证或另一个 DSH 实例。
 
-## DSH 扩展点
+## Client 生命周期
 
-安装时通过 DSH 的插件管理工具将仓库作为本地 bundle 安装到 Desktop profile。根 `package.json` 声明：
+`src/client/index.tsx` 的 `apply(ctx)` 做四件事：
 
-- `dsh.bundle.patch: ./cordis.patch.yml`，patch 插入一个 Host 行 `id: agent-work-studio`、`name: @local/agent-work-studio`；
-- `dsh.client.platform: web`、`immediately: true`、`inject: [dsh-client-ui-layout, dsh-client-ui-sidebar]`；
-- `exports["."] → out/host/index.js`，`exports["./client"] → out/client/client.js`；
-- `engines.dsh: ^0.3.0-rc.4`。
+1. 创建唯一的 `WorkbenchController`，注入 `slots`、`layout`、`sessions`、`uiWorkspace`。
+2. 在 `ctx.effect` 内注入工作台 CSS、启动 controller、安装 native bridge；dispose 时撤回 bridge、移除 CSS、释放所有 Session 引用并取消防抖保存。
+3. 在 `sidebar.footer.action` 注册 `id: agent-work-studio.mode`，渲染一个 `role="switch"` 的全局「工作台模式」开关（`sidebar.footer.action` 的项自带 `wide` owner prop）。原来的 `sidebar.panellist`「工作台」入口已移除。
+4. 在 root `main` 用 key `agent-work-studio` 注册 `WorkbenchPanel`。该 entry 声明唯一 child slot `agent-work-studio.session`（`single`、`scope: session`），用于给每个 Session 窗口建立独立的 DSH Session Provider。`ctx.slots.register` 同时登记对应的 `SessionConversationView` occupant。
 
-当前版本实测的 slot：
+`WorkbenchController` 是 React 外的单例式编排器，用 `useSyncExternalStore` 连接 UI：
 
-- **`sidebar.panellist`**（root scope list）：全局 panel 图标列表。注册 `id: agent-work-studio`、`order: 1`、`label: 工作台`，图标组件接收 `{ size, active }`。注册 point 在左侧栏已有 panel 行为列表中新增一行，不修改 DSH 原生工作区/会话列表。
-- **`main`**（root scope keyed）：中央面板。注册 `key: agent-work-studio`，与 sidebar entry 的 id 对应。`ctx.layout.selectPanel('agent-work-studio')` 由 DSH 侧栏按钮完成；插件自身不拥有窗口或布局服务。
+- `state: WorkbenchState | null`、`booting`、`bootError`、`saving`、`saveError`、`revision`；
+- `start()` → `workbenchApi.bootstrap()` → 校验/恢复/创建状态；模式开启时 `layout.selectPanel('agent-work-studio')`；
+- `dispatch(action)` → `workbenchReducer`；任意状态变化后 450 ms 防抖 `state/save`；保存失败显示错误；
+- `setModeEnabled(enabled)` 见“模式切换”；
+- `openSessionFromMain(sessionId)` / `openNativeFromMain(panelId)` 由 bridge 调用，打开/聚焦窗口后确保 `activePanelId` 回到工作台；
+- 管理 Session 引用：每个 `kind:'session'` 的 AppInstance 用自己的 `SessionReference`（`source:'agentWorkStudio', facets:{conversation:true}`）保留；关闭窗口才 release，关闭模式只是 UI 卸载不 release。dispose 时全 release。
 
-**没有**注册或替换 `sidebar`（整个左栏）、没有隐藏/改写 DSH DOM。选这个方案是因为 `sidebar.panellist` 本就是为“全局 panel entry”提供的增量扩展口，而 `sidebar` 是已有核心导航的唯一占位。
+### 模式切换
 
-## 包与构建
+- **关 → 开**：
+  - 若当前 DSH 原生活动面板是 Session（`activePanelId === null`），读取当前由 `retainedBy.mainView` 持有的 Session，并将其打开/聚焦为一个 Session 窗口；
+  - 若是已存在 capture 的原生 main 页面（如 `plugins`），同样打开/聚焦为窗口；
+  - commit 状态 `modeEnabled:true`，然后 `ctx.layout.selectPanel('agent-work-studio')`，右侧主区域完全由工作台占据。
+- **开 → 关**：
+  - commit `modeEnabled:false`；
+  - `ctx.layout.selectPanel(lastNormalPanelId)`，回到进入前观察到的原生 main key（`null` 代表原生当前 Session）；若该 key 已经不存在则回退 `null`；
+  - 不删窗口、不释放 Session ref、不杀终端。
+- 关闭时选择 `lastNormalPanelId` 是内存状态。重新加载后若状态为 enabled，controller boot 再次选中工作台。
+- `sidebar.footer.action` 在侧栏展开时显示完整开关与 track，在折叠列只显示图标状态点。工作台顶栏还有「退出模式」按钮。
 
-- `src/host` 由 `tsc -p tsconfig.host.json` 编成 `out/host/*.js`（Node ESM）。`out/shared/*.js` 与其保持相对导入。`exports["."]` 指向 `out/host/index.js`。
-- `src/client/index.tsx` 由 Vite library build 编成单个 CommonJS chunk `out/client/client.cjs`；`scripts/wrap-client.mjs` 再将其包成 DSH 的浏览器模块：
-  `window.__ModuleLoader__.load({ id: '@local/agent-work-studio', factory(require) { var module = {exports:{}}; ... return module.exports } })`。
-- `react` 与 `react/jsx-runtime` 是唯一的运行时 external，走 DSH 模块表；React 不随 bundle 打包。其余 UI 依赖（CodeMirror、lucide 的 tree-shaken 子集、ghostty-web）打进 bundle。
-- Ghostty wasm 以 Vite 资源内联成 data URL（`assetsInlineLimit` 1 MB）。`out/client/client.js` ~1.9 MB；不需要 DSH 额外注册静态资源路由。构建后删除中间 `client.cjs`。
-- 所有插件界面样式从 `src/client/ui/styles.css?raw` 读入，在 `WorkbenchPanel` 内渲染一个 `<style>` 元素，选择器包在 `.aws-root` 下，避免写到全局文档。
+### 原生 `main` 页面桥
+
+DSH 的 `main` 是 root-scoped keyed slot；切换到别的 key 只会渲染当前 active main。要让打印其内容的真实组件出现在工作台窗口里，`src/client/nativeBridge.ts` 对 `main` 的 live entries 做一层**按版本适配的包装**：
+
+1. 通过 `ctx.slots.entriesOfSlot('main')` 枚举 active entries，并用 `ctx.slots.subscribe('main')` 跟随后续出现的新 entry。
+2. 记住了 `entry.component` 原函数，把 `entry.component` 替换成一个薄 bridge 组件（保留原 entry 注册、key、priority、children 声明）。
+3. 模式关闭时 bridge 原样 `createElement(original, props)`，不改变 DSH 原生界面。
+4. DSH 选中一个原生 main entry 时，bridge 在真实 slot render 中得到真实 props（含该 entry 的 `inject` 数据/授权 `renderSlot`/store hooks/`t`/标准 hooks）；`controller.captureNative(panelId, original, props)` 保存它们。
+5. 模式开启时 bridge 不渲染 native 页面，`useEffect` 调 `openNativeFromMain(panelId)`：reducer 新建/聚焦一个 `kind:'dsh-page'` 窗口，再 `layout.selectPanel(PANEL_KEY)`。
+6. 窗口内 `NativePageWindow` 直接渲染同一个 React 组件和那组 props。它继承本窗口的 plugin locale/theme、session-free store、child slot 权限和真实交互，不是截图、iframe 或重新实现的控件。
+7. 插件卸载时把 entry.component 还原（只有仍等于我们 wrapper 时才改回），避免留下失效函数。
+
+这利用了当前版本 live slot entry 的具体对象形状；它是本插件最需要随 DSH 升级复验的部分，不是公开稳定 SDK。
+
+### Session 窗口
+
+Session 窗口不 clone `ConversationPanel`（它带 root 专属的 header/current-session 假设），而是复用 DSH 自己给嵌入式会话提供的组合：
+
+- `WorkbenchPanel` 的 `main` entry 声明 `agent-work-studio.session` child（单一、`scope: session`），所以 DSH renderer 会给 WorkbenchPanel 注入 `SessionProvider` 和只允许渲染该 child 的 `renderSlot`。这些通过 `WorkbenchContext` 传下去。
+- `SessionWindow` 把 `controller.getSessionReference(app.id)` 作为 `SessionProvider` 的显式 `session`，渲染 `renderSession({})`。所以一个 Page/窗口里的会话绑定不是当前 `mainView`，不同窗口可以各自绑定不同 Session，互不争抢 `mainView`。
+- `SessionConversationView` 注册到 `agent-work-studio.session`。它读取 session standard props（`useSession`、`useConversation`、`useSessions`、`useSessionId`）并调用 DSH 的 `renderFactorySlot('conversation.content', {variant:'embedded', phase, hero, onWorkspaceSelected})`；传入 local view `FixedChatConversationView`，由该 factory 授权的 `renderSlot('conversation.session', {view:'chat'})` 渲染真实 chat/conversation view。组合方式与 DSH 的内嵌子会话聊天相同。
+- 会话的真实数据/历史/输入/流式响应/approval 都由 DSH Session 层处理；工作台仅持有额外的 SessionReference 和实例 React 树。窗口关闭或插件卸载时 release，但关闭模式时不 release。
+- 侧栏 Session 点击在 DSH 里先 `sessions.retain(... mainView ...)` → `layout.selectPanel(null)`。`conversation` bridge 看到 active null 后读取 `retainedBy.mainView` 的 Session id，调 `openSessionFromMain`；reducer 的 `openSessionWindow` 按 sessionId 去重，已存在就只把 `activePageId` 指到原窗口并回到工作台，不重复开。
+- 侧栏「插件」等原生入口原本调 `layout.selectPanel(id)`；其 bridge 走 native page 流程。插件页内部再调用 `layout.selectPanel('plugins')`（例如插件管理自己的导航）也会被同一 bridge 收束到已有插件窗口，不会逃出工作台。
+
+### 窗口模型与分屏
+
+`WorkPage` 在本版 UI 上叫“窗口”，是顶层标签的单位。每个 Page 有一个 `LayoutNode`（可嵌套 `split`）；`Pane` 指向 `AppInstance`。现有 AppKind：
+
+| kind | 归属 | 说明 |
+|---|---|---|
+| `files` / `editor` / `terminal` | 本地 | 初版工作台保留；适合任意 split |
+| `session` | DSH | `sessionId` 固定绑定；title 来自 Session summary |
+| `dsh-page` | DSH | `panelId` 对应 main key；title 来自侧栏 label 或捕获参数 |
+
+`openSessionWindow` 和 `openNativeWindow` 是纯 reducer action：按目标去重、新建一个只有单个 pane 的 Page、设 activePageId；若目标已在当前活动窗口，返回同一个 state 避免多余渲染。`splitPane` 的 UI 添加项仍只有本地 files/editor/terminal，Session/插件窗口可通过自己的拆分菜单插入本地窗格；两个 Session 不放在同一 Page 的 split 中，多 Session 通过多个窗口标签同时保持挂载/状态。`closePane` 对最后一个 pane 禁用；整个窗口通过顶栏关闭按钮删除，删除时对其中终端发 `pty/kill`，有未保存文档则确认。文档缓冲仍按 home 相对路径在 state.documents 共享。
+
+### Session/窗口标题
+
+窗口标签在 `WorkbenchPanel` 中用 root `useSessions` 的 live summary 取 `displayTitle/title`；已保存的 `page.name` 只是初始名，用户可在标签双击重命名。pane header 优先用当前 summary title。Session 数据更新因此可以自动反映在窗口标签上，而无需写回持久化状态。
+
+## 视觉主题
+
+`src/client/ui/styles.css` 已从固定深色值改写为 `.aws-root` / `.aws-mode-toggle` 作用域下的 DSH token 样式：
+
+- 表面：`--dsw-alias-bg-base` / `bg-layer-1/2` / `bg-overlay`；
+- 文字：`--dsw-alias-label-primary/secondary/tertiary`；
+- 边框、交互、焦点：`--dsw-alias-border-l1/l2`、`interactive-bg-hover/active`、`brand-primary`、`bg-document-selection`；
+- 状态：`--dsw-alias-state-success/warn/error-primary`；
+- 字体：`--dsh-font-family-text/code`、`--dsh-content-font-size`、`--dsh-code-font-size`。
+
+CodeMirror 主题用带 token 的 `EditorView.theme` + `HighlightStyle`，去掉了 one-dark。Ghostty 是 canvas renderer，无法直接用 CSS 变量：`terminalThemeFor(host)` 用一个临时 probe 在 `.terminal-host` 内解析当前 DSH token 得到实际 CSS color，构造 Ghostty `ITheme`；主题 snapshot 变化会重建 emulator（Host PTY 仍在，重启读缓冲恢复）。终端 fit 对 `ResizeObserver` 初次可见的情形在 70ms 后重试一次，规避 Ghostty FitAddon 的 50ms `_isResizing` guard。终端启动失败时会自动重试最多 8 次（250ms 起、封顶 2s 的指数退避），试图缓解 bundle 重新启用时 Client/Host route 的短暂竞态；该开发期 reload 路径仍保留手动「重试启动」，实测以手动重试恢复。
+
+## 状态 schema 2 与迁移
+
+```ts
+WorkbenchState {
+  schemaVersion: 2
+  workspaceRoot: string
+  modeEnabled: boolean
+  pages: WorkPage[]          // “窗口”，每个有唯一 id/name/layout
+  activePageId: string
+  panes/apps/documents       // 新增 app 可带 sessionId/panelId/title
+  expandedPaneId             // 仅内存，不持久化
+}
+```
+
+- `isValidPersistedState` 校验 schema 2、`modeEnabled` 布尔、页面/布局、AppKind 与 session/panel 的必填字段；Controller boot 也调用 `migratePersistedState`，所以直接拿一份旧 schema 1 也能恢复。
+- `migratePersistedState` 接受 schema 1：在结构合法时补 `schemaVersion:2, modeEnabled:false`，原有页面/文档/布局保留；Host `StateStore.load()` 和 Client bootstrap 都走这一入口。保存只接受 schema 2。
+- `toPersistedState` 继续剔除 `expandedPaneId`。Dev 根不匹配时丢弃旧 root 的 state 并新建初始 state。
+- 旧 Electron `.workbench-dev/` 状态不读取，也不会自动导入；旧 schema 1 只指上一版 DSH 插件在 `~/.dsh/agent-work-studio/workbench-state.json` 写下的状态。
 
 ## Host 半部
 
-`src/host/index.ts` 的 `apply(ctx)` 使用 `ctx.webServer`，在 `ctx.effect` 内注册一条 `kind: prefix, path: /agent-work-studio/api, auth: required` 的 route，并返回清理器。插件卸载时撤销 route 并 `TerminalManager.dispose()` 杀掉自己拥有的 PTY 进程。
+Host 仍是 `src/host/index.ts` 的 `ctx.effect`：注册 `kind: prefix, path:/agent-work-studio/api, auth: required`，dispose 时撤 route、`WorkbenchHost.dispose()` 释放 PTY。route 仍要求 owner principal、POST、`x-agent-work-studio: 1`、JSON、8MB，业务分发与文件/终端边界同 0.2.0（见 README 边界）。本版只把 `StateStore.load` 改为迁移入口。没有新增文件系统权限或 DSH RPC 通道。
 
-### 请求与会话边界
+## 包与构建
 
-- 仅接受 `POST`；所有调用统一用 JSON envelope：成功 `{ ok: true, value }`，失败 `{ ok: false, error: "<message>" }`。
-- DSH 的 route 层负责认证；handler 还要求 `peer?.principal?.kind === 'owner'`。其他 DSH peer（如共享/远程 peer）得到 403，不能用此接口读取宿主文件。
-- 请求必须带 `x-agent-work-studio: 1` 与 `content-type: application/json`，防止普通跨源表单/导航命中本地写入端点；主体上限 8 MB。
-- 该插件不登录任何外部服务、不存 cookie/token、不调用 DSH 私有 RPC。它注册在 DSH 自己的 webServer 上，继承页面同源凭据，因此 DSH Desktop 的私有认证不构成障碍。
+`package.json` 版本 0.3.0。Host 用 `tsc -p tsconfig.host.json` 输出 ESM；Client 用 Vite CJS 后由 `scripts/wrap-client.mjs` 包成 `window.__ModuleLoader__.load`，React 外置，Ghostty wasm 内联。`@lezer/highlight` 是直接依赖（语法主题标签）；不再依赖 `@codemirror/theme-one-dark`。由于 DSH 动态 Client 打包，`export const inject` 由 DSH 的模块加载器提供 service injection；`dsh.client.inject` 只保留 layout/sidebar 顺序依赖。
 
-### 路由
+## 测试与已知技术风险
 
-| route | 作用 |
-|---|---|
-| `bootstrap` | 返回真实 `root` 和经过校验的持久化画布状态（无状态时为 `null`） |
-| `state/save` | 校验后原子写入 `workbench-state.json` |
-| `fs/list-dir` | 对 home 内一个目录列出普通文件和子目录，排序：目录优先、自然名序 |
-| `fs/read-file` | 读取 ≤5 MB、前 8 KB 无 NUL 字节的 UTF-8 文本 |
-| `fs/write-file` | 写入 home 内目标文件，返回 `mtimeMs` |
-| `pty/start` | 以 `key`（工作台 pane id）创建或复用终端桥 |
-| `pty/read` | 按递增 `seq` 增量读取输出；返回 `next`、`exited`、`code` |
-| `pty/write` / `pty/resize` / `pty/kill` | 转发输入、终端尺寸和关闭 |
-
-`WorkbenchHost`（`workbenchHost.ts`）与 HTTP 解耦：route 只解析/序列化，业务在 `WorkbenchFiles`、`StateStore`、`TerminalManager` 中，便于直接单测。
-
-### 文件边界
-
-- 默认根：`process.env.WORKBENCH_PLUGIN_ROOT || os.homedir()`。只允许 home 相对的路径；绝对路径、NUL 字节、`..` 越界都拒绝。
-- 读取：解析 `realpath(root)` 与目标 `realpath`；前者必须包含后者，否则认为经符号链接逃逸。
-- 写入：先 `lstat` 目标。若为符号链接，必须能解析到一个仍在根内的真实目标（悬空链接拒绝，不用 `writeFile` 跟随到外部）；不存在时只允许 `realpath(parent)` 在根内。目录、非文本、超限内容拒绝。
-- `readdir` 按 Dirent 只包含 `isDirectory()`/`isFile()`；因此符号链接条目不会出现在树中。这是当前版本的简化，不是完整文件管理器。
-- **Host 运行在 DSH 的 Node 环境，拥有真实文件系统/子进程权限**。边界是产品与安全校验，不是操作系统级强沙箱；不应把它当成多租户隔离。
-
-### 状态存储
-
-`StateStore` 把 `PersistedWorkbenchState` 写在：
-
-`$WORKBENCH_PLUGIN_STATE_DIR || $DSH_HOME/agent-work-studio/workbench-state.json`（`DSH_HOME` 缺省时是 `~/.dsh/...`）。
-
-- 共用 `isValidPersistedState`：schemaVersion=1、root 为字符串、pages 非空、activePageId 存在、每个 layout 节点合法、panes/apps/documents 为对象。Host 拒绝保存非法状态；Client 读取时校验失败按“无状态”新建。
-- 文件内容：`workspaceRoot`、`pages`、`activePageId`、`panes`、`apps`、`documents`。文档保存 content 和 savedContent，因此可保留未保存缓冲。
-- 写入用 `state.<pid>.<time>.tmp` + rename，失败清理临时文件；读取损坏 JSON 记 warning 并回到 null，避免阻塞面板。
-- Client 的 `bootstrap()` 若发现 saved root 与当前 Host 根不同，则不复用旧状态；开发/测试覆盖根不会悄然沿用另一根的状态。`expandedPaneId` 仅在内存里，不进持久化。
-
-## Client 半部
-
-`src/client/index.tsx` 注册两个 slot 后，`WorkbenchPanel` 挂载：
-
-1. `bootstrap()` → 校验/恢复/新建 `createInitialState(root)`；
-2. React reducer（`src/client/ui/state/workbench.ts`）管理页面、窗格、应用实例、文档和临时展开；
-3. 任何 state 变化 450 ms 后 `state/save`（保存错误显示在顶栏，不把失败当成功）；依赖卸载时也尝试最后一次保存；
-4. 页面 tab 和 PageSurface 常驻，只通过 CSS/inert 切换可见性；
-5. Escape 收起 expanded pane；拖把手在根内更新比例（`clamp 0.08–0.92`）；
-6. 读取/写入/PTY 全部走同源 `/agent-work-studio/api/*`，`api.ts` 统一处理 HTTP/JSON/envelope 错误。
-
-### 终端
-
-- `TerminalPane` 以 paneId 作为 `terminal.key` 调 `pty/start`。Host 若已有同 key 存活 shell 就复用并把它 resize 到当前终端尺寸；若已退出就移除并启动新 shell。
-- Host 用 Python `resources/pty_bridge.py` 打开真实 PTY；输入/输出来回是 JSON line，data 为 base64 原字节。旧 Electron IPC 代码已删除，不依赖 `app.getPath()` 或 webContents。
-- 输出缓冲为 `{seq, data}`，上限约 2 MB，只丢最旧块；Client 用 `cursor` 每 80 ms 递归 `pty/read`。如果工作台面板被 DSH 切走，React unmount 只停止轮询并销毁本地 emulator，**不会发 kill**；返回时 start 复用同 key，按 cursor=0 重读缓冲。关闭窗格先 `pty/kill` 再 dispatch；插件卸载/DSH 退出清掉所有终端。
-- 终端输入经 Promise 链串行化，避免无权要求服务端保证同一 HTTP 连接上的多个请求顺序时输入乱序。
-- wasm 内联意味着 bundle 变大，但不依赖新的静态资源路径。渲染字体/主题目前沿用初版深色配色。
-
-### files/editor
-
-- `FilesPane` 容器状态：每个目录的 children/loading/error 映射；根或刷新时清空。路径来自 Host 的已校验相对路径。
-- `EditorPane` 只负责读文件、调度保存和错误展示；CodeMirror `CodeEditor` 是受控显示。文档以 `documents[path]` 共享，多编辑器窗格显示同一份内容。
-- 保存时捕获 `contentAtSave`，成功后 dispatch `docSaved`；如果保存期间用户继续编辑，`content` 保留较新的值，所以继续显示未保存，避免覆盖/谎报已保存。
-- 关闭/删除页面会清理不再被任何 app 引用的 documents；关闭单个终端窗格会释放对应 PTY。
-
-## 相对重构前删除了什么
-
-`src/main`、`src/preload`、`src/renderer`、`electron.vite.config.ts`、旧 DSH 客户端/连接探测/管理/PTY/测试都已删：
-
-- `DshHostClient` 手写 cookie/RPC、`dsh:*` IPC、受管 `dsh web` 启动、URL 探测；
-- webview 会话窗口、独立 partition、`dshWindow` preload、隐藏 DSH 导航的 CSS 注入；
-- 重复的全局侧栏、会话/插件/技能窗口、窗口标签条和 `DshDialog` 连接设置；
-- 旧窗口 reducer、DSH 目录轮询和工作台启动的生命周期代码。
-
-DSH 原生侧栏、会话、插件与设置保持不变。重构前快照在 git 根提交 `dab3564`。
-
-## 尚待演进
-
-详见 [STATUS.md](STATUS.md)。主要点：只验证当前 macOS Desktop 版本；不包含跨 Host/多工作台实例；不把会话嵌入插件内部；要继续增加原生能力时优先用 DSH 官方 slot/service，而不是隐藏 DOM 或再加 shell。
+- 测试 5 个文件 30 项：`workbench.test.ts` (16) 覆盖窗口、去重、模式持久化、schema 1→2 迁移；`controller.test.ts` (3) 覆盖 boot 模式选择、以 native Session 开启/关闭恢复、Session/页面去重和 SessionReference 保留/释放；`host.test.ts` (5) 包含旧 schema 加载；files 5；终端协议 1（fake bridge，不分配真实 PTY）。
+- 真实 DSH Desktop 测试见 STATUS。仍需随 DSH 版本复验：`sidebar.footer.action`、`main` / `conversation` 包装点、`conversation.content` factory `embedded` variant、`SessionProvider` 的 explicit session ref、theme token 名、Ghostty token resolving。
+- `installNativeBridge` 修改 live entry.component；若有其它插件也包装同一 entry 要确认顺序和还原。卸载时仅还原仍是本 wrapper 的条目。
+- 当前没有 OS 窗口、跨窗口浮动或屏幕级多显示器；所有窗口在 DSH 主区域内。

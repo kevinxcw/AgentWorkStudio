@@ -1,6 +1,9 @@
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
+export const LEGACY_SCHEMA_VERSION = 1
 
-export type AppKind = 'files' | 'editor' | 'terminal'
+export type LocalAppKind = 'files' | 'editor' | 'terminal'
+/** Session and native DSH-page windows are composed by the Client half. */
+export type AppKind = LocalAppKind | 'session' | 'dsh-page'
 export type SplitDirection = 'row' | 'column'
 
 export interface Pane {
@@ -36,6 +39,12 @@ export interface AppInstance {
   kind: AppKind
   /** Editor windows point at one shared document buffer keyed by home-relative path. */
   filePath?: string
+  /** Session windows are bound to one durable DSH Session identity. */
+  sessionId?: string
+  /** Non-conversation windows mirror one registered main-slot page. */
+  panelId?: string
+  /** Title captured when a native DSH page was opened as a window. */
+  title?: string
 }
 
 export type DocumentStatus = 'loading' | 'ready' | 'error'
@@ -54,6 +63,8 @@ export interface DocumentState {
 export interface WorkbenchState {
   schemaVersion: typeof SCHEMA_VERSION
   workspaceRoot: string
+  /** Global display mode. Off keeps the native DSH main column in place. */
+  modeEnabled: boolean
   pages: WorkPage[]
   activePageId: string
   panes: Record<string, Pane>

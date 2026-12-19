@@ -1,9 +1,9 @@
 import {
   SCHEMA_VERSION,
   type AppInstance,
-  type AppKind,
   type DocumentState,
   type LayoutNode,
+  type LocalAppKind,
   type WorkPage,
   type Pane,
   type PersistedWorkbenchState,
@@ -39,7 +39,7 @@ function split(
   return { type: 'split', id: newId('split'), direction, ratio, first, second }
 }
 
-function makePane(store: Store, kind: AppKind, filePath?: string): string {
+function makePane(store: Store, kind: LocalAppKind, filePath?: string): string {
   const appId = newId('app')
   const paneId = newId('pane')
   store.apps[appId] = { id: appId, kind, ...(filePath ? { filePath } : {}) }
@@ -73,6 +73,7 @@ export function createInitialState(workspaceRoot: string): WorkbenchState {
   return {
     schemaVersion: SCHEMA_VERSION,
     workspaceRoot,
+    modeEnabled: false,
     pages,
     activePageId: pages[0].id,
     ...store,
@@ -118,7 +119,10 @@ function replacePage(state: WorkbenchState, page: Page): WorkbenchState {
 export type WorkbenchAction =
   | { type: 'hydrate'; state: WorkbenchState }
   | { type: 'setActivePage'; pageId: string }
+  | { type: 'setModeEnabled'; enabled: boolean }
   | { type: 'addPage' }
+  | { type: 'openSessionWindow'; sessionId: string; title?: string }
+  | { type: 'openNativeWindow'; panelId: string; title: string }
   | { type: 'renamePage'; pageId: string; name: string }
   | { type: 'deletePage'; pageId: string }
   | { type: 'toggleExpand'; paneId: string }
@@ -127,7 +131,7 @@ export type WorkbenchAction =
       type: 'splitPane'
       targetPaneId: string
       direction: SplitDirection
-      kind: AppKind
+      kind: LocalAppKind
     }
   | { type: 'closePane'; paneId: string }
   | { type: 'setRatio'; splitId: string; ratio: number }
@@ -144,7 +148,7 @@ function splitWithNewApp(
   state: WorkbenchState,
   targetPaneId: string,
   direction: SplitDirection,
-  kind: AppKind,
+  kind: LocalAppKind,
   filePath?: string,
 ): WorkbenchState {
   const page = pageContainingPane(state, targetPaneId)
@@ -179,6 +183,9 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       return { ...state, activePageId: action.pageId, expandedPaneId: null }
     }
 
+    case 'setModeEnabled':
+      return state.modeEnabled === action.enabled ? state : { ...state, modeEnabled: action.enabled }
+
     case 'addPage': {
       const store: Store = {
         panes: { ...state.panes },
@@ -187,10 +194,80 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       const paneId = makePane(store, 'files')
       const page: Page = {
         id: newId('page'),
-        name: `页面 ${state.pages.length + 1}`,
+        name: `窗口 ${state.pages.length + 1}`,
         layout: leaf(paneId),
       }
       return { ...state, ...store, pages: [...state.pages, page], activePageId: page.id, expandedPaneId: null }
+    }
+
+    case 'openSessionWindow': {
+      const existing = state.pages.find((page) =>
+        collectPaneIds(page.layout).some((paneId) => {
+          const app = state.panes[paneId] ? state.apps[state.panes[paneId].appId] : undefined
+          return app?.kind === 'session' && app.sessionId === action.sessionId
+        }),
+      )
+      if (existing) {
+        if (state.activePageId === existing.id && state.expandedPaneId === null) return state
+        return {
+          ...state,
+          activePageId: existing.id,
+          expandedPaneId: state.activePageId === existing.id ? state.expandedPaneId : null,
+        }
+      }
+      const appId = newId('app')
+      const paneId = newId('pane')
+      const title = action.title?.trim() || '会话'
+      const app: AppInstance = { id: appId, kind: 'session', sessionId: action.sessionId, title }
+      const pane: Pane = { id: paneId, appId }
+      const page: Page = {
+        id: newId('page'),
+        name: title,
+        layout: leaf(paneId),
+      }
+      return {
+        ...state,
+        pages: [...state.pages, page],
+        activePageId: page.id,
+        panes: { ...state.panes, [pane.id]: pane },
+        apps: { ...state.apps, [app.id]: app },
+        expandedPaneId: null,
+      }
+    }
+
+    case 'openNativeWindow': {
+      const existing = state.pages.find((page) =>
+        collectPaneIds(page.layout).some((paneId) => {
+          const app = state.panes[paneId] ? state.apps[state.panes[paneId].appId] : undefined
+          return app?.kind === 'dsh-page' && app.panelId === action.panelId
+        }),
+      )
+      if (existing) {
+        if (state.activePageId === existing.id && state.expandedPaneId === null) return state
+        return {
+          ...state,
+          activePageId: existing.id,
+          expandedPaneId: state.activePageId === existing.id ? state.expandedPaneId : null,
+        }
+      }
+      const appId = newId('app')
+      const paneId = newId('pane')
+      const title = action.title.trim() || 'DSH 页面'
+      const app: AppInstance = { id: appId, kind: 'dsh-page', panelId: action.panelId, title }
+      const pane: Pane = { id: paneId, appId }
+      const page: Page = {
+        id: newId('page'),
+        name: title,
+        layout: leaf(paneId),
+      }
+      return {
+        ...state,
+        pages: [...state.pages, page],
+        activePageId: page.id,
+        panes: { ...state.panes, [pane.id]: pane },
+        apps: { ...state.apps, [app.id]: app },
+        expandedPaneId: null,
+      }
     }
 
     case 'renamePage': {
@@ -424,7 +501,7 @@ export function fromPersistedState(persisted: PersistedWorkbenchState): Workbenc
   return { ...persisted, expandedPaneId: null }
 }
 
-export { isValidPersistedState } from '../../../shared/validateState'
+export { isValidPersistedState, migratePersistedState } from '../../../shared/validateState'
 
 export function paneCount(page: Page): number {
   return collectPaneIds(page.layout).length

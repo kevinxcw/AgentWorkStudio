@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react'
 import { basicSetup } from 'codemirror'
 import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
-import { oneDark } from '@codemirror/theme-one-dark'
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { tags } from '@lezer/highlight'
 import { markdown } from '@codemirror/lang-markdown'
 import { javascript } from '@codemirror/lang-javascript'
 import { json } from '@codemirror/lang-json'
@@ -45,26 +46,69 @@ const workbenchTheme = EditorView.theme(
   {
     '&': {
       height: '100%',
-      fontSize: '13px',
-      backgroundColor: '#0d1117',
-      color: '#dbe7f6',
+      fontSize: 'var(--dsh-code-font-size, 13px)',
+      backgroundColor: 'var(--dsw-alias-bg-base)',
+      color: 'var(--dsw-alias-label-primary)',
     },
     '.cm-scroller': {
-      fontFamily: '"SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace',
+      fontFamily: 'var(--dsh-font-family-code, "SFMono-Regular", Menlo, Consolas, monospace)',
       lineHeight: '1.62',
     },
-    '.cm-content': { padding: '12px 0', caretColor: '#f5b971' },
-    '.cm-gutters': { backgroundColor: '#0d1117', color: '#516176', border: 'none' },
-    '.cm-activeLineGutter': { backgroundColor: 'rgba(255,255,255,.04)', color: '#9eb1c8' },
-    '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,.025)' },
-    '.cm-cursor': { borderLeftColor: '#f5b971' },
+    '.cm-content': { padding: '12px 0', caretColor: 'var(--dsw-alias-brand-primary)' },
+    '.cm-gutters': {
+      backgroundColor: 'var(--dsw-alias-bg-base)',
+      color: 'var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))',
+      border: 'none',
+    },
+    '.cm-activeLineGutter': {
+      backgroundColor: 'var(--dsw-alias-interactive-bg-hover)',
+      color: 'var(--dsw-alias-label-secondary)',
+    },
+    '.cm-activeLine': {
+      backgroundColor: 'color-mix(in srgb, var(--dsw-alias-interactive-bg-hover) 55%, transparent)',
+    },
+    '.cm-cursor': { borderLeftColor: 'var(--dsw-alias-brand-primary)' },
+    '.cm-foldPlaceholder': {
+      backgroundColor: 'var(--dsw-alias-interactive-bg-hover)',
+      borderColor: 'var(--dsw-alias-border-l2)',
+      color: 'var(--dsw-alias-label-secondary)',
+    },
     '&.cm-focused': { outline: 'none' },
     '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': {
-      backgroundColor: 'rgba(107,155,255,.25) !important',
+      backgroundColor: 'var(--dsw-alias-bg-document-selection) !important',
     },
   },
-  { dark: true },
 )
+
+const workbenchHighlight = HighlightStyle.define([
+  {
+    tag: [
+      tags.keyword,
+      tags.operatorKeyword,
+      tags.controlKeyword,
+      tags.definitionKeyword,
+      tags.moduleKeyword,
+      tags.tagName,
+    ],
+    color: 'var(--dsw-alias-link, var(--dsw-alias-brand-primary))',
+    fontWeight: '550',
+  },
+  { tag: [tags.string, tags.regexp, tags.special(tags.string), tags.attributeValue], color: 'var(--dsw-alias-state-success-primary)' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: 'var(--dsw-alias-state-business-primary, var(--dsw-alias-link))' },
+  {
+    tag: [tags.comment, tags.lineComment, tags.blockComment],
+    color: 'var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))',
+    fontStyle: 'italic',
+  },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: 'var(--dsw-alias-state-business-primary, var(--dsw-alias-link))' },
+  { tag: [tags.function(tags.variableName), tags.definition(tags.variableName)], color: 'var(--dsw-alias-label-primary)' },
+  { tag: [tags.propertyName, tags.attributeName, tags.definition(tags.propertyName)], color: 'var(--dsw-alias-label-secondary)' },
+  { tag: [tags.heading, tags.strong], color: 'var(--dsw-alias-label-primary)', fontWeight: '650' },
+  { tag: [tags.emphasis, tags.quote], fontStyle: 'italic' },
+  { tag: [tags.link, tags.url], color: 'var(--dsw-alias-link)', textDecoration: 'underline' },
+  { tag: tags.meta, color: 'var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))' },
+  { tag: tags.invalid, color: 'var(--dsw-alias-state-error-primary)' },
+])
 
 interface CodeEditorProps {
   path: string
@@ -104,7 +148,7 @@ export function CodeEditor({ path, value, onChange, onSave }: CodeEditorProps) {
         basicSetup,
         ...languageExtension(path),
         workbenchTheme,
-        oneDark,
+        syntaxHighlighting(workbenchHighlight),
         EditorView.contentAttributes.of({
           'aria-label': '文档内容编辑器',
           spellcheck: 'false',

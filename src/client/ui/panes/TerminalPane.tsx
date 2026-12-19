@@ -5,6 +5,7 @@ import { AlertTriangle, LoaderCircle, RotateCcw } from 'lucide-react'
 import { baseName } from '../state/workbench'
 import { useWorkbench } from '../components/WorkbenchContext'
 import { workbenchApi } from '../../api'
+import { terminalThemeFor } from './terminalTheme'
 
 let ghosttyPromise: Promise<Ghostty> | null = null
 
@@ -25,7 +26,7 @@ function messageOf(error: unknown): string {
 }
 
 export function TerminalPane({ appId, paneId }: { appId: string; paneId: string }) {
-  const { state } = useWorkbench()
+  const { state, theme } = useWorkbench()
   const hostRef = useRef<HTMLDivElement>(null)
   const [attempt, setAttempt] = useState(0)
   const [status, setStatus] = useState<'starting' | 'running' | 'exited' | 'failed'>('starting')
@@ -43,7 +44,9 @@ export function TerminalPane({ appId, paneId }: { appId: string; paneId: string 
     let resizeSubscription: { dispose(): void } | undefined
     let resizeObserver: ResizeObserver | undefined
     let fitFrame = 0
+    let fitRetryTimer = 0
     let pollTimer = 0
+    let startRetryTimer = 0
     let cursor = 0
     let writeChain: Promise<unknown> = Promise.resolve()
 
@@ -52,16 +55,29 @@ export function TerminalPane({ appId, paneId }: { appId: string; paneId: string 
     setError(null)
     host.replaceChildren()
 
-    const scheduleFit = () => {
-      cancelAnimationFrame(fitFrame)
-      fitFrame = requestAnimationFrame(() => {
+    const fitNow = () => {
+      if (disposed) return
+      try {
+        fitAddon?.fit()
+      } catch {
+        // The host can briefly have zero size while a panel is hidden.
+      }
+      // FitAddon ignores fits for ~50ms after a resize. A visible initial mount
+      // can hit that guard, so re-check once after it has settled.
+      clearTimeout(fitRetryTimer)
+      fitRetryTimer = window.setTimeout(() => {
         if (disposed) return
         try {
           fitAddon?.fit()
         } catch {
-          // The host can briefly have zero size while a panel is hidden.
+          // the pane was hidden or disposed in between
         }
-      })
+      }, 70)
+    }
+
+    const scheduleFit = () => {
+      cancelAnimationFrame(fitFrame)
+      fitFrame = requestAnimationFrame(fitNow)
     }
 
     const queueWrite = (data: string) => {
@@ -107,30 +123,7 @@ export function TerminalPane({ appId, paneId }: { appId: string; paneId: string 
           fontFamily: '"SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace',
           scrollback: 8000,
           allowTransparency: false,
-          theme: {
-            background: '#080b10',
-            foreground: '#d8e2ef',
-            cursor: '#f6b96a',
-            cursorAccent: '#080b10',
-            selectionBackground: '#33445c',
-            selectionForeground: '#ffffff',
-            black: '#11161e',
-            red: '#ef7f88',
-            green: '#8bd49c',
-            yellow: '#e5bf72',
-            blue: '#7fa8ee',
-            magenta: '#c39ae8',
-            cyan: '#74c7d3',
-            white: '#c6d0dd',
-            brightBlack: '#596779',
-            brightRed: '#ff9aa1',
-            brightGreen: '#a2e5b1',
-            brightYellow: '#f3d38f',
-            brightBlue: '#9ec0fa',
-            brightMagenta: '#d8b5f3',
-            brightCyan: '#8cd8e2',
-            brightWhite: '#ffffff',
-          },
+          theme: terminalThemeFor(host),
         })
         fitAddon = new FitAddon()
         terminal.loadAddon(fitAddon)
@@ -154,16 +147,28 @@ export function TerminalPane({ appId, paneId }: { appId: string; paneId: string 
         terminal.focus()
         void poll()
       } catch (caught) {
-        if (!disposed) {
-          setStatus('failed')
-          setError(messageOf(caught))
+        if (disposed) return
+        const message = messageOf(caught)
+        setError(message)
+        // A bundle can finish loading its Client half before its Host route is
+        // ready (especially when a local plugin is re-enabled). Keep the
+        // "starting" state through a short exponential backoff instead of
+        // making the user discover the manual retry button.
+        if (attempt < 8) {
+          startRetryTimer = window.setTimeout(() => {
+            if (!disposed) setAttempt((value) => value + 1)
+          }, Math.min(2000, 250 * 2 ** attempt))
+          return
         }
+        setStatus('failed')
       }
     })()
 
     return () => {
       disposed = true
       clearTimeout(pollTimer)
+      clearTimeout(fitRetryTimer)
+      clearTimeout(startRetryTimer)
       cancelAnimationFrame(fitFrame)
       resizeObserver?.disconnect()
       dataSubscription?.dispose()
@@ -175,7 +180,7 @@ export function TerminalPane({ appId, paneId }: { appId: string; paneId: string 
       }
       host.replaceChildren()
     }
-  }, [attempt, state.workspaceRoot, paneId])
+  }, [attempt, state.workspaceRoot, paneId, theme])
 
   const statusText =
     status === 'running'

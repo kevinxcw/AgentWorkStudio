@@ -4,6 +4,7 @@ import {
   fromPersistedState,
   isDocumentDirty,
   isValidPersistedState,
+  migratePersistedState,
   toPersistedState,
   workbenchReducer,
 } from '../src/client/ui/state/workbench'
@@ -25,6 +26,8 @@ describe('user-level Workbench canvas', () => {
     expect(state.workspaceRoot).toBe('/Users/example')
     expect(state.pages.map((page) => page.name)).toEqual(['主页'])
     expect(state.expandedPaneId).toBeNull()
+    expect(state.schemaVersion).toBe(2)
+    expect(state.modeEnabled).toBe(false)
     expect(Object.values(state.apps).map((app) => app.kind).sort()).toEqual(['editor', 'files', 'terminal'])
     for (const paneId of collectPaneIds(homePage(state).layout)) {
       expect(state.panes[paneId]).toBeDefined()
@@ -162,12 +165,48 @@ describe('shared document buffers', () => {
     let state = createInitialState('/tmp/home')
     state = workbenchReducer(state, { type: 'addPage' })
     const added = state.pages[state.pages.length - 1]
-    expect(added.name).toBe('页面 2')
+    expect(added.name).toBe('窗口 2')
     state = workbenchReducer(state, { type: 'renamePage', pageId: added.id, name: '  新页面  ' })
     expect(state.pages.find((page) => page.id === added.id)?.name).toBe('新页面')
     state = workbenchReducer(state, { type: 'deletePage', pageId: added.id })
     expect(state.pages.some((page) => page.id === added.id)).toBe(false)
     expect(workbenchReducer(state, { type: 'deletePage', pageId: state.pages[0].id })).toBe(state)
+  })
+
+  it('opens each real Session in its own window and focuses a repeated Session', () => {
+    let state = createInitialState('/tmp/home')
+    state = workbenchReducer(state, {
+      type: 'openSessionWindow',
+      sessionId: 'session-a',
+      title: 'Session A',
+    })
+    const pageCount = state.pages.length
+    const added = state.pages[state.pages.length - 1]
+    expect(added.name).toBe('Session A')
+    expect(added.layout).toEqual({ type: 'pane', paneId: expect.any(String) })
+    const paneId = added.layout.type === 'pane' ? added.layout.paneId : ''
+    const app = state.apps[state.panes[paneId].appId]
+    expect(app).toMatchObject({ kind: 'session', sessionId: 'session-a' })
+
+    state = workbenchReducer(state, { type: 'openNativeWindow', panelId: 'plugins', title: '插件' })
+    state = workbenchReducer(state, { type: 'openSessionWindow', sessionId: 'session-b', title: 'Session B' })
+    expect(state.pages).toHaveLength(pageCount + 2)
+
+    state = workbenchReducer(state, { type: 'openSessionWindow', sessionId: 'session-a', title: 'Ignored title' })
+    expect(state.pages).toHaveLength(pageCount + 2)
+    expect(state.activePageId).toBe(added.id)
+
+    state = workbenchReducer(state, { type: 'openNativeWindow', panelId: 'plugins', title: '插件' })
+    expect(state.pages).toHaveLength(pageCount + 2)
+  })
+
+  it('persists the global mode without discarding the open windows', () => {
+    let state = workbenchReducer(createInitialState('/tmp/home'), { type: 'setModeEnabled', enabled: true })
+    state = workbenchReducer(state, { type: 'openSessionWindow', sessionId: 'session-a', title: 'Session A' })
+    const snapshot = toPersistedState(state)
+    expect(snapshot.modeEnabled).toBe(true)
+    expect(fromPersistedState(snapshot).modeEnabled).toBe(true)
+    expect(fromPersistedState(snapshot).pages).toEqual(state.pages)
   })
 })
 
@@ -192,5 +231,16 @@ describe('persistence contract', () => {
     expect(isValidPersistedState({ ...state, activePageId: 'missing' })).toBe(false)
     expect(isValidPersistedState({ ...state, documents: null })).toBe(false)
     expect(isValidPersistedState({ ...state, dsh: { url: null }, windows: [], activeWindowId: 'home' })).toBe(true)
+  })
+
+  it('migrates a valid 0.2.0 state as a mode-off schema 2 state', () => {
+    const current = toPersistedState(createInitialState('/tmp/home'))
+    const legacy: Record<string, unknown> = { ...current, schemaVersion: 1 }
+    delete legacy.modeEnabled
+    const migrated = migratePersistedState(legacy)
+    expect(migrated).toMatchObject({ schemaVersion: 2, modeEnabled: false })
+    expect(migrated?.pages).toEqual(current.pages)
+    expect(migratePersistedState({ ...legacy, workspaceRoot: 42 })).toBeNull()
+    expect(migratePersistedState({ ...legacy, apps: { broken: { kind: 'session' } } })).toBeNull()
   })
 })

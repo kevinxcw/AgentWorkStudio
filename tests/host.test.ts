@@ -36,6 +36,18 @@ describe('StateStore', () => {
     await fs.writeFile(store.file, '{bad json', 'utf8')
     expect(await store.load()).toBeNull()
   })
+
+  it('loads the previous schema once as a mode-off schema 2 canvas', async () => {
+    const dir = await tempDir()
+    const store = new StateStore(dir)
+    const current = toPersistedState(createInitialState(dir))
+    const legacy: Record<string, unknown> = { ...current, schemaVersion: 1 }
+    delete legacy.modeEnabled
+    await fs.writeFile(store.file, JSON.stringify(legacy), 'utf8')
+    const loaded = await store.load()
+    expect(loaded).toMatchObject({ schemaVersion: 2, modeEnabled: false })
+    expect(loaded?.pages).toEqual(current.pages)
+  })
 })
 
 describe('WorkbenchHost transport-neutral API', () => {

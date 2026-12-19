@@ -1,45 +1,67 @@
-import { PanelsTopLeft } from 'lucide-react'
+import rawStyles from './ui/styles.css?raw'
+import { PANEL_KEY, SESSION_SLOT } from './constants'
+import { installNativeBridge } from './nativeBridge'
+import { WorkbenchController } from './workbenchController'
 import { WorkbenchPanel } from './ui/WorkbenchPanel'
+import { WorkbenchModeToggle } from './ui/components/WorkbenchModeToggle'
+import { SessionConversationView } from './ui/windows/SessionConversationView'
 
-export const inject = ['slots']
-
-export const PANEL_KEY = 'agent-work-studio'
-
-interface SidebarPanelIconProps {
-  size?: number
-  active?: boolean
-}
-
-export function WorkbenchIcon({ size = 18, active = false }: SidebarPanelIconProps) {
-  return (
-    <PanelsTopLeft
-      size={size}
-      strokeWidth={1.8}
-      aria-hidden="true"
-      style={{ color: active ? 'var(--dsw-alias-label-primary)' : 'currentColor' }}
-    />
-  )
-}
+export const inject = ['slots', 'layout', 'sessions', 'uiWorkspace']
 
 export function apply(ctx: any): void {
-  ctx.slots.inject('sidebar.panellist', () =>
+  const controller = new WorkbenchController(ctx)
+
+  ctx.effect(() => {
+    const style = document.createElement('style')
+    style.dataset.plugin = '@local/agent-work-studio'
+    style.textContent = rawStyles
+    document.head.append(style)
+    controller.start()
+    const disposeBridge = installNativeBridge(ctx, controller)
+    return () => {
+      disposeBridge()
+      style.remove()
+      controller.dispose()
+    }
+  }, 'agent-work-studio: mode, native bridge and styles')
+
+  ctx.slots.inject('sidebar.footer.action', () =>
     ctx.slots.register(
       {
-        name: 'sidebar.panellist',
-        id: PANEL_KEY,
-        order: 1,
-        label: '工作台',
+        name: 'sidebar.footer.action',
+        id: 'agent-work-studio.mode',
+        order: -100,
+        label: '工作台模式',
       },
-      WorkbenchIcon,
+      (props: any) => <WorkbenchModeToggle controller={controller} wide={props.wide} />,
     ),
   )
-  ctx.slots.inject('main', () =>
-    ctx.slots.register(
+
+  ctx.slots.inject('main', () => {
+    const disposeMain = ctx.slots.register(
       {
         name: 'main',
         key: PANEL_KEY,
+        children: {
+          [SESSION_SLOT]: { kind: 'single', scope: 'session' },
+        },
       },
-      WorkbenchPanel,
-    ),
-  )
+      (props: any) => <WorkbenchPanel controller={controller} dsh={props} />,
+    )
+    const disposeSession = ctx.slots.register(
+      { name: SESSION_SLOT },
+      (props: any) => (
+        <SessionConversationView
+          {...props}
+          openWorkspace={(workspaceId: string, adopt?: (sessionId: string) => void) =>
+            ctx.uiWorkspace.openWorkspace(workspaceId, adopt)
+          }
+        />
+      ),
+    )
+    return () => {
+      disposeSession()
+      disposeMain()
+    }
+  })
 }

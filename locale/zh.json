@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Work Studio",
-    "description": "在 DSH 中提供用户级工作台画布：浏览 home 目录、编辑文本、运行终端，并用页面与嵌套分屏组织工作。会话、插件和技能继续使用 DSH 原生界面。"
+    "description": "把 DSH 右侧主区域切换为工作台模式：打开真实会话和插件窗口，同时保留 home 文件、文本编辑、终端与分屏，并跟随 DSH 主题。"
   }
 }

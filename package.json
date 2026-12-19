@@ -1,9 +1,9 @@
 {
   "name": "@local/agent-work-studio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "A DeepSeek Harness plugin for a user-level Workbench canvas with files, text editing, terminals, pages and pane splits.",
+  "description": "A DeepSeek Harness plugin that turns the main area into a themed workbench window manager for real session and plugin views, files, editing, terminals and splits.",
   "main": "./out/host/index.js",
   "exports": {
     ".": "./out/host/index.js",
@@ -41,8 +41,8 @@
     "@codemirror/lang-python": "^6.2.1",
     "@codemirror/language": "^6.11.3",
     "@codemirror/state": "^6.5.2",
-    "@codemirror/theme-one-dark": "^6.1.3",
     "@codemirror/view": "^6.38.9",
+    "@lezer/highlight": "^1.2.5",
     "codemirror": "^6.0.2",
     "ghostty-web": "0.4.0",
     "lucide-react": "^1.94.0"

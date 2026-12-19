@@ -1,10 +1,20 @@
 import { createContext, useContext, type Dispatch } from 'react'
 import type { WorkbenchAction } from '../state/workbench'
 import type { WorkbenchState } from '../../../shared/types'
+import type { WorkbenchController } from '../../workbenchController'
 
 export interface WorkbenchContextValue {
   state: WorkbenchState
   dispatch: Dispatch<WorkbenchAction>
+  controller: WorkbenchController
+  /** Authorized renderer for the session-scoped child declared on our main entry. */
+  renderSession?: (owner?: Record<string, unknown>) => any
+  /** DSH's SessionProvider, present because the main entry declares a session child. */
+  SessionProvider?: any
+  /** Current DSH session summaries, used for live window/pane titles. */
+  sessions?: any
+  /** Opaque DSH theme snapshot; its identity changes when tokens/scheme change. */
+  theme?: unknown
 }
 
 export const WorkbenchContext = createContext<WorkbenchContextValue | null>(null)

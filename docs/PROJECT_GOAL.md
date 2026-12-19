@@ -1,60 +1,60 @@
 # Agent Work Studio 项目目标
 
-> 2026-12-18 方向定稿：以 **DeepSeek Harness 插件**形态交付，不再作为独立 Electron App。历史基线见 git 根提交 `dab3564`；当前实现与验证见 [STATUS.md](STATUS.md)。
+> 2026-12-19 方向确认并实现：**工作台模式 = DSH 右侧主区域的窗口管理器**。历史基线：`dab3564` (旧独立 Electron) → `4dbbd0d` (0.2.0 DSH 插件) → `f88d99f` (本次改造前检查点)。当前实现/验证见 [STATUS.md](STATUS.md)。
 
 ## 一句话目标
 
-把浏览用户目录、编辑文本、使用真实终端和用分屏组织这些工作，放进 DSH 已经打开的环境里，避免在文件和终端软件之间反复切换；DSH 的会话、插件、技能和权限继续由 DSH 自己拥有。
+在 DSH 原生侧栏里保留原来的会话、插件和导航入口；打开「工作台模式」后，把右侧整块主区域交给一个可切换、可分屏的工作台。点击 Session、插件或其它原生 main 页面时，在工作台里新建/聚焦承载真实 DSH 视图的窗口，并保留本地文件、编辑器和终端能力。
 
 ## 产品形态
 
-- **宿主是 DSH Desktop**。DSH 的左侧栏仍是原生导航，不替换、不另画一套。
-- 左侧全局面板列表增加一个「工作台」入口；点击后在 DSH 原生的中央主区域显示 Workbench 面板。
-- 工作台默认从用户 home 出发（`os.homedir()`），不绑定某个项目工作区，也没有“先选择工作区才能开始”的步骤。
-- 工作台面板内部保留初始版的**工作页面**概念：一个顶部页面条，每个页面容纳递归嵌套的文件/编辑/终端窗格，可拖动分隔条并临时展开某个窗格。
-- DSH 的会话列表、会话内容、工具审批、模型设置、插件管理、技能交互使用原生界面。工作台不重做 DSH。
+- **主机是 DSH Desktop**。不替换左侧栏，不另画第二个侧栏，不做独立 Electron App 或第二套 DSH 客户端/连接。
+- 左侧栏底部（Settings 上方）一个全局 **工作台模式 switch**。开：右侧主区域完全由工作台占据；关：恢复 DSH 原生 main（进入前的主面板，否则当前会话），不销毁工作台窗口/布局/Session ref/终端。
+- 工作台顶栏是一排**窗口标签**：切换、双击重命名、关闭、新窗口。页面/窗口内部保留原有 local pane 与嵌套 split。
+- **Session 是真实 DSH 会话窗口**：一个 Session 一个窗口，可以同时打开多个；再次点已打开 Session 只聚焦，不重复。真实的对话消息、流式响应、输入框/草稿、工具调用和审批交互来自 DSH，不是静态复制。
+- **插件等原生页面是真实 DSH 页面窗口**：点击侧栏「插件」「分屏视图」「自动化任务」「代码评审」「Agents」等原来会切换主区的入口，在工作台里以窗口打开真实 DSH 页面组件；同一个 panel key 重复点击聚焦已有窗口。generic 规则适用于 `main` 里同样 scope 的页面。
+- 文件、文本编辑器、终端仍是工作台一等窗口/窗格；默认一个 `主页` 窗口包含文件目录、编辑器、Ghostty 终端三栏。
+- **配色采用 DSH 同款**：所有工作台 chrome、Editor、Terminal 以及原生页面跟随 DSH 主题 token，自动适配浅/深色。
 
-## 明确的范围
+## 保留与取舍
 
-### 保留的初版能力
+### 必须保留
 
-- **文件目录**：以 home 为根的懒加载目录树、目录优先排序、隐藏标记、刷新；单击文件在编辑器中打开。
-- **文本编辑器**：CodeMirror；纯文本、Markdown、代码和配置文件，未保存状态、保存按钮、Cmd/Ctrl+S；同一路径共享文档缓冲；保存失败/读取错误可见并可重试。
-- **终端**：Ghostty VT/WASM 界面加 Host 侧真实 PTY；用户级 shell 从 home 启动；能输入、输出、改大小、重启。由 Host 管理进程生命周期，工作台面板切走再回来可接管原终端。
-- **工作台画布**：页面标签、新建/重命名/删除页面的状态操作、横向/纵向拆窗格、拖动比例、双击重置、临时展开/收起、Esc 收起。每页至少一个窗格；切页/缩起临时展开不丢文档或终端。
-- **状态**：页面、窗格、布局比例、编辑文件路径和未保存内容持久化；临时展开不持久化。
+- 文件树：home 为根，懒加载、目录优先、刷新/隐藏标记；范围仍不是完整文件管理器。
+- 文本编辑器：CodeMirror、Markdown/代码/配置文本、脏状态、保存、Cmd/Ctrl+S、同一路径共享未保存缓冲。
+- Ghostty VT/WASM 真实 PTY 终端：输入/输出/resize/重启；面板卸载或模式关闭不杀；关闭窗格才 kill；Host dispose 释放。
+- 窗口/窗格：顶部窗口条、新建/重命名/关闭、嵌套 split、拖动比例、双击重置、临时展开/Esc。至少保留一个窗口/pane 的保护继续有效（关闭最后 page 禁用；最后 pane 不能关，通过窗口关闭移除整窗）。
+- 状态：窗口、布局、文档缓冲、Session/页面目标、模式持久化；新 schema 2；合法 schema 1 自动迁移且模式默认关。
+- 单手写 DSH Host route 边界：owner principal、auth、POST、header、JSON、8 MB 大小上限；home 相对路径、越界/符号链接/文本 5 MB 限制。
 
-### 不再是目标的旧能力
+### 明确不做
 
-- 独立 Electron 程序、独立窗口壳、BrowserWindow/webview 会话窗口、每个会话/插件/技能独立窗口；
-- 全局窗口条或 Workbench 自有的窗口管理器；
-- 第二套 DSH 连接（地址、token、cookie、受管 dsh web 启动、自动探测/自动启动）；
-- 自己维护的会话、插件、技能列表和启停/只读详情窗口；
-- 在 Workbench 自己页面中嵌入 DSH 原生会话或复刻 DSH 聊天 UI；
-- 操作系统级多窗口、多显示器或跨设备同步（不在初版范围，本插件形态也不提供）；
-- 完整文件管理器（重命名、移动、删除、搜索、Git）、完整 IDE、Word/Excel 级编辑器或协同编辑；
-- 浏览器窗格（初版即明确推迟）。
+- 独立 OS 窗口/多显示器/原生 desktop window；本版所有“窗口”在 DSH 右侧主区域内。
+- 第二套 DSH auth、受管 `dsh web`、自建连接设置、重复的会话/插件/技能列表或自绘聊天 UI。
+- 在 UI 内将两个 Session 塞入同一个 split；多 Session 用多个窗口标签同时保持挂载与 state，不伪称 side-by-side。
+- 允许普通用户关闭全局安全边界/读取 DSH 私有 token；不把 Host 当 OS 沙箱。
+- Office 编辑、完整 IDE/Git、浏览器窗格、跨设备同步。
 
 ## 关键产品决定
 
-1. **DSH 是单一真源**。会话、模型上下文、插件激活、技能可用性和审批由它管理；工作台只拥有自己的画布和本地 shell。因为它运行在同一 Host 内，不再需要和第二客户端同步 Desktop 私有登录态。
-2. **用官方界面扩展点增量加入**。用 `sidebar.panellist` 的按钮和 `main` 的主面板；不覆盖整个 `sidebar`，不读 DSH 内部 DOM/class，不用 CSS 注入隐藏导航。
-3. **本地能力要有明确边界**。UI 插件是浏览器代码，不能直接读文件/开终端；由一个 Host 半部提供同一 Host 的已认证接口。只允许 home 内相对路径，拒绝越界/逃出根目录的符号链接；接口限 owner、认证、POST 和体积。它是同用户权限边界，不是 OS 级安全沙箱。
-4. **保留的是用户级、不是项目级**。默认根始终是 home；DSH 的每个 session 仍保留自己的 cwd/工作区概念，工作台不改它。项目目录可浏览，但不会把整个 App 重新变成某个项目的 IDE。
-5. **有限的多视图，不伪装多窗口**。DSH 的导航和面板由 DSH 管理；工作台内部保留页面与嵌套窗格作为自己的“多视图”。没有足够公开能力时不做独立 OS 窗口，也不重新造 DSH 的会话窗口。
-6. **功能先对齐，再做视觉融合**。初版保留深色编辑器/终端视觉；当前更重视真实工作流。后续可以用 DSH theme token 对工作台外壳做主题适配，但不能为了外观破坏原功能。
+1. **DSH 是单一数据源**：会话、消息、草稿、审批、插件状态全归 DSH。工作台只管理 window layout、SessionReference 与 captured live views。
+2. **初始视图是真实 DSH**：Session 使用 `ctx.sessions.retain` + `SessionProvider` + DSH 的 embedded `conversation.content` factory；其它页面复用原 slot component/props。禁止截图/iframe/仿制聊天。
+3. **全局模式切换是外层概念，不靠侧栏 panellist 页面**：关闭时原生 main 直接渲染原组件；开启时 `layout.selectPanel('agent-work-studio')`，bridge 管住侧栏发出的原生 main 选择。
+4. **主题是公共 token，不是硬编码颜色**：容器/文字/边框/状态用 `--dsw-alias-*`；CodeMirror 用 token theme + HighlightStyle；Ghostty canvas 从当前 token computed color 取调色板。
+5. **状态迁移不能伤人**：旧 0.2.0 state 合法加载且 mode=false，既有 layout/docs 保留；坏数据按无状态、不白屏（controller error UI 可 retry）。
+6. **扩展适用面先保证当前版本正确**：native bridge 是对 DSH 0.3.0-rc.4 live slot 的适配，随版本升级需再验证；只对实测版本 declare engines。
 
-## 验收基线
+## 验收基线（本版已按此交付/测试）
 
-在 DSH Desktop `0.3.0-rc.4` 上：
+在 DSH Desktop 0.3.0-rc.4：
 
-1. 装好后左侧原生导航仍完整，并出现「工作台」全局按钮；点击后在 DSH 主区域显示主页画布。
-2. 从 home 展开工作区目录，列文件和打开文本文件正常；修改/保存后磁盘内容一致，状态显示正确。
-3. 终端可运行真实交互式 shell（如 `printf`/`pwd`），输入、输出、窗口尺寸变化和关闭清理正常；有当前环境限制时记录而不谎报。
-4. 能加页面并拆分窗格；切到 DSH 原生会话再回工作台，已保存页面/文档和运行中的终端应恢复。
-5. 插件禁用/DSH 退出时自己拥有的路由和终端解除；不保存 DSH 凭据；状态损坏或旧 schema 不导致面板白屏。
-6. 类型检查、单元测试、构建通过；README/架构/状态准确区分已测与未测。
+1. 左侧栏底部「工作台模式」开关可开/关；native 侧栏与未开启时的 native 主界面不变。开模式时右侧完全由工作台占据，旧 panellist「工作台」入口不存在。
+2. 开模式后点 Session A → 生成 A 的独立窗口；点 Session B → 第二个窗口同时保持；再点 A → 聚焦原 A 窗口不新增。真实 payload/输入框/工具/审批来自 DSH。
+3. 点「插件」→ 生成真实插件页窗口；点「分屏视图」→真实原生页面窗口；重复点击同 panel 不重复新增。
+4. 开关关→原生正确回到 last normal；再开→窗口条/layout 恢复，不丢 Session/window；关模式不杀终端。
+5. 文件读、文本编辑、共享文档缓冲、真实 shell 输入输出正常；主题在浅色 DSH 下与原生界面一致，CodeMirror/Ghostty 无旧深色残块。
+6. `npm run typecheck`、`npm test`（30/30）、`npm run build` 通过；真实桌面验证结果和未测项准确写入 STATUS；git 有清晰的改造前/后提交。
 
-## 下一步可能方向
+## 后续方向
 
-先补齐 [STATUS.md](STATUS.md) 列出的未验证项（Desktop 冷重启、UI 拖动 smoke、实际禁用/卸载清理），再考虑：文件管理器操作与搜索、DSH 主题适配、更高效的终端流、让 agent 显式引用当前编辑器选区/文件。继续增加功能前先确认 DSH 是否有稳定的官方 slot/service 可用，避免再次复制 DSH 或回到依赖私有 DOM 的嵌入方式。
+优先补 DSH 升级回归套（footer switch、native bridge、conversation factory、theme tokens、Ghostty FitAddon），再考虑透视 UI pointer smoke/冷启动、完整卸载清理。功能增量例如：拆分菜单允许选择已打开 Session 做 side-by-side、文件管理操作/Git、更高效的终端事件流、把当前区域引用给 Agent。任何新增都必须通过 DSH 原生组件/slots，不回到复制 DSH 或独立客户端。
