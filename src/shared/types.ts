@@ -167,6 +167,11 @@ export interface WorkbenchState {
   paneUi: Record<string, PaneUiState>
   /** Temporary presentation state. Deliberately excluded from persistence. */
   expandedPaneId: string | null
+  /**
+   * Windows rolled up in place to their title bar. Runtime-only like
+   * expandedPaneId; a reload restores every window from the saved layout.
+   */
+  collapsedPaneIds: string[]
   /** Last window the user interacted with on the visible workspace. */
   focusedPaneId: string | null
   /** Runtime directory reported by live local shells, keyed by pane id. */
@@ -175,7 +180,7 @@ export interface WorkbenchState {
 
 export type PersistedWorkbenchState = Omit<
   WorkbenchState,
-  'expandedPaneId' | 'focusedPaneId' | 'terminalCwds'
+  'expandedPaneId' | 'collapsedPaneIds' | 'focusedPaneId' | 'terminalCwds'
 >
 
 export interface FileEntry {

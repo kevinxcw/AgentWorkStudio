@@ -1,6 +1,27 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-20。版本 `0.12.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-20。版本 `0.13.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.13.0 结论
+
+`0.13.0` 把窗口的收起落点从原提案的底部任务栏改为**原位向上收起**，并重排新建窗口的 Session 选择器。工作区持久化 schema 仍为 **9**。
+
+- **原位收起**：标题栏新增收起按钮，右键菜单提供同一操作。收起后窗口留在原位置和原列宽，标题栏以下内容卷起；只有标题栏可见。上下堆叠时同一列的其它窗口占用释放的高度；左右并排时保留各列宽度，其余列不被横向重排。全部收起时标题栏按原布局留在顶部。再次点击标题栏、向下箭头，或从侧边栏重新打开对应已打开窗口时恢复。
+- **不丢窗口状态**：收起不派发 `closePane`/`deletePage`，不卸载内容；`pane-body` 保持挂载并被 `inert`/`aria-hidden` 禁用交互。终端、浏览器、Session、编辑器以及未保存文档不因收起而销毁。关闭窗口/删除工作区会清理对应的临时收起 id。
+- **动画**：切换收起时 `PageSurface` 临时加 `is-collapse-animating`（230ms 后移除），CSS 用 200ms 同时过渡纵向高度、列内 `flex-grow/flex-basis` 和内容透明度；拖动分隔线的尺寸变化不套该过渡。`prefers-reduced-motion` 下不应用过渡、不执行 FLIP。未做逐帧录屏或帧耗时量化。
+- **命名与全屏**：原有「展开窗格/收起窗格」易与新功能混淆，改名「全屏显示窗口/退出全屏」并保持原全屏行为；已收起的窗口不能再进入全屏，先展开恢复。单次点击普通标题栏仍是全屏切换，单击已收起标题栏则展开。
+- **临时状态**：`WorkbenchState.collapsedPaneIds` 与 `expandedPaneId/focusedPaneId/terminalCwds` 一样仅在当前进程内，不进入 `PersistedWorkbenchState`；`toPersistedState` 排除，`fromPersistedState` 初始化为空。没有 schema 变更或迁移。滚动/布局不会因写入收起状态而改写持久布局。
+- **Session 选择器**：新建窗口 → Session → 已有 Session 现在按 DSH Workspace 分组；工作区顺序取 `useWorkspaces` 快照的 `items`，置顶优先、其余按 `updatedAt` 降序（id 作为确定性平局规则），不属于任何 Workspace 的可用会话归「未分组」，无可见会话的工作区不显示。点击组头切换 `aria-expanded`/子列表；搜索标题或 id 时自动展开，再输入继续展开，清空后保留折叠选择。无可用 Session 时禁用已有入口。`buildSessionChoiceGroups` 是纯函数，真实 hook 不存在的环境退化为「未分组」。
+- **可见性规则**：过滤 `origin:'subagent'` 和 `origin:'side'`，不提供它们作为已有选择；同时沿用 DSH 侧边栏默认可见范围，不显示 `blank:true` 的空白占位会话和已归档会话（`archivedSessionIds`）。这与用户只明说的两种 origin 相比多了两项同侧边栏对齐的过滤；新建空白会话继续走「新建 Session」分支。已打开但被过滤的窗口仍保留，不会因此被关闭。
+
+## 0.13.0 自动与真实 DSH 验证
+
+- **自动验证**：新增 `tests/sessionChoices.test.ts`（3 项：origin 过滤、工作区顺序/空组隐藏/置顶与最近更新排序、无快照退化与标题回退）；扩展 `tests/layout.test.ts`（3 项：单叶/列堆叠/行取最大值及嵌套列收起高度）、`tests/workbench.test.ts`（3 项：收起不改布局、已打开 Session 再选会恢复、关闭/删除清理）、`tests/viewContracts.test.ts`（2 项：原位收起契约、工作区分组选择器契约）。最终 **18 个测试文件、174/174 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；`npm audit --omit=dev` 0 vulnerabilities；`npm pack --dry-run` 32 files（约 1.9 MB packed / 5.9 MB unpacked），含新 client 输出且无旧远程浏览器产物。
+- **真实 DSH Desktop（macOS 0.3.0-rc.4）**：新构建加载到运行中的工作台后，在用户现有「示例工作区 A」工作区做不保存布局变更的交互验证：
+  - 对 `README.md` 窗口点击「收起窗口」：按钮变为「展开窗口」并带 `aria-expanded=false`，窗口无障碍名称变为「README.md 窗口，已收起」，屏幕只留顶部标题栏、正文不可见；点击该标题栏后恢复正文、按钮与名称回到展开态。右侧列仍保留原宽度，未横向挤动文件目录或左侧 Session。
+  - 对上下堆叠中位于下方的「整体设计」点击「收起窗口」：上方 Session 窗口扩展占满释放出的纵向高度，下方只在原列底部保留一条标题栏；点击该窗口的「展开窗口」后两窗恢复验证前高度。两次测试后收起列表为空，没有创建/关闭窗口或改写文档。
+  - 打开「新建窗口 → Session」：实际显示工作区分组及 Session 子项，组头点击后 `aria-expanded=false`、子项消失，再次点击恢复；组数/会话数与 DSH 侧边栏可见项一致（例如无可见项的 `demo-plugin` 被隐藏，`插件示例仓库` 只列 7 个非归档/非空白项，`示例工作区 A` 为 5 项）。过滤后的计数是在排除归档与空白占位后观察到的。最后通过「取消」关闭弹窗，未创建窗口或保存表单。
+- **未在真实 UI 逐项重复的**：Origin 过滤的隐藏项、已归档与空白过滤、无可见 Session 时入口禁用由纯函数/契约测试覆盖；当前 UI 没有单独展示被隐藏项以便逐项点名。未做动画逐帧录屏、多窗口同时收起的真实交互、全屏中收起、拖拽同时收起、跨工作区切换后的真实收起、Windows/Linux/DSH Web；跨进程重启后收起清空由持久化单测覆盖，未人工完整退出重开 DSH。`useWorkspaces` 是 DSH 全局 StandardProps 的版本适配接口，升级 DSH 需复验。
 
 ## 0.12.0 结论
 

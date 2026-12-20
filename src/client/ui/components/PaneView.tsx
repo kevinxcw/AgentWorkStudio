@@ -1,5 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import {
+  ChevronDown,
+  ChevronUp,
   FileCode2,
   FolderTree,
   Globe2,
@@ -72,7 +74,8 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
 
   if (!page || !pane || !app) return null
 
-  const expanded = state.expandedPaneId === paneId
+  const collapsed = state.collapsedPaneIds.includes(paneId)
+  const expanded = !collapsed && state.expandedPaneId === paneId
   const focused = state.focusedPaneId === paneId
   const closing = closingPaneIds.has(paneId)
   const renaming = renamingPaneId === paneId
@@ -99,16 +102,17 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
 
   return (
     <section
-      className={`pane-slot ${expanded ? 'is-expanded' : ''} ${focused ? 'is-focused' : ''} ${
-        closing ? 'is-closing' : ''
-      }`}
+      className={`pane-slot ${expanded ? 'is-expanded' : ''} ${collapsed ? 'is-collapsed' : ''} ${
+        focused ? 'is-focused' : ''
+      } ${closing ? 'is-closing' : ''}`}
       data-testid={`pane-${app.kind}`}
       data-pane-id={paneId}
       data-app-kind={app.kind}
       data-expanded={expanded ? 'true' : undefined}
+      data-collapsed={collapsed ? 'true' : undefined}
       data-focused={focused ? 'true' : undefined}
       data-snap-pane-id={paneId}
-      aria-label={`${title} 窗口`}
+      aria-label={`${title} 窗口${collapsed ? '，已收起' : ''}`}
       onPointerDownCapture={() => {
         if (!closing) dispatch({ type: 'focusPane', paneId })
       }}
@@ -116,7 +120,13 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
       <header className="pane-header">
         <div
           className={`pane-drag-handle ${renaming ? 'is-renaming' : ''}`}
-          title={renaming ? undefined : '单击展开/收起；拖动可移动或四向贴靠；右键打开窗口菜单'}
+          title={
+            renaming
+              ? undefined
+              : collapsed
+                ? '单击展开窗口；拖动可移动或四向贴靠；右键打开窗口菜单'
+                : '单击全屏/退出全屏；拖动可移动或四向贴靠；右键打开窗口菜单'
+          }
           data-testid={`pane-drag-${paneId}`}
           onPointerDown={(event) => {
             if (renaming || closing) return
@@ -184,13 +194,26 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
           <button
             className="icon-button pane-icon-button"
             type="button"
-            aria-label={expanded ? '收起窗格' : '展开窗格'}
-            title={expanded ? '收起窗格（Esc）' : '展开窗格'}
-            data-testid={`expand-button-${paneId}`}
-            onClick={() => dispatch({ type: 'toggleExpand', paneId })}
+            aria-label={collapsed ? `展开窗口：${title}` : `收起窗口：${title}`}
+            title={collapsed ? '展开窗口' : '收起窗口（只保留标题栏）'}
+            aria-expanded={!collapsed}
+            data-testid={`collapse-button-${paneId}`}
+            onClick={() => dispatch({ type: 'toggleCollapsed', paneId })}
           >
-            {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            {collapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
           </button>
+          {!collapsed && (
+            <button
+              className="icon-button pane-icon-button"
+              type="button"
+              aria-label={expanded ? '退出全屏' : '全屏显示窗口'}
+              title={expanded ? '退出全屏（Esc）' : '全屏显示窗口'}
+              data-testid={`expand-button-${paneId}`}
+              onClick={() => dispatch({ type: 'toggleExpand', paneId })}
+            >
+              {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+          )}
           <button
             className="icon-button pane-icon-button pane-close"
             type="button"
@@ -204,7 +227,11 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
         </div>
       </header>
 
-      <div className="pane-body">
+      <div
+        className="pane-body"
+        inert={collapsed || closing}
+        aria-hidden={collapsed || closing || undefined}
+      >
         {app.kind === 'files' && <FilesPane paneId={paneId} />}
         {app.kind === 'editor' && <EditorPane paneId={paneId} appId={app.id} />}
         {app.kind === 'image' && <ImagePane appId={app.id} paneId={paneId} />}
@@ -238,10 +265,17 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
               separatorBefore: true,
               onSelect: () => beginRenameWindow(paneId),
             },
+            ...(collapsed
+              ? []
+              : [{
+                  id: 'expand',
+                  label: expanded ? '退出全屏' : '全屏显示窗口',
+                  onSelect: () => dispatch({ type: 'toggleExpand', paneId }),
+                }]),
             {
-              id: 'expand',
-              label: expanded ? '收起窗口' : '展开窗口',
-              onSelect: () => dispatch({ type: 'toggleExpand', paneId }),
+              id: 'collapse',
+              label: collapsed ? '展开窗口' : '收起窗口',
+              onSelect: () => dispatch({ type: 'toggleCollapsed', paneId }),
             },
             {
               id: 'new-workspace',

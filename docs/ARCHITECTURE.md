@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-20。版本 `0.12.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史。
+更新：2026-12-20。版本 `0.13.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史。
 
 ## 总览
 
@@ -225,6 +225,24 @@ DSH Desktop / DSH Web Client
 ### 自动测试
 
 `tests/browser.test.ts` 覆盖地址协议策略、凭据/self-origin 拒绝、窗口 spec/setBrowserUrl/持久化/标题、schema 8→9 迁移、Edge handoff 的命令/失败与 Host 校验；`tests/sidebarBridge.test.ts` 覆盖 browser tab→工作台窗口及非法 URL 丢弃；`viewContracts.test.ts` 锁定使用 DSH lease 而非 localStorage/直接 session，且 Edge handoff 无 shell；`workbench.test.ts`/`host.test.ts` 更新 schema 9 预期。**16 测试文件 153/153**。
+
+## 0.13.0 原位收起与 Session 选择器分组
+
+### 原位收起
+
+- `WorkbenchState` 增加运行时字段 `collapsedPaneIds: string[]`；与 `expandedPaneId/focusedPaneId/terminalCwds` 一样被 `toPersistedState` 排除，`fromPersistedState` 归空，`PersistedWorkbenchState` 的 `Omit` 同步扩展。**schema 仍为 9**，持久化布局树不变。`toggleCollapsed` 只改该数组、清掉同窗格的全屏状态、设置焦点；`closePane/deletePage` 清理对应 id；`focusExistingApp` 及打开文件到已有窗口的 reducer 分支会从数组移除目标，避免从侧边栏再选已打开对象时仍藏在标题栏里。`toggleExpand` 对已收起窗格为 no-op。
+- `PaneView` 的标题栏按钮与右键菜单派发 `toggleCollapsed`；展开态按钮为向上 Chevron +「收起窗口」，收起态为向下 Chevron +「展开窗口」，`aria-expanded` 与按钮标签同步。原全屏控制改称「全屏显示窗口/退出全屏」（保留 Maximize2/Minimize2、Esc 退出与点普通标题栏切换）。收起时 `section.pane-slot` 保留原 DOM 和全部内容，只加 `is-collapsed` 与 `data-collapsed`；`.pane-body` 使用 `inert`/`aria-hidden`，CSS 用 `pointer-events:none` 和内容 `opacity:0` 禁止交互，**不创建替代 DOM，也不卸载子面板**。
+- `WorkbenchPanel.beginWindowDrag` 的未拖动单击仍走标题栏点击：若当前 `collapsedPaneIds` 包含该 pane，派发 `toggleCollapsed` 展开；否则保留原 `focusPane + toggleExpand` 全屏语义。拖拽、右键、重命名等原路径不变。
+- `layout.ts` 的 `fullyCollapsedHeight(node, collapsedSet)` 递归计算**整棵子树所有叶子均收起**时需要的标题栏高度：叶子返回 `COLLAPSED_PANE_HEIGHT`（36px，含上下边框）；`column` split 返回两个子高度之和再加 `SPLIT_HANDLE_SIZE`（9px）；`row` split 返回两者最大值；只要任一叶子仍展开就返回 `null`（该子树仍需弹性空间）。`PageSurface` 顶层新增 `.page-layout-root` flex 容器；根子树完全收起时给它固定计算高度并 `align-self:flex-start`，否则占满。`SplitView` 对每个 child：若其子树完全收起，column 中设置 `flex-grow:0; flex-shrink:0; flex-basis:height`，row 中保留横向 `flex-grow`、设 `height` 与 `align-self:flex-start`；否则保持原比例/高度。因此同列可展开兄弟吸收释放高度，横向列宽保持不变，标题栏留在各自位置。
+- `styles.css` 的 `.pane-slot.is-collapsed` 去掉底部边框、阴影降低；内容折叠通过父格高度配合槽位 `height:100%/overflow:hidden` 裁切。`PageSurface` 记录上次收起签名；变化时（非 reduced-motion）在 `useLayoutEffect` 中给当前 surface 临时加 `is-collapse-animating`，230ms 后移除；该窗口作用域只在这段时间启用 `.page-layout-root` 的 `height` 与 `.split-child` 的 `flex-grow/flex-basis/height` 200ms 过渡，外加 `.pane-body > *` 150ms 透明度淡入淡出。`PageSurface` 的 FLIP 检测也跳过 `is-collapse-animating`，分隔线拖动期间不启用过渡。`prefers-reduced-motion` 下不添加 class，CSS 过渡也关闭。高度变化后的最终位置由 flex 布局决定，不修改 layout reducer 的 ratio。
+- `PageSurface` 的标题/折叠签名变化不影响文档、应用模型或 PTY；运行时收起不写盘，重载/重启后全部窗口按持久布局展开。`tests/layout.test.ts` 锁定几何纯函数，`tests/workbench.test.ts` 锁定 reducer 清理/恢复/不落盘，`tests/viewContracts.test.ts` 与完整测试锁定 UI 契约。
+
+### Session 选择器分组
+
+- 新增纯模块 `src/client/ui/state/sessionChoices.ts`：`buildSessionChoiceGroups(list, workspaceSnapshot)` 从 `useSessions` 的 `{ids,byId}` 与 `useWorkspaces` 的 `{items,pinnedSessionIds,archivedSessionIds}` 投影出 `SessionChoiceGroup[]`。过滤：`origin === 'subagent' || origin === 'side'`、`blank === true`、`id ∈ archivedSessionIds`；缺 summary 的 id 忽略。排序：工作区按 `items` 顺序；每个工作区内按 `updatedAt` 降序、id 升序作确定性平局，置顶会话（`pinnedSessionIds` 且可见）提到本组前面；不属于任何 Workspace 的可见会话归 `未分组`；无可见成员的工作区组不输出。标题用 `displayTitle ?? title`（trim 后为空回退 id）；组标题用 workspace.title，空时取 path basename，再回退「未命名工作区」。无 workspace 快照时所有可见会话落入「未分组」，已有正确 snapshot 后按组切换。
+- `WorkbenchPanel` 读取 DSH 全局 StandardProps `dsh.useWorkspaces(value => value)`，经 `WorkbenchContext.workspaces` 传给弹窗；`WorkbenchPanel` 与 `NewWindowDialog` 均以 selector 订阅，Workspace 增删改顺序/置顶/归档会驱动重新投影。`useWorkspaces` 缺失时 `workspaces` 为 undefined，选择器仍显示未分组可用项，不会崩溃。
+- `NewWindowDialog` 用分组的扁平 id 初始化/纠正 `selectedSessionId` 与 `sessionMode`；仅当所选 id 仍在可见选择项内才能提交，避免默认选中隐藏子会话。无可用选择时禁用「已有 Session」。渲染 `aws-session-picker` 内的 `.aws-session-group`：组头 `<button class=aws-session-group-toggle aria-expanded aria-controls>` 含旋转 Chevron、Folder/FolderOpen、标题、数量；子项仍为 `role=option` 的 `.aws-session-option`，放在每组 `role=listbox` 内。默认全部展开；`collapsedGroups` 为组件局部 `Set`，点组头切换；搜索仅按标题/id 过滤并显示匹配数，输入非空时清空折叠集，清空搜索保留之后的折叠状态。新建 Session 分支、去重/聚焦已有窗口、placement 逻辑不变。
+- CSS 新增 `.aws-session-picker` 高度 232px、组标题行、旋转箭头、展开组子列表缩进与分隔线、数量 badge、搜索空态；子列表展开有 140ms 淡入位移，`prefers-reduced-motion` 禁用。`tests/sessionChoices.test.ts` 覆盖 origin、归档/空白、工作区顺序、空组、置顶/最近排序、回落与标题。
 
 ## 0.12.0 浏览器历史、本地密码库与显式填充
 

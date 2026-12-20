@@ -15,6 +15,8 @@ export interface WorkbenchContextValue {
   SessionProvider?: any
   /** Current DSH session summaries, used for live window/pane titles. */
   sessions?: any
+  /** DSH's authoritative Workspace rows; groups Sessions in the new-window picker. */
+  workspaces?: any
   /** Opaque DSH theme snapshot; its identity changes when tokens/scheme change. */
   theme?: unknown
   /** Begin a pointer-driven tiling drag from a window title bar. */

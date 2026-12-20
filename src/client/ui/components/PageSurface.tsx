@@ -1,14 +1,18 @@
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type KeyboardEvent,
 } from 'react'
 import { PanelsTopLeft } from 'lucide-react'
 import type { LayoutNode } from '../../../shared/types'
-import { clampRatio } from '../state/layout'
+import { clampRatio, collectPaneIds, fullyCollapsedHeight } from '../state/layout'
 import { useWorkbench } from './WorkbenchContext'
 import { PaneView } from './PaneView'
+
+const COLLAPSE_ANIMATION_MS = 230
 
 export function PageSurface({ pageId, active }: { pageId: string; active: boolean }) {
   const { state, takeLayoutOrigin } = useWorkbench()
@@ -16,6 +20,39 @@ export function PageSurface({ pageId, active }: { pageId: string; active: boolea
   const surfaceRef = useRef<HTMLElement>(null)
   const previousRects = useRef(new Map<string, DOMRect>())
   const wasActive = useRef(false)
+  const collapsed = new Set(state.collapsedPaneIds)
+  const collapseSignature = page?.layout
+    ? collectPaneIds(page.layout).map((paneId) => (collapsed.has(paneId) ? '1' : '0')).join('')
+    : 'empty'
+  const previousCollapseSignature = useRef(collapseSignature)
+  const collapseMotionTimer = useRef<number | undefined>(undefined)
+
+  useLayoutEffect(() => {
+    if (previousCollapseSignature.current === collapseSignature) return
+    previousCollapseSignature.current = collapseSignature
+    const surface = surfaceRef.current
+    if (!surface) return
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    // Enabled only while rolling a pane up/down. Normal divider dragging and
+    // window tiling therefore keep their immediate, direct manipulation feel.
+    surface.classList.add('is-collapse-animating')
+    if (collapseMotionTimer.current !== undefined) window.clearTimeout(collapseMotionTimer.current)
+    collapseMotionTimer.current = window.setTimeout(() => {
+      surface.classList.remove('is-collapse-animating')
+      collapseMotionTimer.current = undefined
+    }, COLLAPSE_ANIMATION_MS)
+  }, [collapseSignature])
+
+  useEffect(
+    () => () => {
+      if (collapseMotionTimer.current !== undefined) {
+        window.clearTimeout(collapseMotionTimer.current)
+        collapseMotionTimer.current = undefined
+      }
+      surfaceRef.current?.classList.remove('is-collapse-animating')
+    },
+    [],
+  )
 
   useLayoutEffect(() => {
     const surface = surfaceRef.current
@@ -31,7 +68,8 @@ export function PageSurface({ pageId, active }: { pageId: string; active: boolea
     const becameActive = active && !wasActive.current
     wasActive.current = active
     const resizing = document.body.classList.contains('is-resizing-split')
-    if (!active || becameActive || resizing || typeof Element.prototype.animate !== 'function') {
+    const rolling = surface.classList.contains('is-collapse-animating')
+    if (!active || becameActive || resizing || rolling || typeof Element.prototype.animate !== 'function') {
       previousRects.current = current
       return
     }
@@ -94,6 +132,7 @@ export function PageSurface({ pageId, active }: { pageId: string; active: boolea
   }, [active, pageId, state.expandedPaneId, page?.layout, takeLayoutOrigin])
 
   if (!page) return null
+  const rootCollapsedHeight = fullyCollapsedHeight(page.layout, collapsed)
   return (
     <section
       ref={surfaceRef}
@@ -105,7 +144,16 @@ export function PageSurface({ pageId, active }: { pageId: string; active: boolea
       inert={!active}
     >
       {page.layout ? (
-        <LayoutNodeView node={page.layout} pageId={page.id} />
+        <div
+          className={`page-layout-root ${rootCollapsedHeight !== null ? 'is-fully-collapsed' : ''}`}
+          style={
+            rootCollapsedHeight !== null
+              ? { height: rootCollapsedHeight, alignSelf: 'flex-start' }
+              : undefined
+          }
+        >
+          <LayoutNodeView node={page.layout} pageId={page.id} collapsed={collapsed} />
+        </div>
       ) : (
         <EmptyWorkspace />
       )}
@@ -133,21 +181,47 @@ function EmptyWorkspace() {
   )
 }
 
-function LayoutNodeView({ node, pageId }: { node: LayoutNode; pageId: string }) {
+function LayoutNodeView({
+  node,
+  pageId,
+  collapsed,
+}: {
+  node: LayoutNode
+  pageId: string
+  collapsed: ReadonlySet<string>
+}) {
   if (node.type === 'pane') return <PaneView paneId={node.paneId} pageId={pageId} />
-  return <SplitView node={node} pageId={pageId} />
+  return <SplitView node={node} pageId={pageId} collapsed={collapsed} />
 }
 
 function SplitView({
   node,
   pageId,
+  collapsed,
 }: {
   node: Extract<LayoutNode, { type: 'split' }>
   pageId: string
+  collapsed: ReadonlySet<string>
 }) {
   const { dispatch } = useWorkbench()
   const containerRef = useRef<HTMLDivElement>(null)
   const row = node.direction === 'row'
+  const firstCollapsedHeight = fullyCollapsedHeight(node.first, collapsed)
+  const secondCollapsedHeight = fullyCollapsedHeight(node.second, collapsed)
+
+  const childStyle = (
+    ratio: number,
+    fullyCollapsedHeight: number | null,
+  ): CSSProperties => {
+    if (row) {
+      return fullyCollapsedHeight !== null
+        ? { flexGrow: ratio, height: fullyCollapsedHeight, alignSelf: 'flex-start' }
+        : { flexGrow: ratio, height: '100%' }
+    }
+    return fullyCollapsedHeight !== null
+      ? { flexGrow: 0, flexShrink: 0, flexBasis: fullyCollapsedHeight }
+      : { flexGrow: ratio }
+  }
 
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -206,8 +280,8 @@ function SplitView({
       data-split-id={node.id}
       style={{ flexDirection: row ? 'row' : 'column' }}
     >
-      <div className="split-child" style={{ flexGrow: node.ratio }}>
-        <LayoutNodeView node={node.first} pageId={pageId} />
+      <div className="split-child" style={childStyle(node.ratio, firstCollapsedHeight)}>
+        <LayoutNodeView node={node.first} pageId={pageId} collapsed={collapsed} />
       </div>
       <div
         className={`split-handle ${row ? 'is-vertical' : 'is-horizontal'}`}
@@ -224,8 +298,8 @@ function SplitView({
       >
         <span className="split-handle-grip" aria-hidden="true" />
       </div>
-      <div className="split-child" style={{ flexGrow: 1 - node.ratio }}>
-        <LayoutNodeView node={node.second} pageId={pageId} />
+      <div className="split-child" style={childStyle(1 - node.ratio, secondCollapsedHeight)}>
+        <LayoutNodeView node={node.second} pageId={pageId} collapsed={collapsed} />
       </div>
     </div>
   )

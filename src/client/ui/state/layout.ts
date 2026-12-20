@@ -2,6 +2,10 @@ import type { LayoutNode, SnapZone, SplitDirection, SplitNode } from '../../../s
 
 export const MIN_RATIO = 0.08
 export const MAX_RATIO = 0.92
+/** Outer height of a rolled-up pane, including its top and bottom borders. */
+export const COLLAPSED_PANE_HEIGHT = 36
+/** Must match `.split-handle.is-horizontal { height: ... }` in styles.css. */
+export const SPLIT_HANDLE_SIZE = 9
 
 export function clampRatio(ratio: number): number {
   if (!Number.isFinite(ratio)) return 0.5
@@ -18,6 +22,29 @@ export function collectSplitIds(node: LayoutNode | null | undefined): string[] {
   if (!node) return []
   if (node.type === 'pane') return []
   return [node.id, ...collectSplitIds(node.first), ...collectSplitIds(node.second)]
+}
+
+/**
+ * The height a subtree still needs when every window below it is rolled up
+ * to its title bar, or null when at least one window is still open.
+ *
+ * A column split stacks its children's title bars plus its own horizontal
+ * resizer. A row split places its rolled-up children side by side, so its
+ * height is the tallest one. This lets direct siblings reclaim all remaining
+ * space while each rolled-up window stays at the top of its own position.
+ */
+export function fullyCollapsedHeight(
+  node: LayoutNode | null | undefined,
+  collapsed: ReadonlySet<string>,
+): number | null {
+  if (!node) return null
+  if (node.type === 'pane') return collapsed.has(node.paneId) ? COLLAPSED_PANE_HEIGHT : null
+  const first = fullyCollapsedHeight(node.first, collapsed)
+  const second = fullyCollapsedHeight(node.second, collapsed)
+  if (first === null || second === null) return null
+  return node.direction === 'column'
+    ? first + SPLIT_HANDLE_SIZE + second
+    : Math.max(first, second)
 }
 
 export function containsPane(node: LayoutNode, paneId: string): boolean {

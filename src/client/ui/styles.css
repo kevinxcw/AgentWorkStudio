@@ -602,6 +602,15 @@
   z-index: 1;
 }
 
+.aws-root .page-layout-root {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
 /* Splits and pane chrome */
 .aws-root .split-node {
   display: flex;
@@ -720,6 +729,45 @@
   width: auto;
   height: auto;
   border-radius: var(--dsw-radius-lg, 10px);
+}
+
+.aws-root .pane-slot.is-collapsed {
+  border-color: color-mix(in srgb, var(--aws-border) 72%, var(--aws-border-soft));
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--aws-text) 3%, transparent);
+}
+
+.aws-root .pane-slot.is-collapsed .pane-header {
+  border-bottom-color: transparent;
+}
+
+.aws-root .pane-slot.is-collapsed .pane-body {
+  pointer-events: none;
+}
+
+/* A rolled-up pane keeps its DOM mounted and clipped under the title bar. */
+.aws-root .pane-slot.is-collapsed .pane-body > * {
+  opacity: 0;
+}
+
+/*
+ * The rolling animation is opt-in for one short commit. Width/height ratios
+ * and title bar positions never change, so a window folds vertically in
+ * place: title bars stay put, lower content is clipped away, and siblings
+ * absorb the freed height. The class is removed after the transition.
+ */
+.aws-root .page-surface.is-collapse-animating .page-layout-root {
+  transition: height 200ms cubic-bezier(0.22, 0.8, 0.28, 1);
+}
+
+.aws-root .page-surface.is-collapse-animating .split-node > .split-child {
+  transition:
+    flex-grow 200ms cubic-bezier(0.22, 0.8, 0.28, 1),
+    flex-basis 200ms cubic-bezier(0.22, 0.8, 0.28, 1),
+    height 200ms cubic-bezier(0.22, 0.8, 0.28, 1);
+}
+
+.aws-root .page-surface.is-collapse-animating .pane-body > * {
+  transition: opacity 150ms ease;
 }
 
 .aws-root .pane-header {
@@ -3371,6 +3419,120 @@
   font-size: 10px;
 }
 
+.aws-root .aws-session-picker {
+  gap: 1px;
+  max-height: 232px;
+  padding: 4px;
+}
+
+.aws-root .aws-session-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.aws-root .aws-session-group + .aws-session-group {
+  margin-top: 2px;
+  padding-top: 3px;
+  border-top: 1px solid var(--aws-border-soft);
+}
+
+.aws-root .aws-session-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--aws-text-soft);
+  font-size: 11.5px;
+  font-weight: 550;
+  text-align: left;
+}
+
+.aws-root .aws-session-group-toggle:hover {
+  background: var(--aws-hover);
+  color: var(--aws-text);
+}
+
+.aws-root .aws-session-group-chevron {
+  flex: none;
+  color: var(--aws-muted);
+  transition: transform 160ms ease;
+}
+
+.aws-root .aws-session-group.is-expanded .aws-session-group-chevron {
+  transform: rotate(90deg);
+}
+
+.aws-root .aws-session-group-folder {
+  flex: none;
+  color: var(--aws-muted);
+}
+
+.aws-root .aws-session-group.is-expanded .aws-session-group-folder {
+  color: var(--aws-accent);
+}
+
+.aws-root .aws-session-group-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aws-root .aws-session-group-count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--aws-text-soft) 8%, transparent);
+  color: var(--aws-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.aws-root .aws-session-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 12px;
+  padding-left: 10px;
+  border-left: 1px solid var(--aws-border-soft);
+  animation: aws-session-group-in 140ms ease-out;
+}
+
+@keyframes aws-session-group-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+.aws-root .aws-session-group-list .aws-session-option {
+  min-height: 28px;
+  padding: 3px 8px;
+}
+
+.aws-root .aws-session-picker-empty {
+  margin: 0;
+  padding: 10px 8px;
+  color: var(--aws-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
 .aws-root .placement-grid {
   position: relative;
   display: grid;
@@ -3596,6 +3758,16 @@ body.is-moving-window * {
   }
 
   .aws-root .pane-slot {
+    transition: none;
+  }
+
+  .aws-root .aws-session-group-list {
+    animation: none;
+  }
+
+  .aws-root .page-surface.is-collapse-animating .page-layout-root,
+  .aws-root .page-surface.is-collapse-animating .split-node > .split-child,
+  .aws-root .page-surface.is-collapse-animating .pane-body > * {
     transition: none;
   }
 }

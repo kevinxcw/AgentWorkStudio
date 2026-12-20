@@ -187,8 +187,12 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const closeTimersRef = useRef<number[]>([])
   const layoutOriginsRef = useRef(new Map<string, ViewportRect>())
   const useSessions = dsh?.useSessions
+  const useWorkspaces = dsh?.useWorkspaces
   const useTheme = dsh?.useTheme
   const sessions = typeof useSessions === 'function' ? useSessions((value: any) => value) : undefined
+  const workspaces = typeof useWorkspaces === 'function'
+    ? useWorkspaces((value: any) => value)
+    : undefined
   const theme = typeof useTheme === 'function' ? useTheme((value: any) => value) : undefined
   const state = snapshot.state
   const home = snapshot.home ?? '/'
@@ -324,8 +328,15 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
           })
           window.setTimeout(() => layoutOriginsRef.current.delete(paneId), 400)
         } else if (!wasStarted) {
-          controller.dispatch({ type: 'focusPane', paneId })
-          controller.dispatch({ type: 'toggleExpand', paneId })
+          const live = controller.getSnapshot().state
+          if (live?.collapsedPaneIds.includes(paneId)) {
+            // A rolled-up title bar restores its window; full-screen expansion
+            // is reserved for windows whose body is already visible.
+            controller.dispatch({ type: 'toggleCollapsed', paneId })
+          } else {
+            controller.dispatch({ type: 'focusPane', paneId })
+            controller.dispatch({ type: 'toggleExpand', paneId })
+          }
         }
       }
 
@@ -434,6 +445,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       dispatch: controller.dispatch,
       controller,
       sessions,
+      workspaces,
       theme,
       SessionProvider: dsh?.SessionProvider,
       beginWindowDrag,
@@ -464,6 +476,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     state,
     takeLayoutOrigin,
     theme,
+    workspaces,
   ])
 
   if (snapshot.booting) {

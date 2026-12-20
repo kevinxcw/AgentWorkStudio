@@ -101,6 +101,7 @@ export function createInitialState(workspaceRoot: string): WorkbenchState {
     editorSettings: { ...DEFAULT_EDITOR_SETTINGS },
     paneUi: {},
     expandedPaneId: null,
+    collapsedPaneIds: [],
     focusedPaneId: null,
     terminalCwds: {},
   }
@@ -222,6 +223,7 @@ export type WorkbenchAction =
   | { type: 'setBrowserUrl'; paneId: string; url: string }
   | { type: 'setTerminalCwd'; paneId: string; cwd: string }
   | { type: 'toggleExpand'; paneId: string }
+  | { type: 'toggleCollapsed'; paneId: string }
   | { type: 'collapseExpanded' }
   | {
       type: 'splitPane'
@@ -420,13 +422,22 @@ function insertNewApp(state: WorkbenchState, page: Page, app: AppInstance): Work
 
 function focusExistingApp(state: WorkbenchState, existing: AppLocation): WorkbenchState {
   const pageChanged = state.activePageId !== existing.page.id
-  if (!pageChanged && state.focusedPaneId === existing.paneId) return state
+  const wasCollapsed = state.collapsedPaneIds.includes(existing.paneId)
+  if (!pageChanged && state.focusedPaneId === existing.paneId && !wasCollapsed) return state
   return {
     ...state,
     activePageId: existing.page.id,
     focusedPaneId: existing.paneId,
+    collapsedPaneIds: wasCollapsed
+      ? state.collapsedPaneIds.filter((paneId) => paneId !== existing.paneId)
+      : state.collapsedPaneIds,
     expandedPaneId: pageChanged ? null : state.expandedPaneId,
   }
+}
+
+/** Opening an existing target window always brings a rolled-up pane back. */
+function revealCollapsedPane(paneIds: string[], paneId: string): string[] {
+  return paneIds.includes(paneId) ? paneIds.filter((candidate) => candidate !== paneId) : paneIds
 }
 
 /**
@@ -766,6 +777,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         paneUi,
         terminalCwds,
         activePageId: activeRemoved ? pages[0].id : state.activePageId,
+        collapsedPaneIds: state.collapsedPaneIds.filter((paneId) => !removedPaneIds.has(paneId)),
         focusedPaneId:
           activeRemoved || (state.focusedPaneId && removedPaneIds.has(state.focusedPaneId))
             ? null
@@ -776,10 +788,24 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
     }
 
     case 'toggleExpand': {
-      if (!state.panes[action.paneId]) return state
+      if (!state.panes[action.paneId] || state.collapsedPaneIds.includes(action.paneId)) return state
       return {
         ...state,
         expandedPaneId: state.expandedPaneId === action.paneId ? null : action.paneId,
+        focusedPaneId: action.paneId,
+      }
+    }
+
+    case 'toggleCollapsed': {
+      if (!state.panes[action.paneId]) return state
+      const collapsed = state.collapsedPaneIds.includes(action.paneId)
+      return {
+        ...state,
+        collapsedPaneIds: collapsed
+          ? state.collapsedPaneIds.filter((paneId) => paneId !== action.paneId)
+          : [...state.collapsedPaneIds, action.paneId],
+        expandedPaneId:
+          !collapsed && state.expandedPaneId === action.paneId ? null : state.expandedPaneId,
         focusedPaneId: action.paneId,
       }
     }
@@ -820,6 +846,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         documents,
         paneUi,
         terminalCwds,
+        collapsedPaneIds: state.collapsedPaneIds.filter((paneId) => paneId !== action.paneId),
         focusedPaneId: state.focusedPaneId === action.paneId ? null : state.focusedPaneId,
         expandedPaneId: state.expandedPaneId === action.paneId ? null : state.expandedPaneId,
       }
@@ -849,6 +876,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
           [app.id]: { ...app, filePath: action.path, directory: parentDirectory(action.path) },
         },
         documents: addDocumentIfNeeded(state.documents, action.path),
+        collapsedPaneIds: revealCollapsedPane(state.collapsedPaneIds, action.paneId),
         focusedPaneId: action.paneId,
       }
     }
@@ -871,6 +899,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
             ...opened,
             focusedPaneId: target.paneId,
             activePageId: page.id,
+            collapsedPaneIds: revealCollapsedPane(opened.collapsedPaneIds, target.paneId),
           }
         }
         const appId = newId('app')
@@ -901,7 +930,13 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
           paneId: target.paneId,
           path: action.path,
         })
-        return opened === state ? state : { ...opened, focusedPaneId: target.paneId }
+        return opened === state
+          ? state
+          : {
+              ...opened,
+              focusedPaneId: target.paneId,
+              collapsedPaneIds: revealCollapsedPane(opened.collapsedPaneIds, target.paneId),
+            }
       }
       const appId = newId('app')
       const paneId = newId('pane')
@@ -942,6 +977,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
           ...state,
           activePageId: page.id,
           focusedPaneId: existing,
+          collapsedPaneIds: revealCollapsedPane(state.collapsedPaneIds, existing),
           expandedPaneId: null,
         }
       }
@@ -995,6 +1031,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
           ...state.apps,
           [app.id]: { ...app, filePath: action.path, directory },
         },
+        collapsedPaneIds: revealCollapsedPane(state.collapsedPaneIds, action.paneId),
         focusedPaneId: action.paneId,
       }
     }
@@ -1013,6 +1050,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
           ...state.apps,
           [app.id]: { ...app, filePath: action.path, directory },
         },
+        collapsedPaneIds: revealCollapsedPane(state.collapsedPaneIds, action.paneId),
         focusedPaneId: action.paneId,
       }
     }
@@ -1111,6 +1149,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
 export function toPersistedState(state: WorkbenchState): PersistedWorkbenchState {
   const {
     expandedPaneId: _expandedPaneId,
+    collapsedPaneIds: _collapsedPaneIds,
     focusedPaneId: _focusedPaneId,
     terminalCwds: _terminalCwds,
     ...persisted
@@ -1119,7 +1158,13 @@ export function toPersistedState(state: WorkbenchState): PersistedWorkbenchState
 }
 
 export function fromPersistedState(persisted: PersistedWorkbenchState): WorkbenchState {
-  return { ...persisted, expandedPaneId: null, focusedPaneId: null, terminalCwds: {} }
+  return {
+    ...persisted,
+    expandedPaneId: null,
+    collapsedPaneIds: [],
+    focusedPaneId: null,
+    terminalCwds: {},
+  }
 }
 
 export { isValidPersistedState, migratePersistedState } from '../../../shared/validateState'

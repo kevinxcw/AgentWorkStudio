@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useId } from 'react'
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ChevronRight,
   ChevronUp,
   File,
   FileCode2,
   Folder,
+  FolderOpen,
   FolderTree,
   Globe2,
   LoaderCircle,
@@ -24,6 +26,10 @@ import { browserAddressMessage, parseBrowserAddress } from '../../../shared/brow
 import { errorMessage, workbenchApi } from '../../api'
 import { useWorkbench } from './WorkbenchContext'
 import { automaticPaneTitle } from '../state/windowPresentation'
+import {
+  buildSessionChoiceGroups,
+  sessionChoiceTitle,
+} from '../state/sessionChoices'
 
 type NewWindowCategory = 'files' | 'editor' | 'terminal' | 'session' | 'browser' | 'dsh-page'
 
@@ -47,11 +53,6 @@ const DIRECTIONS: Array<{ id: InsertionZone; label: string; Icon: typeof ArrowUp
   { id: 'bottom', label: '下方', Icon: ArrowDown },
   { id: 'left', label: '左侧', Icon: ArrowLeft },
 ]
-
-function sessionTitle(summary: any, id: string): string {
-  const title = summary?.displayTitle ?? summary?.title
-  return typeof title === 'string' && title.trim() ? title.trim() : id
-}
 
 function PathRow({
   label,
@@ -113,13 +114,20 @@ export function NewWindowDialog({
   defaultDirectory,
   onClose,
 }: NewWindowDialogProps) {
-  const { state, home, dispatch, controller, sessions } = useWorkbench()
+  const { state, home, dispatch, controller, sessions, workspaces } = useWorkbench()
   const page = state.pages.find((candidate) => candidate.id === pageId)
   const emptyWorkspace = page?.layout === null
   const target = anchorPaneId ? state.panes[anchorPaneId] : undefined
   const targetTitle = anchorPaneId ? automaticPaneTitle(state, anchorPaneId, sessions) : ''
   const pages = useMemo(() => controller.listNativePages(), [controller])
-  const sessionIds: string[] = Array.isArray(sessions?.ids) ? sessions.ids : []
+  const sessionGroups = useMemo(
+    () => buildSessionChoiceGroups(sessions, workspaces),
+    [sessions, workspaces],
+  )
+  const availableSessionIds = useMemo(
+    () => sessionGroups.flatMap((group) => group.sessions.map((session) => session.id)),
+    [sessionGroups],
+  )
   const [category, setCategory] = useState<NewWindowCategory>('files')
   const [direction, setDirection] = useState<InsertionZone>('right')
 
@@ -130,10 +138,11 @@ export function NewWindowDialog({
   const [editorFile, setEditorFile] = useState('')
   const [terminalDirectory, setTerminalDirectory] = useState(defaultDirectory)
   const [sessionMode, setSessionMode] = useState<'existing' | 'new'>(
-    sessionIds.length > 0 ? 'existing' : 'new',
+    availableSessionIds.length > 0 ? 'existing' : 'new',
   )
-  const [selectedSessionId, setSelectedSessionId] = useState(sessionIds[0] ?? '')
+  const [selectedSessionId, setSelectedSessionId] = useState(availableSessionIds[0] ?? '')
   const [sessionQuery, setSessionQuery] = useState('')
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set())
   const [newSessionDirectory, setNewSessionDirectory] = useState(defaultDirectory)
   const [browserUrl, setBrowserUrl] = useState('')
   const [selectedPanelId, setSelectedPanelId] = useState(pages[0]?.panelId ?? '')
@@ -142,14 +151,29 @@ export function NewWindowDialog({
   const [submitting, setSubmitting] = useState(false)
   const [browsing, setBrowsing] = useState(false)
   const titleId = 'aws-new-window-title'
+  const sessionPickerId = useId()
+  const normalizedSessionQuery = sessionQuery.trim().toLowerCase()
 
   useEffect(() => {
-    if (!selectedSessionId && sessionIds.length > 0) setSelectedSessionId(sessionIds[0])
-  }, [selectedSessionId, sessionIds])
+    if (selectedSessionId && availableSessionIds.includes(selectedSessionId)) return
+    const next = availableSessionIds[0] ?? ''
+    if (next !== selectedSessionId) setSelectedSessionId(next)
+  }, [availableSessionIds, selectedSessionId])
 
   useEffect(() => {
-    if (sessionIds.length === 0 && sessionMode === 'existing') setSessionMode('new')
-  }, [sessionIds.length, sessionMode])
+    if (availableSessionIds.length === 0 && sessionMode === 'existing') setSessionMode('new')
+  }, [availableSessionIds.length, sessionMode])
+
+  const filteredSessionGroups = useMemo(() => {
+    if (!normalizedSessionQuery) return sessionGroups
+    return sessionGroups.flatMap((group) => {
+      const matched = group.sessions.filter((session) =>
+        session.title.toLowerCase().includes(normalizedSessionQuery)
+        || session.id.toLowerCase().includes(normalizedSessionQuery),
+      )
+      return matched.length > 0 ? [{ ...group, sessions: matched }] : []
+    })
+  }, [normalizedSessionQuery, sessionGroups])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -189,12 +213,6 @@ export function NewWindowDialog({
       setBrowsing(false)
     }
   }
-
-  const filteredSessions = sessionIds.filter((id) => {
-    const query = sessionQuery.trim().toLowerCase()
-    if (!query) return true
-    return sessionTitle(sessions?.byId?.[id], id).toLowerCase().includes(query) || id.toLowerCase().includes(query)
-  })
 
   const submit = async () => {
     if (submitting) return
@@ -248,12 +266,14 @@ export function NewWindowDialog({
             directory,
           }
         } else {
-          if (!selectedSessionId) throw new Error('请选择一个 Session，或切换到“新建 Session”。')
+          if (!selectedSessionId || !availableSessionIds.includes(selectedSessionId)) {
+            throw new Error('请选择一个 Session，或切换到“新建 Session”。')
+          }
           const summary = sessions?.byId?.[selectedSessionId]
           spec = {
             kind: 'session',
             sessionId: selectedSessionId,
-            title: sessionTitle(summary, selectedSessionId),
+            title: sessionChoiceTitle(summary, selectedSessionId),
             ...(typeof summary?.cwd === 'string' && summary.cwd.startsWith('/')
               ? { directory: summary.cwd }
               : {}),
@@ -286,6 +306,14 @@ export function NewWindowDialog({
   }
 
   const selectedSummary = sessions?.byId?.[selectedSessionId]
+  const toggleSessionGroup = (key: string) => {
+    setCollapsedGroups((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
   return (
     <>
       <div
@@ -448,7 +476,7 @@ export function NewWindowDialog({
                         role="radio"
                         aria-checked={sessionMode === 'existing'}
                         className={sessionMode === 'existing' ? 'is-active' : ''}
-                        disabled={sessionIds.length === 0}
+                        disabled={availableSessionIds.length === 0}
                         onClick={() => setSessionMode('existing')}
                       >
                         已有 Session
@@ -469,32 +497,104 @@ export function NewWindowDialog({
                           <Search size={14} aria-hidden="true" />
                           <input
                             value={sessionQuery}
-                            onChange={(event) => setSessionQuery(event.target.value)}
+                            onChange={(event) => {
+                              const value = event.target.value
+                              setSessionQuery(value)
+                              if (value.trim()) setCollapsedGroups(new Set())
+                            }}
                             placeholder="筛选 Session"
                             aria-label="筛选已有 Session"
                           />
                         </label>
-                        <div className="aws-session-picker" role="listbox" aria-label="已有 Session">
-                          {filteredSessions.length === 0 ? (
-                            <p className="aws-form-hint">没有符合条件的 Session。</p>
+                        <div
+                          className="aws-session-picker"
+                          role="group"
+                          aria-label="按工作区排列的已有 Session"
+                        >
+                          {filteredSessionGroups.length === 0 ? (
+                            <p className="aws-session-picker-empty">没有符合条件的 Session。</p>
                           ) : (
-                            filteredSessions.map((id) => {
-                              const title = sessionTitle(sessions?.byId?.[id], id)
-                              const selected = id === selectedSessionId
+                            filteredSessionGroups.map((group, index) => {
+                              const expanded = !collapsedGroups.has(group.key)
+                              const listId = `${sessionPickerId}-group-${index}`
                               return (
-                                <button
-                                  key={id}
-                                  className={`aws-session-option ${selected ? 'is-selected' : ''}`}
-                                  type="button"
-                                  role="option"
-                                  aria-selected={selected}
-                                  title={id}
-                                  onClick={() => setSelectedSessionId(id)}
+                                <section
+                                  key={group.key}
+                                  className={`aws-session-group ${expanded ? 'is-expanded' : ''}`}
+                                  data-session-group={group.key}
+                                  data-workspace-id={group.workspaceId ?? ''}
                                 >
-                                  <MessageSquareText size={15} strokeWidth={1.6} aria-hidden="true" />
-                                  <span>{title}</span>
-                                  {selected && <span className="aws-session-selected">已选择</span>}
-                                </button>
+                                  <button
+                                    type="button"
+                                    className="aws-session-group-toggle"
+                                    aria-expanded={expanded}
+                                    aria-controls={listId}
+                                    title={group.path ?? group.title}
+                                    data-testid={`session-group-toggle-${group.key}`}
+                                    onClick={() => toggleSessionGroup(group.key)}
+                                  >
+                                    <ChevronRight
+                                      className="aws-session-group-chevron"
+                                      size={13}
+                                      aria-hidden="true"
+                                    />
+                                    {expanded ? (
+                                      <FolderOpen
+                                        className="aws-session-group-folder"
+                                        size={15}
+                                        strokeWidth={1.65}
+                                        aria-hidden="true"
+                                      />
+                                    ) : (
+                                      <Folder
+                                        className="aws-session-group-folder"
+                                        size={15}
+                                        strokeWidth={1.65}
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    <span className="aws-session-group-title">{group.title}</span>
+                                    <span className="aws-session-group-count">
+                                      {group.sessions.length}
+                                    </span>
+                                  </button>
+                                  {expanded && (
+                                    <div
+                                      className="aws-session-group-list"
+                                      id={listId}
+                                      role="listbox"
+                                      aria-label={`${group.title} 的 Session`}
+                                    >
+                                      {group.sessions.map((session) => {
+                                        const selected = session.id === selectedSessionId
+                                        return (
+                                          <button
+                                            key={session.id}
+                                            className={`aws-session-option ${
+                                              selected ? 'is-selected' : ''
+                                            }`}
+                                            type="button"
+                                            role="option"
+                                            aria-selected={selected}
+                                            title={session.id}
+                                            data-session-id={session.id}
+                                            onClick={() => setSelectedSessionId(session.id)}
+                                          >
+                                            <MessageSquareText
+                                              size={14}
+                                              strokeWidth={1.6}
+                                              aria-hidden="true"
+                                            />
+                                            <span>{session.title}</span>
+                                            {selected && (
+                                              <span className="aws-session-selected">已选择</span>
+                                            )}
+                                          </button>
+                                        )
+                                      })}
+                                    </div>
+                                  )}
+                                </section>
                               )
                             })
                           )}
@@ -504,7 +604,9 @@ export function NewWindowDialog({
                             工作目录 · {formatHomePath(selectedSummary.cwd, home)}
                           </p>
                         )}
-                        <p className="aws-form-hint">已经打开的 Session 只会切回并聚焦原窗口，不会重复创建。</p>
+                        <p className="aws-form-hint">
+                          点击工作区可展开或收起；已经打开的 Session 只会切回并聚焦原窗口，不会重复创建。
+                        </p>
                       </>
                     ) : (
                       <>

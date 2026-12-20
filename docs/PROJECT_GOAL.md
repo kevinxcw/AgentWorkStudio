@@ -1,6 +1,6 @@
 # Agent Work Studio 项目目标
 
-> 2026-12-20，0.12.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ `5bb35ee`（0.8.0 按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）→ 0.9.0（Session 链接与 sidebarRight 窗口桥、持久终端窗口、多行引用修复、PDF 缩放双缓冲/预览渲染、schema 8）→ 0.10.0（DSH 隔离 WebView 浏览器窗口、Edge URL 交接、schema 9）→ 0.11.0（独立无头 Edge 画面方案，实测后退回）→ 0.11.1（恢复 DSH 隔离 WebView 浏览器）→ **当前 0.12.0（工作台自有浏览历史、本地加密密码库、显式填入；不持久 Cookie）**。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
+> 2026-12-20，0.13.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ `5bb35ee`（0.8.0 按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）→ 0.9.0（Session 链接与 sidebarRight 窗口桥、持久终端窗口、多行引用修复、PDF 缩放双缓冲/预览渲染、schema 8）→ 0.10.0（DSH 隔离 WebView 浏览器窗口、Edge URL 交接、schema 9）→ 0.11.0（独立无头 Edge 画面方案，实测后退回）→ 0.11.1（恢复 DSH 隔离 WebView 浏览器）→ 0.12.0（工作台自有浏览历史、本地加密密码库、显式填入；不持久 Cookie）→ **当前 0.13.0（窗口原位收起与垂直卷起动画；新窗口 Session 按工作区分组折叠，隐藏 subagent/side 及侧边栏不可见的归档/空白会话）**。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
 
 ## 一句话目标
 
@@ -107,6 +107,14 @@
 
 未交付/未验证项以 STATUS 为准。
 
+## 0.13.0 验收基线（已交付/已验证部分）
+
+1. **原位收起**：窗口标题栏新增收起按钮，右键菜单提供「收起窗口/展开窗口」。收起后窗口留在原位置和原列宽，标题栏以下全部卷起只剩标题栏；上下堆叠时同一列的可展开兄弟窗口吸收释放的高度，左右并排时保留各列位置与宽度。一次点击已收起标题栏、向下箭头或从侧边栏重新选择该对象即可复原；原全屏控制改称「全屏显示窗口/退出全屏」，不和收起混淆。
+2. **不丢窗口且不落盘**：收起保持 pane 与原内容 DOM 挂载，只给主体 `inert`/`aria-hidden` 和裁切，不关闭终端/浏览器/Session/编辑器。`collapsedPaneIds` 仅运行时，schema 保持 9，重载后按已存布局全部展开；关闭窗口/删工作区清理。收起/展开含 200ms 高度、flex 与透明度过渡，`prefers-reduced-motion` 禁用；原布局树和 ratio 不被改写。
+3. **Session 选择器分组**：新建窗口 → Session → 已有 Session 按 DSH 工作区 → Session 层级显示，顺序对齐侧边栏（工作区快照顺序；组内置顶优先、其余最近更新，id 作确定性平局）；游离会话归「未分组」，无可见会话的组隐藏。点击组头展开/收起该工作区；搜索按标题/id 过滤并展开；无可用项时禁用入口。
+4. **Session 可见范围**：隐藏 `origin:'subagent'` 与 `origin:'side'`；并按 DSH 侧边栏默认范围额外隐藏已归档及空白占位会话（新建空白会话继续用「新建 Session」）。隐藏项不会成为默认选中或提交值；已打开窗口不受过滤影响。
+5. **验证**：自动测试 18 文件 174/174、typecheck、Client+Host strict、build、audit 0、diff 和打包检查通过。真实 DSH 验证原位收起/恢复、同列兄弟补位、分组显示及组头点击折叠，过滤后组计数与侧边栏可见项一致。未做逐帧动画量化、跨进程人工重启或 Windows/Linux/DSH Web；细节与边界见 [STATUS.md](STATUS.md)。
+
 ## 0.12.0 验收基线（已交付/已验证部分）
 
 1. 浏览器工具栏有「历史」「密码」。历史记录工作台浏览器窗口的顶层 HTTP(S) 访问 URL、标题、时间，支持搜索、单条删除、清空和重新打开；持久化到 Host 的 `browser/history.json`，不进工作区 state，不覆盖 DSH 侧栏/外部 Edge。
@@ -142,4 +150,4 @@
 
 ## 后续方向
 
-在 0.12.0 上可优先补真实 IME/长文档性能回归与浏览器下载/权限错误路径，再评估 PDF 文本层/搜索、XLSX 样式/合并/列宽、按需拆 MathJax/PDF.js 包体。浏览器保持「DSH 隔离 WebView + URL 交接 Edge」的安全边界，不导入 Edge 密码；不持久 Cookie 是当前明确边界。后续若扩展填表能力，继续守住精确 origin、用户显式操作、不自动提交，并单独复验 DSH/Electron 升级后的 `<webview>.executeJavaScript`；不能把 0.11.0 的远程画面方案重新包装回来。Obsidian 扩展、Mermaid 交互和终端图形协议按需继续；任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。
+在 0.13.0 上可优先补真实 IME/长文档性能回归、收起动画逐帧量化与跨重启/多窗口人工验证，以及浏览器下载/权限错误路径，再评估 PDF 文本层/搜索、XLSX 样式/合并/列宽、按需拆 MathJax/PDF.js 包体。浏览器保持「DSH 隔离 WebView + URL 交接 Edge」的安全边界，不导入 Edge 密码；不持久 Cookie 是当前明确边界。后续若扩展填表能力，继续守住精确 origin、用户显式操作、不自动提交，并单独复验 DSH/Electron 升级后的 `<webview>.executeJavaScript`；不能把 0.11.0 的远程画面方案重新包装回来。Obsidian 扩展、Mermaid 交互和终端图形协议按需继续；任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。

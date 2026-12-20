@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  COLLAPSED_PANE_HEIGHT,
+  SPLIT_HANDLE_SIZE,
   chooseInsertionSlot,
   dockPaneNode,
+  fullyCollapsedHeight,
   largestPaneId,
   snapPreviewRect,
   snapZoneAtPoint,
@@ -63,6 +66,57 @@ describe('layout-native docking', () => {
 
   it('returns null when the target leaf is not in the tree', () => {
     expect(dockPaneNode(target, 'missing', 'right', 'incoming', 'split-new')).toBeNull()
+  })
+})
+
+describe('rolled-up pane geometry', () => {
+  const leaf = (paneId: string): LayoutNode => ({ type: 'pane', paneId })
+  const column: LayoutNode = {
+    type: 'split',
+    id: 'column',
+    direction: 'column',
+    ratio: 0.5,
+    first: leaf('top'),
+    second: leaf('bottom'),
+  }
+  const rowWithCollapsedColumn: LayoutNode = {
+    type: 'split',
+    id: 'row',
+    direction: 'row',
+    ratio: 0.4,
+    first: {
+      type: 'split',
+      id: 'left-column',
+      direction: 'column',
+      ratio: 0.5,
+      first: leaf('first'),
+      second: leaf('second'),
+    },
+    second: leaf('right'),
+  }
+
+  it('returns null while any window below the subtree is still open', () => {
+    expect(fullyCollapsedHeight(null, new Set())).toBeNull()
+    expect(fullyCollapsedHeight(leaf('top'), new Set())).toBeNull()
+    expect(fullyCollapsedHeight(column, new Set(['top']))).toBeNull()
+    expect(fullyCollapsedHeight(rowWithCollapsedColumn, new Set(['first', 'second']))).toBeNull()
+  })
+
+  it('reserves only a title bar per collapsed window, plus handles in a column', () => {
+    expect(fullyCollapsedHeight(leaf('top'), new Set(['top']))).toBe(COLLAPSED_PANE_HEIGHT)
+    expect(fullyCollapsedHeight(column, new Set(['top', 'bottom']))).toBe(
+      COLLAPSED_PANE_HEIGHT * 2 + SPLIT_HANDLE_SIZE,
+    )
+  })
+
+  it('uses the tallest side of a row and nests column height inside it', () => {
+    expect(fullyCollapsedHeight(column, new Set(['top', 'bottom']))).toBeGreaterThan(
+      COLLAPSED_PANE_HEIGHT,
+    )
+    expect(fullyCollapsedHeight(rowWithCollapsedColumn, new Set(['first', 'second']))).toBeNull()
+    expect(
+      fullyCollapsedHeight(rowWithCollapsedColumn, new Set(['first', 'second', 'right'])),
+    ).toBe(COLLAPSED_PANE_HEIGHT * 2 + SPLIT_HANDLE_SIZE)
   })
 })
 

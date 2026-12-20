@@ -108,6 +108,64 @@ describe('user-level Workbench canvas', () => {
     expect(JSON.stringify(state.pages)).toBe(before)
     expect(workbenchReducer(state, { type: 'collapseExpanded' }).expandedPaneId).toBeNull()
   })
+
+  it('rolls up a window in place without changing its layout or sibling sizes in state', () => {
+    let state = createInitialState('/tmp/home')
+    const editor = findPane(state, 'editor')
+    const files = findPane(state, 'files')
+    const layoutBefore = JSON.stringify(state.pages)
+    state = workbenchReducer(state, { type: 'toggleExpand', paneId: editor })
+    state = workbenchReducer(state, { type: 'toggleCollapsed', paneId: editor })
+    expect(state.collapsedPaneIds).toEqual([editor])
+    expect(state.focusedPaneId).toBe(editor)
+    expect(state.expandedPaneId).toBeNull()
+    expect(JSON.stringify(state.pages)).toBe(layoutBefore)
+    // A rolled-up pane cannot enter the separate full-screen overlay state.
+    expect(workbenchReducer(state, { type: 'toggleExpand', paneId: editor })).toBe(state)
+    state = workbenchReducer(state, { type: 'toggleCollapsed', paneId: files })
+    expect(state.collapsedPaneIds).toEqual([editor, files])
+    state = workbenchReducer(state, { type: 'toggleCollapsed', paneId: editor })
+    expect(state.collapsedPaneIds).toEqual([files])
+    expect(state.focusedPaneId).toBe(editor)
+    expect(JSON.stringify(state.pages)).toBe(layoutBefore)
+  })
+
+  it('restores a collapsed pane when its existing Session is selected again', () => {
+    let state = createInitialState('/tmp/home')
+    state = workbenchReducer(state, {
+      type: 'openSessionWindow',
+      sessionId: 'session-a',
+      title: 'Session A',
+    })
+    const sessionPane = state.focusedPaneId!
+    state = workbenchReducer(state, { type: 'toggleCollapsed', paneId: sessionPane })
+    const files = findPane(state, 'files')
+    state = workbenchReducer(state, { type: 'focusPane', paneId: files })
+    state = workbenchReducer(state, {
+      type: 'openSessionWindow',
+      sessionId: 'session-a',
+      title: 'Session A',
+    })
+    expect(state.focusedPaneId).toBe(sessionPane)
+    expect(state.collapsedPaneIds).not.toContain(sessionPane)
+    expect(Object.values(state.apps).filter((app) => app.sessionId === 'session-a')).toHaveLength(1)
+  })
+
+  it('forgets collapsed ids when their pane or page is closed', () => {
+    let state = createInitialState('/tmp/home')
+    const editor = findPane(state, 'editor')
+    const terminal = findPane(state, 'terminal')
+    state = workbenchReducer(state, { type: 'toggleCollapsed', paneId: editor })
+    state = workbenchReducer(state, { type: 'closePane', paneId: editor })
+    expect(state.collapsedPaneIds).toEqual([])
+
+    state = workbenchReducer(state, { type: 'toggleCollapsed', paneId: terminal })
+    const pageId = homePage(state).id
+    state = workbenchReducer(state, { type: 'addPage' })
+    state = workbenchReducer(state, { type: 'deletePage', pageId })
+    expect(state.pages).toHaveLength(1)
+    expect(state.collapsedPaneIds).toEqual([])
+  })
 })
 
 describe('focus, window metadata, and directory contexts', () => {
@@ -762,6 +820,7 @@ describe('persistence contract', () => {
   it('round-trips only durable canvas fields and drops temporary expansion', () => {
     let state = createInitialState('/tmp/home')
     state = workbenchReducer(state, { type: 'toggleExpand', paneId: findPane(state, 'editor') })
+    state = workbenchReducer(state, { type: 'toggleCollapsed', paneId: findPane(state, 'terminal') })
     state = workbenchReducer(state, {
       type: 'setTerminalCwd',
       paneId: findPane(state, 'terminal'),
@@ -770,11 +829,13 @@ describe('persistence contract', () => {
     state = workbenchReducer(state, { type: 'addPage' })
     const snapshot = toPersistedState(state)
     expect('expandedPaneId' in snapshot).toBe(false)
+    expect('collapsedPaneIds' in snapshot).toBe(false)
     expect('focusedPaneId' in snapshot).toBe(false)
     expect('terminalCwds' in snapshot).toBe(false)
     expect(isValidPersistedState(snapshot)).toBe(true)
     const restored = fromPersistedState(snapshot)
     expect(restored.expandedPaneId).toBeNull()
+    expect(restored.collapsedPaneIds).toEqual([])
     expect(restored.focusedPaneId).toBeNull()
     expect(restored.terminalCwds).toEqual({})
     expect(restored.pages).toEqual(state.pages)

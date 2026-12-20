@@ -1,16 +1,24 @@
-# Handoff — DSH 平铺式工作台 0.12.0
+# Handoff — DSH 平铺式工作台 0.13.0
 
-更新：2026-12-20。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。当前实现以 **0.12.0** 段落、0.11.1 的原生 WebView 恢复和 STATUS 为准；0.9.0 及更早的细节保留为历史段落。
+更新：2026-12-20。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。当前实现以 **0.13.0** 的原位收起与 Session 选择器、**0.12.0** 的浏览器数据/填充、0.11.1 的原生 WebView 恢复和 STATUS 为准；0.9.0 及更早的细节保留为历史段落。
 
 ## 当前状态
 
-- 包 `@local/agent-work-studio`，版本 **0.12.0**，纯 DSH Host + Client 插件；已用最终构建并链接进当前 Desktop profile。自动测试 **17 文件 163/163**。
+- 包 `@local/agent-work-studio`，版本 **0.13.0**，纯 DSH Host + Client 插件；已用最终构建并链接进当前 Desktop profile。自动测试 **18 文件 174/174**。
+- 0.13.0 新增原位收起（`collapsedPaneIds` 仅运行时，schema 仍 9；不卸载内容、标题栏保留、同列兄弟吸收高度）与按 DSH 工作区分组的 Session 选择器（隐藏 subagent/side/已归档/空白，工作区可展开折叠）。真实 DSH 已验证收起/恢复与选择器组计数和折叠；详情见 STATUS 的 0.13.0。
 - **浏览器路线不再回退到 0.11.0 远程画面**：`RemoteBrowserManager`、canvas `BrowserSurface`、远程帧流/CDP/输入桥和远程 `browser/*` 路由均已删除。0.11.1 恢复了 DSH guest lease/原生 WebView；0.12.0 只在该原生 WebView 上增加历史、密码库和显式填入。0.12.0 新建的 `BrowserDataDialog.tsx` 是历史/密码 UI，不是已删除的 0.11.0 canvas 组件。
 - 用户当前 state 保持 **schema 9**；本轮不替换/重写用户工作区、窗口或文档。`browser/history.json` 与 0.11.0 同格式，会复用其已有历史；`browser/profile` 是 0.11.0 遗留的独立 Edge profile，**当前不读取/不写**，不应当作 Cookie 或登录状态来使用。`browser/credentials.gcm.json` 为 0.12.0 自有密码库格式（空库也可能有该加密文件）。
 - 0.12.0 真实 DSH 验证：在空白「工作区 4」打开本地登录 fixture，历史新增/搜索/删除、密码新增/显示隐藏/填入/删除均走真实 UI；页面脚本确认输入事件后为 5/17 字符且未提交。测试后已清掉 fixture 记录并恢复用户工作区。详见 STATUS 的 0.12.0 验证；不要保留测试账号。
 - 原 0.10.0 真实验证（macOS 0.3.0-rc.4）：新窗口浏览器加载 example.com；本地页 JS 点击、同标签链接、后退/前进、非法 `file:` 拒绝；`target=_blank` 经 DSH bridge 新开第二个浏览器窗口；整页 reload 后两个窗口按保存 URL 恢复并重新加载。详见 STATUS。
 - **Edge 边界**：没有读取/解密 Edge 账号、Cookie 或密码，也没有读取 Edge 的 Keychain 条目。`0.12.0` 的密码库主密钥是单独的工作台 Keychain 条目；别把 Edge profile/Login Data/Edge Keychain 接入插件。CUA 对 Edge 的窗口访问审批超时，未实机点击「在 Edge 打开」或启动 `open -a Microsoft Edge`；只覆盖 Host 校验、无 shell 命令构造/spawn 失败的单测。
 - 本机已安装 `/Applications/LibreOffice.app`（26.8.3.1，Homebrew cask）。DOCX/PPTX 只读预览依赖它；不是 npm 依赖。macOS Fontconfig 配置必须保留，否则 DOCX/PPTX 中文为空白。
+
+## 0.13.0 原位收起与 Session 分组
+
+1. **收起语义是纵向卷起，不是底部 dock，也不是全屏。** `PaneView` 新增「收起窗口/展开窗口」按钮与右键项；点击已收起标题栏、按钮或从侧边栏重新选择已打开对象都会展开。普通展开窗口点击标题栏仍是全屏切换；原全屏标签改为「全屏显示窗口/退出全屏」。不要把收起实现为 `closePane`、条件卸载或仅 `display:none` 整个 pane；`.pane-slot` 必须留在原 DOM/原布局叶子，`.pane-body` 保留挂载并加 `inert`/`aria-hidden`，只用高度裁切和禁用交互。
+2. **布局与动画。** `collapsedPaneIds` 是 `WorkbenchState` 运行时字段，排除持久化；`toggleCollapsed` 维护它并清理同窗格 expanded、设置 focused；close/deletePage/重新聚焦已有对象清理恢复。`layout.ts` 的 `fullyCollapsedHeight` 返回整棵子树完全收起时的高度（36px/叶，column 相加+9px handle，row 取 max，否则 null）。`PageSurface` 用 `.page-layout-root` 包住根布局并在完全收起时固定 height；`SplitView` 的 column 收起 child 设固定 flex-basis、row 收起 child 保留原 flex-grow 并设固定 height+align-self start。只有 `is-collapse-animating` 暂态启用 CSS 过渡（230ms class/200ms layout/150ms opacity），FLIP 跳过该暂态；`prefers-reduced-motion` 完全关闭。不要改持久化 ratio/layout 来实现收起。
+3. **Session 选择器。** `sessionChoices.ts` 是纯投影：按 `useWorkspaces` 的 items 顺序分组，组内 pinned 优先后 updatedAt 降序/id tie-break；隐藏 `origin:'subagent'|'side'`、`blank:true`、`archivedSessionIds`，空组省略，游离会话归「未分组」，无 workspace 快照时全归未分组。`WorkbenchPanel` 通过 `dsh.useWorkspaces` 取值、经 `WorkbenchContext.workspaces` 传给 `NewWindowDialog`；该 hook 是 DSH 全局 StandardProps 适配点，升级 DSH 要复验。分组折叠是弹窗局部 Set，默认全展开；搜索会展开匹配组，清空不清折叠选择；隐藏 id 不可作为默认值或提交。归档/空白过滤是为对齐侧边栏默认可见性额外加的，用户明确点名的是 subagent/side；若未来用户要求可选归档，应显式扩大范围而不是无意恢复。
+4. **验证和痕迹。** 18 文件 174/174、typecheck/strict/build/audit(0)/pack(32 files)/diff 检查通过。真实 DSH 中对 README（row 列内）和「整体设计」（column 底部）分别收起/恢复，确认只留标题栏、下方窗格保持原位、同列上方吸收释放高度、没有卸载或丢内容；选择器分组与组头点击折叠/恢复真实 UI 通过，最终过滤后组计数与侧边栏可见项对齐。未做逐帧动画量化、跨重启人工复验或 Windows/Linux/DSH Web。测试用操作已恢复，未创建/删除窗口，未改写持久 layout。
 
 ## 0.12.0 浏览器数据与填充
 
