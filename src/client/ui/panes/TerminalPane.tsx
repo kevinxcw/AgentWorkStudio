@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { FitAddon, Ghostty, Terminal } from 'ghostty-web'
 import ghosttyWasmUrl from '../../assets/ghostty-vt.wasm?url'
 import { AlertTriangle, LoaderCircle, RotateCcw } from 'lucide-react'
 import { baseName } from '../state/workbench'
-import { useWorkbench } from '../components/WorkbenchContext'
+import {
+  useWorkbench,
+  useWorkbenchState,
+  useWorkbenchTheme,
+} from '../components/WorkbenchContext'
 import { workbenchApi } from '../../api'
 import { terminalThemeFor } from './terminalTheme'
 
@@ -46,9 +50,10 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function TerminalPane({ appId, paneId }: { appId: string; paneId: string }) {
-  const { state, theme, dispatch } = useWorkbench()
-  const app = state.apps[appId]
+export const TerminalPane = memo(function TerminalPane({ appId, paneId }: { appId: string; paneId: string }) {
+  const { dispatch } = useWorkbench()
+  const app = useWorkbenchState((state) => state.apps[appId])
+  const theme = useWorkbenchTheme()
   const startDirectory = app?.kind === 'terminal' ? app.directory : undefined
   const hostRef = useRef<HTMLDivElement>(null)
   const scrollTrackRef = useRef<HTMLDivElement>(null)
@@ -431,4 +436,4 @@ export function TerminalPane({ appId, paneId }: { appId: string; paneId: string 
       </div>
     </div>
   )
-}
+})

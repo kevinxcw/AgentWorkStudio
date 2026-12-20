@@ -9,9 +9,23 @@ export function WorkbenchModeToggle({
   controller: WorkbenchController
   wide?: boolean
 }) {
-  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
-  const enabled = snapshot.state?.modeEnabled === true
-  const unavailable = snapshot.booting || snapshot.state === null
+  const status = useSyncExternalStore(
+    controller.subscribe,
+    () => {
+      const snapshot = controller.getSnapshot()
+      if (snapshot.booting) return 'booting'
+      if (!snapshot.state) return 'unavailable'
+      return snapshot.state.modeEnabled ? 'on' : 'off'
+    },
+    () => {
+      const snapshot = controller.getSnapshot()
+      if (snapshot.booting) return 'booting'
+      if (!snapshot.state) return 'unavailable'
+      return snapshot.state.modeEnabled ? 'on' : 'off'
+    },
+  )
+  const enabled = status === 'on'
+  const unavailable = status === 'booting' || status === 'unavailable'
   return (
     <button
       type="button"
@@ -30,7 +44,7 @@ export function WorkbenchModeToggle({
       onClick={() => controller.toggleMode()}
       data-testid="workbench-mode-toggle"
     >
-      {snapshot.booting ? (
+      {status === 'booting' ? (
         <LoaderCircle size={15} className="spin" aria-hidden="true" />
       ) : (
         <PanelsTopLeft size={15} strokeWidth={1.8} aria-hidden="true" />

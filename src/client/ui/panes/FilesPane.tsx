@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ChevronDown,
@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import type { FileEntry } from '../../../shared/types'
 import { formatHomePath, resolveUserPath } from '../../../shared/paths'
-import { useWorkbench } from '../components/WorkbenchContext'
+import { useWorkbench, useWorkbenchState } from '../components/WorkbenchContext'
 import { ContextMenu } from '../components/ContextMenu'
 import { errorMessage, workbenchApi } from '../../api'
 
@@ -62,14 +62,20 @@ function iconForFile(name: string) {
   return FileCode2
 }
 
-export function FilesPane({ paneId }: { paneId: string }) {
-  const { state, home, dispatch, controller } = useWorkbench()
-  const pane = state.panes[paneId]
-  const app = pane ? state.apps[pane.appId] : undefined
-  const root = (app?.kind === 'files' ? app.fileRoot : undefined) ?? state.workspaceRoot
+export const FilesPane = memo(function FilesPane({ paneId }: { paneId: string }) {
+  const { home, dispatch, controller } = useWorkbench()
+  const app = useWorkbenchState((state) => {
+    const pane = state.panes[paneId]
+    return pane ? state.apps[pane.appId] : undefined
+  })
+  const workspaceRoot = useWorkbenchState((state) => state.workspaceRoot)
+  const root = (app?.kind === 'files' ? app.fileRoot : undefined) ?? workspaceRoot
   const showHidden = app?.kind === 'files' && app.showHidden === true
-  const uiRef = useRef(state.paneUi[paneId])
-  uiRef.current = state.paneUi[paneId]
+  // Read the saved tree state when this mounted tree needs it; expanding or
+  // scrolling writes persistence without forcing the whole tree to rerender.
+  const paneUi = controller.getSnapshot().state?.paneUi[paneId]
+  const uiRef = useRef(paneUi)
+  uiRef.current = paneUi
   const [children, setChildren] = useState<Record<string, FileEntry[]>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const expandedRef = useRef(expanded)
@@ -459,4 +465,4 @@ export function FilesPane({ paneId }: { paneId: string }) {
       )}
     </div>
   )
-}
+})

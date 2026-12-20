@@ -133,17 +133,27 @@ export function paneDirectory(
   if (!paneId) return undefined
   const pane = state.panes[paneId]
   const app = pane ? state.apps[pane.appId] : undefined
+  return appDirectory(app, state.terminalCwds[paneId], state.workspaceRoot, sessions)
+}
+
+/** Directory context of one app, independent from the rest of the workbench state. */
+export function appDirectory(
+  app: AppInstance | undefined,
+  terminalCwd: string | undefined,
+  workspaceRoot: string,
+  sessions?: any,
+): string | undefined {
   if (!app) return undefined
   const absolute = (value: unknown): string | undefined =>
     typeof value === 'string' && value.startsWith('/') ? value : undefined
-  if (app.kind === 'files') return absolute(app.fileRoot) ?? absolute(state.workspaceRoot)
+  if (app.kind === 'files') return absolute(app.fileRoot) ?? absolute(workspaceRoot)
   if (app.kind === 'editor' || app.kind === 'image' || app.kind === 'document') {
     return absolute(app.directory)
       ?? (app.filePath ? absolute(parentDirectory(app.filePath)) : undefined)
-      ?? absolute(state.workspaceRoot)
+      ?? absolute(workspaceRoot)
   }
   if (app.kind === 'terminal') {
-    return absolute(state.terminalCwds[paneId]) ?? absolute(app.directory) ?? absolute(state.workspaceRoot)
+    return absolute(terminalCwd) ?? absolute(app.directory) ?? absolute(workspaceRoot)
   }
   if (app.kind === 'session') {
     const summary = sessions?.byId?.[app.sessionId ?? '']
@@ -151,7 +161,7 @@ export function paneDirectory(
   }
   if (app.kind === 'dsh-terminal') {
     const summary = sessions?.byId?.[app.sessionId ?? '']
-    return absolute(app.directory) ?? absolute(summary?.cwd) ?? absolute(state.workspaceRoot)
+    return absolute(app.directory) ?? absolute(summary?.cwd) ?? absolute(workspaceRoot)
   }
   return undefined
 }

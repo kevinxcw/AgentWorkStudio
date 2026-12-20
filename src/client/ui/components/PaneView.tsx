@@ -1,4 +1,13 @@
-import { useEffect, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type CSSProperties,
+  type KeyboardEvent,
+} from 'react'
 import {
   ChevronDown,
   ChevronUp,
@@ -19,9 +28,10 @@ import {
 } from 'lucide-react'
 import type { AppKind } from '../../../shared/types'
 import { formatHomePath } from '../../../shared/paths'
-import { isDocumentDirty, paneDirectory } from '../state/workbench'
-import { automaticPaneTitle } from '../state/windowPresentation'
-import { useWorkbench } from './WorkbenchContext'
+import { appDirectory, isDocumentDirty } from '../state/workbench'
+import { containsPane } from '../state/layout'
+import { automaticAppTitle } from '../state/windowPresentation'
+import { useWorkbench, useWorkbenchState, useWorkbenchUi } from './WorkbenchContext'
 import { ContextMenu } from './ContextMenu'
 import { FilesPane } from '../panes/FilesPane'
 import { EditorPane } from '../panes/EditorPane'
@@ -46,7 +56,9 @@ const KIND_ICON: Record<AppKind, LucideIcon> = {
   session: MessageSquareText,
   'dsh-page': PanelsTopLeft,
 }
-export function PaneView({
+const NO_STORE_HOOK = (_selector: (value: any) => any): any => undefined
+
+export const PaneView = memo(function PaneView({
   paneId,
   pageId,
   allowBlankTail = false,
@@ -56,45 +68,148 @@ export function PaneView({
   allowBlankTail?: boolean
 }) {
   const {
-    state,
     home,
     dispatch,
-    sessions,
+    useSessions,
     beginWindowDrag,
     requestClosePane,
     openNewWindowDialog,
     beginRenameWindow,
     finishRenameWindow,
-    renamingPaneId,
-    closingPaneIds,
   } = useWorkbench()
+  const { renamingPaneId } = useWorkbenchUi()
+  const frameRef = useRef<HTMLDivElement>(null)
+  const headerRef = useRef<HTMLElement>(null)
+  const headerMotionOriginRef = useRef<DOMRect | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
-  const page = state.pages.find((candidate) => candidate.id === pageId)
-  const pane = state.panes[paneId]
-  const app = pane ? state.apps[pane.appId] : undefined
+  const page = useWorkbenchState((state) => state.pages.find((candidate) => candidate.id === pageId))
+  const pane = useWorkbenchState((state) => state.panes[paneId])
+  const app = useWorkbenchState((state) => {
+    const candidate = state.panes[paneId]
+    return candidate ? state.apps[candidate.appId] : undefined
+  })
+  const collapsed = useWorkbenchState((state) => state.collapsedPaneIds.includes(paneId))
+  const expanded = useWorkbenchState((state) => !collapsed && state.expandedPaneId === paneId)
+  const hiddenByExpanded = useWorkbenchState((state) =>
+    state.expandedPaneId !== null
+    && state.expandedPaneId !== paneId
+    && page?.layout !== null
+    && page?.layout !== undefined
+    && containsPane(page.layout, state.expandedPaneId),
+  )
+  const focused = useWorkbenchState((state) => state.focusedPaneId === paneId)
+  const dirty = useWorkbenchState((state) => {
+    if (app?.kind !== 'editor' || !app.filePath) return false
+    const document = state.documents[app.filePath]
+    return document ? isDocumentDirty(document) : false
+  })
+  const workspaceRoot = useWorkbenchState((state) => state.workspaceRoot)
+  const terminalCwd = useWorkbenchState((state) => state.terminalCwds[paneId])
+  const sessionId = app?.kind === 'session' || app?.kind === 'dsh-terminal'
+    ? app.sessionId
+    : undefined
+  const readSessions = useSessions ?? NO_STORE_HOOK
+  const liveSession = readSessions((snapshot: any) => {
+    if (!sessionId) return ''
+    const summary = snapshot?.byId?.[sessionId]
+    const live = summary?.displayTitle ?? summary?.title
+    const cwd = snapshot?.byId?.[sessionId]?.cwd
+    return `${typeof live === 'string' ? live.trim() : ''}\u0000${
+      typeof cwd === 'string' && cwd.startsWith('/') ? cwd : ''
+    }`
+  })
+  const sessionDivider = liveSession.indexOf('\u0000')
+  const liveSessionTitle = liveSession.slice(0, sessionDivider)
+  const liveSessionCwd = liveSession.slice(sessionDivider + 1)
+  const liveSessions = sessionId
+    ? {
+        byId: {
+          [sessionId]: {
+            displayTitle: liveSessionTitle,
+            cwd: liveSessionCwd,
+          },
+        },
+      }
+    : undefined
+  const title = automaticAppTitle(app, liveSessions)
+
+  const rememberHeaderOrigin = () => {
+    headerMotionOriginRef.current = headerRef.current?.getBoundingClientRect() ?? null
+  }
+
+  // FLIP only the 34px title bar. The live transcript snaps to its final grid
+  // track without per-frame layout, while a title moving between rows glides
+  // from its previous position using one compositor-only transform.
+  useLayoutEffect(() => {
+    const origin = headerMotionOriginRef.current
+    headerMotionOriginRef.current = null
+    if (!origin) return
+    const header = headerRef.current
+    if (!header) return
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    const next = header.getBoundingClientRect()
+    const dx = origin.left - next.left
+    const dy = origin.top - next.top
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return
+    const animation = header.animate(
+      [
+        { transform: `translate(${dx}px, ${dy}px)` },
+        { transform: 'translate(0px, 0px)' },
+      ],
+      { duration: 180, easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)' },
+    )
+    animation.finished.catch(() => undefined)
+  }, [collapsed, expanded])
 
   useEffect(() => {
-    if (renamingPaneId !== paneId) return
-    setRenameDraft(automaticPaneTitle(state, paneId, sessions))
+    if (renamingPaneId !== paneId || !app) return
+    setRenameDraft(automaticAppTitle(app, liveSessions))
     // Only reset the draft when this window actually enters rename mode.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneId, renamingPaneId])
 
   if (!page || !pane || !app) return null
 
-  const collapsed = state.collapsedPaneIds.includes(paneId)
-  const expanded = !collapsed && state.expandedPaneId === paneId
-  const focused = state.focusedPaneId === paneId
-  const closing = closingPaneIds.has(paneId)
   const renaming = renamingPaneId === paneId
   const Icon = KIND_ICON[app.kind]
-  const doc = app.kind === 'editor' && app.filePath ? state.documents[app.filePath] : undefined
-  const title = automaticPaneTitle(state, paneId, sessions)
-  const directory = paneDirectory(state, paneId, sessions)
+  const directory = appDirectory(app, terminalCwd, workspaceRoot, liveSessions)
+  const slotStyle: CSSProperties | undefined = collapsed
+    ? {
+        flex: '0 0 36px',
+        height: 36,
+        minHeight: 36,
+        borderColor: 'color-mix(in srgb, var(--aws-border) 72%, var(--aws-border-soft))',
+        boxShadow: '0 1px 2px color-mix(in srgb, var(--aws-text) 3%, transparent)',
+      }
+    : expanded
+      ? { position: 'absolute', inset: 0, zIndex: 30, width: 'auto', height: 'auto' }
+      : undefined
+  const bodyStyle: CSSProperties | undefined =
+    collapsed || hiddenByExpanded
+      ? { contentVisibility: 'hidden', pointerEvents: collapsed ? 'none' : undefined }
+      : { animation: 'aws-pane-reveal 160ms cubic-bezier(0.2, 0.75, 0.25, 1)' }
 
   const commitRename = () => {
     finishRenameWindow(paneId, renameDraft)
+  }
+
+  const changeCollapsed = (next: boolean) => {
+    rememberHeaderOrigin()
+    if (next) {
+      const frame = frameRef.current
+      const active = document.activeElement
+      if (
+        frame
+        && active instanceof HTMLElement
+        && frame.querySelector('.pane-body')?.contains(active)
+      ) {
+        frame.querySelector<HTMLButtonElement>('[data-testid^="collapse-button-"]')?.focus({
+          preventScroll: true,
+        })
+      }
+    }
+    dispatch({ type: 'toggleCollapsed', paneId })
   }
 
   const onRenameKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -111,13 +226,14 @@ export function PaneView({
 
   return (
     <div
-      className={`pane-frame ${collapsed ? 'is-collapsed' : ''}`}
+      ref={frameRef}
+      className="pane-frame"
       data-pane-frame={paneId}
     >
+      {focused && <span className="pane-focus-ring" aria-hidden="true" />}
       <section
-      className={`pane-slot ${expanded ? 'is-expanded' : ''} ${collapsed ? 'is-collapsed' : ''} ${
-        focused ? 'is-focused' : ''
-      } ${closing ? 'is-closing' : ''}`}
+      className="pane-slot"
+      style={slotStyle}
       data-testid={`pane-${app.kind}`}
       data-pane-id={paneId}
       data-app-kind={app.kind}
@@ -127,10 +243,14 @@ export function PaneView({
       data-snap-pane-id={paneId}
       aria-label={`${title} 窗口${collapsed ? '，已收起' : ''}`}
       onPointerDownCapture={() => {
-        if (!closing) dispatch({ type: 'focusPane', paneId })
+        dispatch({ type: 'focusPane', paneId })
       }}
     >
-      <header className="pane-header">
+      <header
+        ref={headerRef}
+        className="pane-header"
+        style={collapsed ? { borderBottomColor: 'transparent' } : undefined}
+      >
         <div
           className={`pane-drag-handle ${renaming ? 'is-renaming' : ''}`}
           title={
@@ -142,11 +262,12 @@ export function PaneView({
           }
           data-testid={`pane-drag-${paneId}`}
           onPointerDown={(event) => {
-            if (renaming || closing) return
+            if (renaming) return
+            rememberHeaderOrigin()
             beginWindowDrag(paneId, event)
           }}
           onContextMenu={(event) => {
-            if (renaming || closing) return
+            if (renaming) return
             event.preventDefault()
             event.stopPropagation()
             setMenu({ x: event.clientX, y: event.clientY })
@@ -186,7 +307,7 @@ export function PaneView({
                   </span>
                 )}
               </span>
-              {app.kind === 'editor' && doc && isDocumentDirty(doc) && (
+              {dirty && (
                 <span className="pane-dirty-dot" title="有未保存的修改" aria-label="有未保存的修改" />
               )}
             </>
@@ -211,7 +332,7 @@ export function PaneView({
             title={collapsed ? '展开窗口' : '收起窗口（只保留标题栏）'}
             aria-expanded={!collapsed}
             data-testid={`collapse-button-${paneId}`}
-            onClick={() => dispatch({ type: 'toggleCollapsed', paneId })}
+            onClick={() => changeCollapsed(!collapsed)}
           >
             {collapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
           </button>
@@ -222,7 +343,10 @@ export function PaneView({
               aria-label={expanded ? '退出全屏' : '全屏显示窗口'}
               title={expanded ? '退出全屏（Esc）' : '全屏显示窗口'}
               data-testid={`expand-button-${paneId}`}
-              onClick={() => dispatch({ type: 'toggleExpand', paneId })}
+              onClick={() => {
+                rememberHeaderOrigin()
+                dispatch({ type: 'toggleExpand', paneId })
+              }}
             >
               {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
             </button>
@@ -242,8 +366,9 @@ export function PaneView({
 
       <div
         className="pane-body"
-        inert={collapsed || closing}
-        aria-hidden={collapsed || closing || undefined}
+        style={bodyStyle}
+        inert={collapsed}
+        aria-hidden={collapsed || undefined}
       >
         {app.kind === 'files' && <FilesPane paneId={paneId} />}
         {app.kind === 'editor' && <EditorPane paneId={paneId} appId={app.id} />}
@@ -283,12 +408,15 @@ export function PaneView({
               : [{
                   id: 'expand',
                   label: expanded ? '退出全屏' : '全屏显示窗口',
-                  onSelect: () => dispatch({ type: 'toggleExpand', paneId }),
+                  onSelect: () => {
+                    rememberHeaderOrigin()
+                    dispatch({ type: 'toggleExpand', paneId })
+                  },
                 }]),
             {
               id: 'collapse',
               label: collapsed ? '展开窗口' : '收起窗口',
-              onSelect: () => dispatch({ type: 'toggleCollapsed', paneId }),
+              onSelect: () => changeCollapsed(!collapsed),
             },
             {
               id: 'new-workspace',
@@ -315,4 +443,4 @@ export function PaneView({
       )}
     </div>
   )
-}
+})

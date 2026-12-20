@@ -66,6 +66,28 @@ export function sessionChoiceTitle(
   return typeof title === 'string' && title.trim() ? title.trim() : id
 }
 
+/**
+ * Stable primitive projection of only the Session fields the picker shows.
+ * Streaming updates mutate token counts/usage continuously; those snapshots
+ * must not rerender an open dialog unless a visible choice actually changed.
+ */
+export function pickerSessionSignature(list: PickerSessionList | undefined): string {
+  const ids = Array.isArray(list?.ids) ? [...list.ids].sort() : []
+  const summaries = list?.byId ?? {}
+  let signature = ''
+  for (const id of ids) {
+    const summary = summaries[id]
+    signature += `${id}\u001f${JSON.stringify([
+      summary?.displayTitle,
+      summary?.title,
+      summary?.origin,
+      summary?.cwd,
+      summary?.blank,
+    ])}\u001e`
+  }
+  return signature
+}
+
 function workspaceChoiceTitle(workspace: PickerWorkspace): string {
   const title = workspace.title?.trim()
   if (title) return title

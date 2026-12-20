@@ -20,7 +20,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import type { BlankTailTarget, SnapZone, WorkPage } from '../../shared/types'
+import type { BlankTailTarget, SnapZone, WorkPage, WorkbenchState } from '../../shared/types'
 import { SESSION_SLOT } from '../constants'
 import type { WorkbenchController } from '../workbenchController'
 import { workbenchApi } from '../api'
@@ -33,7 +33,12 @@ import {
 } from './state/layout'
 import { isDocumentDirty, paneDirectory } from './state/workbench'
 import { automaticPaneTitle } from './state/windowPresentation'
-import { WorkbenchContext, type WorkbenchContextValue } from './components/WorkbenchContext'
+import {
+  WorkbenchContext,
+  WorkbenchUiContext,
+  type WorkbenchContextValue,
+  type WorkbenchUiContextValue,
+} from './components/WorkbenchContext'
 import { PageSurface } from './components/PageSurface'
 import { ContextMenu } from './components/ContextMenu'
 import { NewWindowDialog } from './components/NewWindowDialog'
@@ -89,7 +94,7 @@ function workspaceLabel(page: WorkPage): string {
  * rectangle; its center splits the area into four directional zones.
  */
 function probeDropTarget(
-  state: WorkbenchContextValue['state'],
+  state: WorkbenchState,
   clientX: number,
   clientY: number,
   draggedPaneId: string,
@@ -192,7 +197,7 @@ function visibleBlankTailForPane(root: HTMLElement, paneId: string): BlankTailTa
   return null
 }
 
-function terminalPaneIdsInPage(state: WorkbenchContextValue['state'], pageId: string): string[] {
+function terminalPaneIdsInPage(state: WorkbenchState, pageId: string): string[] {
   const page = state.pages.find((candidate) => candidate.id === pageId)
   if (!page) return []
   return collectPaneIds(page.layout).filter((paneId) => {
@@ -201,7 +206,7 @@ function terminalPaneIdsInPage(state: WorkbenchContextValue['state'], pageId: st
   })
 }
 
-function dirtyDocumentNamesInPage(state: WorkbenchContextValue['state'], pageId: string): string[] {
+function dirtyDocumentNamesInPage(state: WorkbenchState, pageId: string): string[] {
   const page = state.pages.find((candidate) => candidate.id === pageId)
   if (!page) return []
   const names = new Set<string>()
@@ -229,26 +234,17 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const [pageRenameDraft, setPageRenameDraft] = useState('')
   const pageRenameCancelRef = useRef(false)
   const [renamingPaneId, setRenamingPaneId] = useState<string | null>(null)
-  const [closingPaneIds, setClosingPaneIds] = useState<ReadonlySet<string>>(new Set())
-  const closingRef = useRef<Set<string>>(new Set())
-  const closeTimersRef = useRef<number[]>([])
-  const layoutOriginsRef = useRef(new Map<string, ViewportRect>())
-  const useSessions = dsh?.useSessions
-  const useWorkspaces = dsh?.useWorkspaces
-  const useTheme = dsh?.useTheme
-  const sessions = typeof useSessions === 'function' ? useSessions((value: any) => value) : undefined
-  const workspaces = typeof useWorkspaces === 'function'
-    ? useWorkspaces((value: any) => value)
-    : undefined
-  const theme = typeof useTheme === 'function' ? useTheme((value: any) => value) : undefined
+  const renderSlot = dsh?.renderSlot
+  const SessionProvider = dsh?.SessionProvider
+  const useSessions = typeof dsh?.useSessions === 'function' ? dsh.useSessions : undefined
+  const useWorkspaces = typeof dsh?.useWorkspaces === 'function' ? dsh.useWorkspaces : undefined
+  const useTheme = typeof dsh?.useTheme === 'function' ? dsh.useTheme : undefined
   const state = snapshot.state
   const home = snapshot.home ?? '/'
 
   useEffect(
     () => () => {
       document.body.classList.remove('is-moving-window')
-      for (const timer of closeTimersRef.current) window.clearTimeout(timer)
-      closeTimersRef.current = []
     },
     [],
   )
@@ -283,6 +279,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       let dragState: WorkspaceDragState | null = null
       let hoverTimer: number | undefined
       let pendingPageId: string | null = null
+      let publishFrame = 0
 
       const clearHoverTimer = () => {
         if (hoverTimer !== undefined) {
@@ -291,10 +288,17 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
         }
       }
 
+      const cancelPublishFrame = () => {
+        if (!publishFrame) return
+        cancelAnimationFrame(publishFrame)
+        publishFrame = 0
+      }
+
       const cleanup = () => {
         if (stopped) return
         stopped = true
         clearHoverTimer()
+        cancelPublishFrame()
         pendingPageId = null
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', up)
@@ -345,6 +349,14 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
         if (dragState) setDrag({ ...dragState })
       }
 
+      const schedulePublish = () => {
+        if (stopped || publishFrame) return
+        publishFrame = requestAnimationFrame(() => {
+          publishFrame = 0
+          if (!stopped) publishAt(lastX, lastY)
+        })
+      }
+
       const move = (moveEvent: PointerEvent) => {
         if (stopped || moveEvent.pointerId !== pointerId) return
         lastX = moveEvent.clientX
@@ -356,16 +368,19 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
           dragState = { paneId, x: lastX, y: lastY, drop: null, pendingPageId: null }
         }
         moveEvent.preventDefault()
-        publishAt(lastX, lastY)
+        schedulePublish()
       }
 
       const up = (upEvent: PointerEvent) => {
         if (upEvent.pointerId !== pointerId) return
+        if (started && publishFrame) {
+          cancelPublishFrame()
+          publishAt(lastX, lastY)
+        }
         const target = dragState?.drop ?? null
         const wasStarted = started
         cleanup()
         if (wasStarted && target) {
-          layoutOriginsRef.current.set(paneId, target.preview)
           if (target.blankTail) {
             controller.dispatch({
               type: 'movePaneToBlankTail',
@@ -382,7 +397,6 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
               zone: target.zone,
             })
           }
-          window.setTimeout(() => layoutOriginsRef.current.delete(paneId), 400)
         } else if (!wasStarted) {
           const live = controller.getSnapshot().state
           if (live?.collapsedPaneIds.includes(paneId)) {
@@ -438,6 +452,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       // is used as the visible placement target. A right-clicked window and a
       // real focused window supply their own directory context.
       const contextPaneId = validExplicit ?? validFocus
+      const sessions = controller.getSessionsSnapshot()
       const blankTail = explicitBlankTail
         ?? (contextPaneId && rootRef.current
           ? visibleBlankTailForPane(rootRef.current, contextPaneId)
@@ -449,7 +464,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       setPageMenu(null)
       setNewWindow({ pageId: active.id, anchorPaneId, defaultDirectory, blankTail })
     },
-    [controller, sessions],
+    [controller],
   )
 
   const requestClosePane = useCallback(
@@ -457,23 +472,15 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       const live = controller.getSnapshot().state
       const pane = live?.panes[paneId]
       const app = pane && live ? live.apps[pane.appId] : undefined
-      if (!live || !app || closingRef.current.has(paneId)) return
+      if (!live || !app) return
       if (app.kind === 'editor' && app.filePath) {
         const doc = live.documents[app.filePath]
         if (doc && isDocumentDirty(doc)) {
           if (!window.confirm(`“${doc.name}”有未保存的修改，关闭窗口会丢弃它。确定关闭吗？`)) return
         }
       }
-      closingRef.current.add(paneId)
-      setClosingPaneIds(new Set(closingRef.current))
       if (app.kind === 'terminal') void workbenchApi.ptyKill(paneId).catch(() => undefined)
-      const timer = window.setTimeout(() => {
-        closingRef.current.delete(paneId)
-        setClosingPaneIds(new Set(closingRef.current))
-        closeTimersRef.current = closeTimersRef.current.filter((candidate) => candidate !== timer)
-        controller.dispatch({ type: 'closePane', paneId })
-      }, 150)
-      closeTimersRef.current.push(timer)
+      controller.dispatch({ type: 'closePane', paneId })
     },
     [controller],
   )
@@ -490,54 +497,50 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     [controller],
   )
 
-  const takeLayoutOrigin = useCallback((paneId: string) => {
-    const origin = layoutOriginsRef.current.get(paneId)
-    if (origin) layoutOriginsRef.current.delete(paneId)
-    return origin
-  }, [])
+  const renderSession = useMemo(
+    () =>
+      typeof renderSlot === 'function'
+        ? (owner?: Record<string, unknown>) => renderSlot(SESSION_SLOT, owner ?? {})
+        : undefined,
+    [renderSlot],
+  )
 
   const contextValue = useMemo<WorkbenchContextValue | null>(() => {
-    if (!state) return null
-    const renderSlot = dsh?.renderSlot
+    if (!snapshot.state) return null
     return {
-      state,
       home,
       dispatch: controller.dispatch,
       controller,
-      sessions,
-      workspaces,
-      theme,
-      SessionProvider: dsh?.SessionProvider,
+      useSessions,
+      useWorkspaces,
+      useTheme,
+      SessionProvider,
       beginWindowDrag,
       requestClosePane,
       openNewWindowDialog,
       beginRenameWindow,
       finishRenameWindow,
-      renamingPaneId,
-      closingPaneIds,
-      takeLayoutOrigin,
-      renderSession:
-        typeof renderSlot === 'function'
-          ? (owner?: Record<string, unknown>) => renderSlot(SESSION_SLOT, owner ?? {})
-          : undefined,
+      renderSession,
     }
   }, [
     beginRenameWindow,
     beginWindowDrag,
-    closingPaneIds,
     controller,
-    dsh,
     finishRenameWindow,
     home,
     openNewWindowDialog,
-    renamingPaneId,
     requestClosePane,
-    sessions,
-    state,
-    takeLayoutOrigin,
-    theme,
-    workspaces,
+    renderSession,
+    SessionProvider,
+    useSessions,
+    useTheme,
+    useWorkspaces,
   ])
+
+  const uiContextValue = useMemo<WorkbenchUiContextValue>(
+    () => ({ renamingPaneId }),
+    [renamingPaneId],
+  )
 
   if (snapshot.booting) {
     return (
@@ -622,6 +625,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
 
   return (
     <WorkbenchContext.Provider value={contextValue}>
+      <WorkbenchUiContext.Provider value={uiContextValue}>
       <div
         ref={rootRef}
         className="aws-root"
@@ -783,7 +787,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
             <div className="aws-drag-ghost" data-testid="window-drag-ghost" style={ghostStyle}>
               <GripVertical size={13} aria-hidden="true" />
               <span className="aws-drag-ghost-title">
-                {automaticPaneTitle(state, drag.paneId, sessions)}
+                {automaticPaneTitle(state, drag.paneId, controller.getSessionsSnapshot())}
               </span>
               {!drag.drop && (
                 <span className="aws-drag-ghost-hint">
@@ -842,6 +846,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
           />
         )}
       </div>
+      </WorkbenchUiContext.Provider>
     </WorkbenchContext.Provider>
   )
 }

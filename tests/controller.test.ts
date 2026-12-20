@@ -214,4 +214,39 @@ describe('WorkbenchController', () => {
     expect(Object.values(next.panes).some((pane) => next.apps[pane.appId].kind === 'dsh-page')).toBe(true)
     booted.controller.dispose()
   })
+
+  it('notifies waiting Session windows when a reference is acquired or released', async () => {
+    const booted = await bootedController(null, true)
+    let notifications = 0
+    const unsubscribe = booted.controller.subscribeSessionReference(() => {
+      notifications++
+    })
+    booted.controller.openSessionFromMain('session-a')
+    const state = booted.controller.getSnapshot().state!
+    const app = Object.values(state.apps).find((candidate) => candidate.kind === 'session')!
+    const pane = Object.values(state.panes).find((candidate) => candidate.appId === app.id)!
+    expect(booted.controller.getSessionReference(app.id)).toBeDefined()
+    expect(notifications).toBe(1)
+    booted.controller.dispatch({ type: 'closePane', paneId: pane.id })
+    expect(booted.controller.getSessionReference(app.id)).toBeUndefined()
+    expect(notifications).toBe(2)
+    unsubscribe()
+    booted.controller.dispose()
+  })
+
+  it('skips persistence for runtime-only focus and collapse changes', async () => {
+    const booted = await bootedController(null, true)
+    await new Promise((resolve) => setTimeout(resolve, 560))
+    const save = vi.mocked(workbenchApi.saveState)
+    save.mockClear()
+    const state = booted.controller.getSnapshot().state!
+    const panes = Object.values(state.panes)
+    booted.controller.dispatch({ type: 'focusPane', paneId: panes[1].id })
+    booted.controller.dispatch({ type: 'toggleCollapsed', paneId: panes[1].id })
+    await new Promise((resolve) => setTimeout(resolve, 560))
+    expect(save).not.toHaveBeenCalled()
+    booted.controller.dispatch({ type: 'renamePage', pageId: state.pages[0].id, name: '重命名工作区' })
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 1000 })
+    booted.controller.dispose()
+  })
 })

@@ -83,6 +83,8 @@
 
 .aws-root .spin {
   animation: aws-spin 1s linear infinite;
+  transform-origin: center;
+  will-change: transform;
 }
 
 @keyframes aws-spin {
@@ -602,6 +604,15 @@
   z-index: 1;
 }
 
+/*
+ * Inactive workspaces and rolled-up bodies keep their complete live DOM (so
+ * streaming, drafts, terminals and browser guests stay mounted), but their
+ * contents are excluded from style/layout/paint work until shown again.
+ */
+.aws-root .page-surface:not(.is-active) {
+  content-visibility: hidden;
+}
+
 .aws-root .page-layout-root {
   display: flex;
   flex: 1;
@@ -693,35 +704,10 @@
   border-radius: var(--dsw-radius-lg, 10px);
   background: var(--aws-bg);
   box-shadow: 0 1px 2px color-mix(in srgb, var(--aws-text) 4%, transparent);
-  transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.aws-root .pane-slot.is-focused {
-  border-color: color-mix(in srgb, var(--aws-accent) 42%, var(--aws-border));
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--aws-accent) 15%, transparent),
-    0 2px 7px color-mix(in srgb, var(--aws-text) 6%, transparent);
-}
-
-.aws-root .pane-slot.is-expanded.is-focused {
-  border-color: color-mix(in srgb, var(--aws-accent) 52%, var(--aws-border));
-}
-
-.aws-root .pane-slot.is-closing {
-  pointer-events: none;
-  animation: aws-pane-close 150ms ease-in forwards;
-}
-
-@keyframes aws-pane-close {
-  to {
-    opacity: 0;
-    transform: scale(0.985);
-  }
 }
 
 .aws-root .pane-frame {
+  position: relative;
   display: flex;
   flex: 1 1 0;
   align-self: stretch;
@@ -732,37 +718,48 @@
   min-height: 0;
 }
 
+/*
+ * Focus chrome is a tiny sibling overlay, never a class mutation on the
+ * pane-slot ancestor of a live transcript. Changing classes on that ancestor
+ * made Blink invalidate style for ten-thousand-node embedded DSH views.
+ */
+.aws-root .pane-focus-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 31;
+  border: 1px solid color-mix(in srgb, var(--aws-accent) 46%, var(--aws-border));
+  border-radius: var(--dsw-radius-lg, 10px);
+  pointer-events: none;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--aws-accent) 15%, transparent),
+    0 2px 7px color-mix(in srgb, var(--aws-text) 6%, transparent);
+  animation: aws-focus-in 140ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+@keyframes aws-focus-in {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+
+@keyframes aws-pane-reveal {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+@keyframes aws-tail-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .aws-root .pane-frame > .pane-slot {
   flex: 1 1 auto;
   height: auto;
-}
-
-.aws-root .pane-frame.is-collapsed > .pane-slot {
-  flex: 0 0 36px;
-  height: 36px;
-  min-height: 36px;
-}
-
-.aws-root .pane-slot.is-expanded {
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  width: auto;
-  height: auto;
-  border-radius: var(--dsw-radius-lg, 10px);
-}
-
-.aws-root .pane-slot.is-collapsed {
-  border-color: color-mix(in srgb, var(--aws-border) 72%, var(--aws-border-soft));
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--aws-text) 3%, transparent);
-}
-
-.aws-root .pane-slot.is-collapsed .pane-header {
-  border-bottom-color: transparent;
-}
-
-.aws-root .pane-slot.is-collapsed .pane-body {
-  pointer-events: none;
 }
 
 .aws-root .pane-blank-tail {
@@ -774,15 +771,14 @@
   min-height: 0;
   overflow: hidden;
   border-radius: var(--dsw-radius-lg, 10px);
+  container-type: size;
   user-select: none;
   pointer-events: auto;
-}
-
-.aws-root .pane-blank-tail.is-roomy {
   cursor: pointer;
+  animation: aws-tail-in 180ms cubic-bezier(0.2, 0.75, 0.25, 1);
 }
 
-.aws-root .pane-blank-tail.is-roomy:hover {
+.aws-root .pane-blank-tail:hover {
   background: color-mix(in srgb, var(--aws-text-soft) 3%, transparent);
 }
 
@@ -808,6 +804,13 @@
     color 140ms ease;
 }
 
+/* A zero/short tail must not expose a keyboard stop or visible creation CTA. */
+@container (max-height: 47.99px) {
+  .aws-root .pane-blank-tail .pane-blank-tail-action {
+    display: none;
+  }
+}
+
 .aws-root .pane-blank-tail-action span {
   min-width: 0;
   overflow: hidden;
@@ -823,35 +826,11 @@
   opacity: 1;
 }
 
-/* A rolled-up pane keeps its DOM mounted and clipped under the title bar. */
-.aws-root .pane-slot.is-collapsed .pane-body > * {
-  opacity: 0;
-}
-
 /*
- * The rolling animation is opt-in for one short commit. Width/height ratios
- * and title bar positions never change, so a window folds vertically in
- * place: title bars stay put, lower content is clipped away, and siblings
- * absorb the freed height. The class is removed after the transition.
+ * Structural changes (roll-up, fullscreen, docking) commit their final grid
+ * geometry in one frame. Animating grid rows or FLIP-scaling a live DSH
+ * transcript would relayout/rasterize thousands of nodes on every frame.
  */
-.aws-root .page-surface.is-collapse-animating .split-node {
-  transition:
-    grid-template-rows 200ms cubic-bezier(0.22, 0.8, 0.28, 1),
-    grid-template-columns 200ms cubic-bezier(0.22, 0.8, 0.28, 1);
-}
-
-.aws-root .page-surface.is-collapse-animating .pane-frame > .pane-slot {
-  transition:
-    flex-grow 200ms cubic-bezier(0.22, 0.8, 0.28, 1),
-    flex-basis 200ms cubic-bezier(0.22, 0.8, 0.28, 1),
-    height 200ms cubic-bezier(0.22, 0.8, 0.28, 1),
-    border-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.aws-root .page-surface.is-collapse-animating .pane-body > * {
-  transition: opacity 150ms ease;
-}
 
 .aws-root .pane-header {
   display: flex;
@@ -2084,8 +2063,7 @@
   display: flex;
   justify-content: center;
   padding: 12px;
-  background: color-mix(in srgb, var(--aws-bg) 84%, transparent);
-  backdrop-filter: blur(3px);
+  background: color-mix(in srgb, var(--aws-bg) 94%, transparent);
 }
 
 .aws-root .browser-data-dialog {
@@ -3024,7 +3002,6 @@
   justify-content: center;
   padding: 24px;
   background: color-mix(in srgb, #000 29%, transparent);
-  backdrop-filter: blur(2px);
   animation: aws-layer-in 140ms ease-out;
 }
 
@@ -3851,8 +3828,7 @@ body.is-moving-window * {
 @media (prefers-reduced-motion: reduce) {
   .aws-root .aws-context-menu,
   .aws-root .aws-dialog,
-  .aws-root .aws-dialog-layer,
-  .aws-root .pane-slot.is-closing {
+  .aws-root .aws-dialog-layer {
     animation: none;
   }
 
@@ -3864,11 +3840,15 @@ body.is-moving-window * {
     animation: none;
   }
 
-  .aws-root .page-surface.is-collapse-animating .split-node,
-  .aws-root .page-surface.is-collapse-animating .pane-frame > .pane-slot,
-  .aws-root .page-surface.is-collapse-animating .pane-body > * {
-    transition: none;
+  .aws-root .pane-focus-ring,
+  .aws-root .pane-blank-tail {
+    animation: none;
   }
+
+  .aws-root .pane-body {
+    animation: none !important;
+  }
+
 }
 
 @media (max-width: 760px) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   BookOpen,
@@ -13,7 +13,7 @@ import { CodeEditor } from './CodeEditor'
 import { MarkdownView } from '../components/MarkdownView'
 import { DefaultAppButton } from '../components/DefaultAppButton'
 import { EditorSettingsButton } from '../components/EditorSettingsButton'
-import { useWorkbench } from '../components/WorkbenchContext'
+import { useWorkbench, useWorkbenchState } from '../components/WorkbenchContext'
 import { isDocumentDirty } from '../state/workbench'
 import { errorMessage, workbenchApi } from '../../api'
 import {
@@ -74,11 +74,16 @@ const MARKDOWN_MODES: Array<{
   },
 ]
 
-export function EditorPane({ appId, paneId }: { appId: string; paneId: string }) {
-  const { state, home, dispatch } = useWorkbench()
-  const app = state.apps[appId]
+export const EditorPane = memo(function EditorPane({ appId, paneId }: { appId: string; paneId: string }) {
+  const { home, dispatch, controller } = useWorkbench()
+  const app = useWorkbenchState((state) => state.apps[appId])
   const path = app?.kind === 'editor' ? app.filePath : undefined
-  const document = path ? state.documents[path] : undefined
+  const document = useWorkbenchState((state) => (path ? state.documents[path] : undefined))
+  const editorSettings = useWorkbenchState((state) => state.editorSettings)
+  const workspaceRoot = useWorkbenchState((state) => state.workspaceRoot)
+  // View persistence is write-only while mounted: selection/scroll writes
+  // must never rerender the editor shell and its CodeMirror host.
+  const paneUi = controller.getSnapshot().state?.paneUi[paneId]
   const markdown = path ? isMarkdownPath(path) : false
   const mode: MarkdownViewMode = markdown
     ? (app?.kind === 'editor' ? app.markdownViewMode ?? 'edit' : 'edit')
@@ -90,7 +95,6 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
   const [headingReveal, setHeadingReveal] = useState<{ fragment: string; nonce: number } | null>(null)
   const savingRef = useRef(false)
   const readScrollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const paneUi = state.paneUi[paneId]
   const docPath = document?.path
   const uiMatchesDocument = docPath !== undefined && paneUi?.editorPath === docPath
   const restoredView = uiMatchesDocument
@@ -309,10 +313,10 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
   return (
     <div
       className={`editor-shell ${markdown ? 'editor-markdown-shell' : ''} ${
-        state.editorSettings.lineNumbers ? '' : 'editor-hide-gutters'
+        editorSettings.lineNumbers ? '' : 'editor-hide-gutters'
       }`}
       data-testid="editor-shell"
-      style={editorTypographyStyle(state.editorSettings)}
+      style={editorTypographyStyle(editorSettings)}
     >
       <div className="editor-toolbar">
         <div className="editor-file-meta">
@@ -387,14 +391,14 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
             path={document.path}
             value={document.content}
             mode={mode}
-            settings={state.editorSettings}
+            settings={editorSettings}
             home={home}
             onChange={(content) => dispatch({ type: 'docChange', path: document.path, content })}
             onSave={() => void save()}
             onOpenPath={openLinkedPath}
             onOpenFragment={openFragment}
             onLinkError={setLinkError}
-            workspaceRoot={state.workspaceRoot}
+            workspaceRoot={workspaceRoot}
             revealRequest={headingReveal}
             initialView={restoredView}
             onSelectionChange={rememberSelection}
@@ -406,7 +410,7 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
             content={document.content}
             documentPath={document.path}
             home={home}
-            workspaceRoot={state.workspaceRoot}
+            workspaceRoot={workspaceRoot}
             onOpenPath={openLinkedPath}
             onOpenFragment={openFragment}
             onLinkError={setLinkError}
@@ -418,4 +422,4 @@ export function EditorPane({ appId, paneId }: { appId: string; paneId: string })
       </div>
     </div>
   )
-}
+})

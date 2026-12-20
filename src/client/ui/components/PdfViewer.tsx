@@ -222,10 +222,11 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
  * - after the gesture pauses, a single render scale change rasterizes visible
  *   pages into double buffers and swaps only after each render succeeds.
  */
-export function PdfViewer({ base64, paneId }: { base64: string; paneId: string }) {
-  const { state, dispatch } = useWorkbench()
-  const uiRef = useRef(state.paneUi[paneId])
-  uiRef.current = state.paneUi[paneId]
+export const PdfViewer = memo(function PdfViewer({ base64, paneId }: { base64: string; paneId: string }) {
+  const { dispatch, controller } = useWorkbench()
+  const paneUi = controller.getSnapshot().state?.paneUi[paneId]
+  const uiRef = useRef(paneUi)
+  uiRef.current = paneUi
   const stageRef = useRef<HTMLDivElement>(null)
   const pagesRef = useRef<HTMLDivElement>(null)
   const zoomLabelRef = useRef<HTMLSpanElement>(null)
@@ -710,4 +711,4 @@ export function PdfViewer({ base64, paneId }: { base64: string; paneId: string }
       </div>
     </div>
   )
-}
+})

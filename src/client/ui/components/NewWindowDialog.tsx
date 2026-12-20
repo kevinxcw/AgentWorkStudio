@@ -29,10 +29,11 @@ import { localFileKind } from '../../../shared/fileKinds'
 import { formatHomePath, parentDirectory, resolveUserPath } from '../../../shared/paths'
 import { browserAddressMessage, parseBrowserAddress } from '../../../shared/browserAddress'
 import { errorMessage, workbenchApi } from '../../api'
-import { useWorkbench } from './WorkbenchContext'
+import { useWorkbench, useWorkbenchState } from './WorkbenchContext'
 import { automaticPaneTitle } from '../state/windowPresentation'
 import {
   buildSessionChoiceGroups,
+  pickerSessionSignature,
   sessionChoiceTitle,
 } from '../state/sessionChoices'
 
@@ -109,6 +110,9 @@ export interface NewWindowDialogProps {
   onClose: () => void
 }
 
+const NO_STORE_HOOK = (_selector: (value: any) => any): any => undefined
+const selectPickerSessionSignature = (value: any): string => pickerSessionSignature(value)
+
 /**
  * Unified creation dialog. Its left side chooses the kind of window; the right
  * side contains that kind's initial settings and the four-way placement
@@ -121,7 +125,15 @@ export function NewWindowDialog({
   defaultDirectory,
   onClose,
 }: NewWindowDialogProps) {
-  const { state, home, dispatch, controller, sessions, workspaces } = useWorkbench()
+  const { home, dispatch, controller, useSessions, useWorkspaces } = useWorkbench()
+  const state = useWorkbenchState((current) => current)
+  const readSessions = useSessions ?? NO_STORE_HOOK
+  const readWorkspaces = useWorkspaces ?? NO_STORE_HOOK
+  // Return a primitive signature so high-frequency stream/usage snapshots
+  // cannot rerender the entire open dialog unless a visible choice changes.
+  const sessionSignature = readSessions(selectPickerSessionSignature)
+  const sessions = controller.getSessionsSnapshot()
+  const workspaces = readWorkspaces((value: any) => value)
   const page = state.pages.find((candidate) => candidate.id === pageId)
   const emptyWorkspace = page?.layout === null
   const fillingTail = !emptyWorkspace && blankTail !== null
@@ -130,7 +142,7 @@ export function NewWindowDialog({
   const pages = useMemo(() => controller.listNativePages(), [controller])
   const sessionGroups = useMemo(
     () => buildSessionChoiceGroups(sessions, workspaces),
-    [sessions, workspaces],
+    [sessionSignature, workspaces],
   )
   const availableSessionIds = useMemo(
     () => sessionGroups.flatMap((group) => group.sessions.map((session) => session.id)),

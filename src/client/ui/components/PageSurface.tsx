@@ -1,6 +1,6 @@
 import {
-  useEffect,
-  useLayoutEffect,
+  memo,
+  useMemo,
   useRef,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
@@ -15,133 +15,32 @@ import {
   fullyCollapsedHeight,
   splitGridTracks,
 } from '../state/layout'
-import { useWorkbench } from './WorkbenchContext'
+import { useWorkbench, useWorkbenchState } from './WorkbenchContext'
 import { PaneView } from './PaneView'
 import { BlankTail } from './BlankTail'
 
-const COLLAPSE_ANIMATION_MS = 230
-
-export function PageSurface({ pageId, active }: { pageId: string; active: boolean }) {
-  const { state, takeLayoutOrigin } = useWorkbench()
-  const page = state.pages.find((candidate) => candidate.id === pageId)
-  const surfaceRef = useRef<HTMLElement>(null)
-  const previousRects = useRef(new Map<string, DOMRect>())
-  const wasActive = useRef(false)
-  const collapsed = new Set(state.collapsedPaneIds)
-  const collapseSignature = page?.layout
-    ? collectPaneIds(page.layout).map((paneId) => (collapsed.has(paneId) ? '1' : '0')).join('')
-    : 'empty'
-  const previousCollapseSignature = useRef(collapseSignature)
-  const collapseMotionTimer = useRef<number | undefined>(undefined)
-
-  useLayoutEffect(() => {
-    if (previousCollapseSignature.current === collapseSignature) return
-    previousCollapseSignature.current = collapseSignature
-    const surface = surfaceRef.current
-    if (!surface) return
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-    // Enabled only while rolling a pane up/down. Normal divider dragging and
-    // window tiling therefore keep their immediate, direct manipulation feel.
-    surface.classList.add('is-collapse-animating')
-    if (collapseMotionTimer.current !== undefined) window.clearTimeout(collapseMotionTimer.current)
-    collapseMotionTimer.current = window.setTimeout(() => {
-      surface.classList.remove('is-collapse-animating')
-      collapseMotionTimer.current = undefined
-    }, COLLAPSE_ANIMATION_MS)
-  }, [collapseSignature])
-
-  useEffect(
-    () => () => {
-      if (collapseMotionTimer.current !== undefined) {
-        window.clearTimeout(collapseMotionTimer.current)
-        collapseMotionTimer.current = undefined
-      }
-      surfaceRef.current?.classList.remove('is-collapse-animating')
-    },
-    [],
+export const PageSurface = memo(function PageSurface({
+  pageId,
+  active,
+}: {
+  pageId: string
+  active: boolean
+}) {
+  const page = useWorkbenchState((state) => state.pages.find((candidate) => candidate.id === pageId))
+  const collapsedKey = useWorkbenchState((state) => {
+    if (!page?.layout) return ''
+    return collectPaneIds(page.layout)
+      .filter((paneId) => state.collapsedPaneIds.includes(paneId))
+      .join('\n')
+  })
+  const collapsed = useMemo(
+    () => new Set(collapsedKey ? collapsedKey.split('\n') : []),
+    [collapsedKey],
   )
-
-  useLayoutEffect(() => {
-    const surface = surfaceRef.current
-    if (!surface) return
-    const current = new Map<string, DOMRect>()
-    const elements = new Map<string, HTMLElement>()
-    for (const element of surface.querySelectorAll<HTMLElement>('.pane-slot[data-snap-pane-id]')) {
-      const paneId = element.dataset.snapPaneId
-      if (!paneId) continue
-      current.set(paneId, element.getBoundingClientRect())
-      elements.set(paneId, element)
-    }
-    const becameActive = active && !wasActive.current
-    wasActive.current = active
-    const resizing = document.body.classList.contains('is-resizing-split')
-    const rolling = surface.classList.contains('is-collapse-animating')
-    if (!active || becameActive || resizing || rolling || typeof Element.prototype.animate !== 'function') {
-      previousRects.current = current
-      return
-    }
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
-    if (!reduceMotion) {
-      for (const [paneId, element] of elements) {
-        const next = current.get(paneId)
-        if (!next || next.width < 1 || next.height < 1) continue
-        const preview = takeLayoutOrigin(paneId)
-        const previous = preview
-          ? {
-              left: preview.left,
-              top: preview.top,
-              width: preview.width,
-              height: preview.height,
-            }
-          : previousRects.current.get(paneId)
-        if (!previous) {
-          const animation = element.animate(
-            [
-              { opacity: 0.3, transform: 'scale(0.985)' },
-              { opacity: 1, transform: 'scale(1)' },
-            ],
-            { duration: 170, easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)' },
-          )
-          animation.finished.catch(() => undefined)
-          continue
-        }
-        if (previous.width < 1 || previous.height < 1) continue
-        const moved =
-          Math.abs(previous.left - next.left) > 0.5
-          || Math.abs(previous.top - next.top) > 0.5
-          || Math.abs(previous.width - next.width) > 0.5
-          || Math.abs(previous.height - next.height) > 0.5
-        if (!moved) continue
-        const dx = previous.left - next.left
-        const dy = previous.top - next.top
-        const sx = previous.width / next.width
-        const sy = previous.height / next.height
-        const oldZ = element.style.zIndex
-        element.style.zIndex = '32'
-        const animation = element.animate(
-          [
-            {
-              transformOrigin: 'top left',
-              transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
-            },
-            { transformOrigin: 'top left', transform: 'translate(0px, 0px) scale(1, 1)' },
-          ],
-          { duration: 190, easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)' },
-        )
-        animation.finished
-          .catch(() => undefined)
-          .finally(() => {
-            element.style.zIndex = oldZ
-          })
-      }
-    }
-    previousRects.current = current
-  }, [active, pageId, state.expandedPaneId, page?.layout, takeLayoutOrigin])
 
   if (!page) return null
   return (
     <section
-      ref={surfaceRef}
       className={`page-surface ${active ? 'is-active' : ''}`}
       data-testid={`page-${page.name}`}
       data-page-id={page.id}
@@ -158,7 +57,7 @@ export function PageSurface({ pageId, active }: { pageId: string; active: boolea
       )}
     </section>
   )
-}
+})
 
 /**
  * A freshly created workspace starts as a real empty canvas. A sidebar click
@@ -236,23 +135,28 @@ function SplitView({
     const handle = event.currentTarget
     handle.setPointerCapture(event.pointerId)
     document.body.classList.add('is-resizing-split')
+    let pendingRatio: number | null = null
+    let frame = 0
+
+    const flush = () => {
+      if (frame) {
+        cancelAnimationFrame(frame)
+        frame = 0
+      }
+      if (pendingRatio === null) return
+      const ratio = pendingRatio
+      pendingRatio = null
+      dispatch({ type: 'setRatio', splitId: node.id, ratio })
+    }
 
     const move = (moveEvent: PointerEvent) => {
-      if (row) {
-        dispatch({
-          type: 'setRatio',
-          splitId: node.id,
-          ratio: (moveEvent.clientX - rect.left) / Math.max(1, rect.width),
-        })
-      } else {
-        dispatch({
-          type: 'setRatio',
-          splitId: node.id,
-          ratio: (moveEvent.clientY - rect.top) / Math.max(1, rect.height),
-        })
-      }
+      pendingRatio = row
+        ? (moveEvent.clientX - rect.left) / Math.max(1, rect.width)
+        : (moveEvent.clientY - rect.top) / Math.max(1, rect.height)
+      if (!frame) frame = requestAnimationFrame(flush)
     }
     const cleanup = () => {
+      flush()
       document.body.classList.remove('is-resizing-split')
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', cleanup)

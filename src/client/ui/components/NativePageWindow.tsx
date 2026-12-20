@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { Component, memo, type ErrorInfo, type ReactNode } from 'react'
 import { PanelsTopLeft, TriangleAlert } from 'lucide-react'
 import type { AppInstance } from '../../../shared/types'
 import { useWorkbench } from './WorkbenchContext'
@@ -39,7 +39,7 @@ class NativeViewBoundary extends Component<
  * at its real `main` slot. This keeps its plugin-manager store, locale,
  * commands, child slots and session-free behavior intact.
  */
-export function NativePageWindow({ app }: { app: AppInstance }) {
+export const NativePageWindow = memo(function NativePageWindow({ app }: { app: AppInstance }) {
   const { controller } = useWorkbench()
   const capture = controller.getNativeCapture(app.panelId)
   if (!capture) {
@@ -63,4 +63,4 @@ export function NativePageWindow({ app }: { app: AppInstance }) {
       </div>
     </NativeViewBoundary>
   )
-}
+})

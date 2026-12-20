@@ -1,3 +1,4 @@
+import { memo, useSyncExternalStore } from 'react'
 import { LoaderCircle, TriangleAlert } from 'lucide-react'
 import type { AppInstance } from '../../../shared/types'
 import { useWorkbench } from './WorkbenchContext'
@@ -7,9 +8,22 @@ import { useWorkbench } from './WorkbenchContext'
  * composer, streaming state, approvals and tools all come from DSH's public
  * `conversation.content` factory, the same way its own sidebar chat tab does.
  */
-export function SessionWindow({ app }: { app: AppInstance }) {
+function sameSessionWindow(left: { app: AppInstance }, right: { app: AppInstance }): boolean {
+  return (
+    left.app.id === right.app.id
+    && left.app.sessionId === right.app.sessionId
+    && left.app.sessionParentId === right.app.sessionParentId
+    && left.app.sessionMode === right.app.sessionMode
+  )
+}
+
+export const SessionWindow = memo(function SessionWindow({ app }: { app: AppInstance }) {
   const { controller, renderSession, SessionProvider } = useWorkbench()
-  const reference = controller.getSessionReference(app.id)
+  const reference = useSyncExternalStore(
+    controller.subscribeSessionReference,
+    () => controller.getSessionReference(app.id),
+    () => controller.getSessionReference(app.id),
+  )
 
   if (!SessionProvider || !renderSession) {
     return (
@@ -43,4 +57,4 @@ export function SessionWindow({ app }: { app: AppInstance }) {
       </div>
     </Provider>
   )
-}
+}, sameSessionWindow)

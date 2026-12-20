@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ChevronLeft,
@@ -23,7 +23,7 @@ import {
   type BrowserCredentialSummary,
 } from '../../../shared/browserData'
 import { errorMessage, workbenchApi } from '../../api'
-import { useWorkbench } from '../components/WorkbenchContext'
+import { useWorkbench, useWorkbenchState } from '../components/WorkbenchContext'
 import { BrowserDataDialog, type BrowserDataTab } from '../components/BrowserDataDialog'
 
 interface DesktopBrowserReservation {
@@ -92,9 +92,10 @@ function isAborted(error: unknown): boolean {
  * user's saved Edge login are handed to Edge by URL, where Edge's own
  * password manager remains responsible for autofill and the user's consent.
  */
-export function BrowserPane({ appId, paneId }: { appId: string; paneId: string }) {
-  const { state, dispatch } = useWorkbench()
-  const app = state.apps[appId]
+export const BrowserPane = memo(function BrowserPane({ appId, paneId }: { appId: string; paneId: string }) {
+  const { dispatch } = useWorkbench()
+  const app = useWorkbenchState((state) => state.apps[appId])
+  const workspaceRoot = useWorkbenchState((state) => state.workspaceRoot)
   if (!app || app.kind !== 'browser') {
     return (
       <div className="placeholder-panel" role="alert">
@@ -108,11 +109,11 @@ export function BrowserPane({ appId, paneId }: { appId: string; paneId: string }
       key={appId}
       app={app}
       paneId={paneId}
-      workspaceRoot={state.workspaceRoot}
+      workspaceRoot={workspaceRoot}
       dispatch={dispatch}
     />
   )
-}
+})
 
 function BrowserContent({
   app,

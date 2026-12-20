@@ -1,6 +1,21 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-20。版本 `0.14.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-20。版本 `0.15.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.15.0 结论
+
+`0.15.0` 针对真实工作台（含多个上万 DOM 的 DSH 会话）做渲染与交互性能优化，并补回不触发布局的轻量过渡。持久化 schema 仍为 **9**；未改布局算法、数据格式或 DSH 原生视图。
+
+- **订阅隔离**：`WorkbenchContext` 只保留稳定动作/服务，不再携带整份 `state/sessions/workspaces/theme`。`useWorkbenchState(selector)` 用 `useSyncExternalStore` 缓存派生切片，切片相等不重渲染；`PageSurface`、`PaneView`、`EditorPane`、`FilesPane`、`ImagePane`、`DocumentPane`、`TerminalPane`、`DshTerminalPane`、`BrowserPane`、`PdfViewer`、`SpreadsheetViewer`、`SessionWindow`、`NativePageWindow` 按需 memo。重命名等易变 chrome 单独 context，避免波及 DSH 内容。
+- **DSH 实时 store 窄选择**：顶层不再订阅读取整个 sessions/workspaces/theme。`SessionConversationView` 只选 shell phase/openState/activeTargets 布尔值；`PaneView` 将标题和目录合成单原语 selector；终端主题单独订阅；新建弹窗用 `pickerSessionSignature` 只跟踪可见选项字段，忽略 token/usage/updatedAt/ids 顺序抖动且 `useMemo` 依赖签名。`SessionWindow` 通过新增的 `subscribeSessionReference` 侧通道在引用获取/释放时更新，修复移除全局 sessions 订阅后等待引用无法重渲染的回归。
+- **减少不必要渲染和存储**：`EditorPane`/`FilesPane`/`ImagePane`/`PdfViewer`/`SpreadsheetViewer` 读取当前 `paneUi` 用于恢复/保存但不订阅自身写回；CodeMirror 外部值回写避免多余 `doc.toString()` 并由 ref 比对，用 `applyingExternalRef` 抑制程序化回写触发重复 onChange，选区持久化 120ms 合并。拖分隔线按 rAF 合并比例提交，窗口拖动按 rAF 合并命中/预览；关闭窗口在脏文档确认后直接派发 `closePane`，不再等 150ms 淡出；仅持久化字段变化才安排落盘，焦点/收起/全屏/终端 cwd 等运行时变化不写盘。
+- **布局/绘制隔离**：非活动 `.page-surface` 使用 `content-visibility:hidden`；被收起或被其它全屏窗格遮挡的 `.pane-body` 立即内联 `contentVisibility:hidden` 且不卸载内容；动态收起/全屏几何与焦点边框改为元素内联样式/独立小覆盖层，不再给含上万节点的 `.pane-slot`/祖先增删状态类。移除网格轨道/flex 高度/FLIP 整窗过渡，移除对话框 `backdrop-filter`；空白尾区不再在 `useLayoutEffect` 中读 `getBoundingClientRect`，改由 CSS size container `@container` 决定按钮显示，零/矮尾区不产生可聚焦按钮。
+- **补回轻量动画**：保留/新增焦点框 140ms 淡入、空白尾区 180ms 轻微下落淡入、窗格重新显示 160ms 内容淡入（整块不缩放）；标题栏位置变化只在 34px 标题栏上做 180ms `translate → 0` WAAPI FLIP，网格和正文仍一步到位。`prefers-reduced-motion` 关闭所有相关动画；旧菜单/弹窗/分组出现动画保留。所有新动画仅 opacity/小元素 transform，不再对 1.4 万节点正文做逐帧高度/缩放布局。
+- **自动验证**：`src/client/perfProbe.ts` 临时探针已完全删除，无 `__awsPerf`/`data-chat-flow`/诊断样式留在最终构建。测试 **18 文件、184/184 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过。新增 `tests/controller.test.ts`（引用订阅通知、仅运行时变更不落盘）、`tests/sessionChoices.test.ts`（签名忽略流式统计/排序抖动、标题变化触发）；更新 `viewContracts` 锁定隐藏内容、内联状态、无强制布局、轻量动画、即时关闭和选择器隔离。
+- **真实 DSH 量化（macOS 0.3.0-rc.4，方向性数据，非固定基准）**：优化前已打开 DevTools 且两会话活跃时，5s 采样约 36k DOM（34k 位于 aws-root）、JS 堆 636MB、389 帧、平均 12.9ms/p99 253.9ms/max363.3ms、14 次长任务合计 2281ms；仅做订阅/memo 后约 475MB、480 帧平均 10.4ms/p99 187.2ms、8 次合计1775ms。流式输出量每次不同，此对比只用于定位。
+- **重启后干净构建采样**：用户重启 DSH 清掉宿主旧状态后，工作台组件在稳定流式期间的重渲染计数为 0（实时更新只进入 DSH 会话内部）。5s 采样约 33k–37k DOM、JS 堆 173–193MB、806–820 帧、平均 6.1–6.2ms、p95 6.7–6.8ms、p99 6.8–6.9ms、最大帧 24.2–60.6ms，长任务 0–1 次（0 或77ms）。之后修改动画未保留探针，未重复测该指标。
+- **交互热路径**：在活跃长会话旁用同一真实 pane 反复收起/展开并与 no-op 点击对比。去掉 BlankTail 的同步测量后，非 no-op 点击处理同步耗时约 0.1–0.5ms，Promise/React 微任务约 1.7–6.4ms（no-op 约0.2–0.3ms）；展开/收起后的首个 rAF 在约35–62ms，no-op 约2–8ms。同步计时已达到毫秒级，但帧级在另一条会话流式追加、待布局尚未提交时仍会等待其样式/布局（另有偶发24–36ms空闲帧尖峰）。隔离实验显示该帧延迟来自活跃左侧会话的待布局：临时把左会话正文 `display:none` 时收起布局降至约8ms，`contain:*` 或仅隐藏可见性没有改善。未采用注入的 `content-visibility:auto`（测试中的滚动高度估计变化且交互未见收益），最终产物不含该规则。以上交互计时在移除强制布局后、补回标题栏 transform FLIP/轻量淡入前测得；最终动画构建只做了类型/测试/加载目视，没有重新做帧级计时。
+- **边界/清理**：没有做逐帧录屏、Windows/Linux/DSH Web 或完整重启后的重复压测；长会话滚动、拖拽/调整比例合并的端到端人工指针复验未在最终动画构建上重新做完；旧 0.14 真实验证记录保留如下。所有临时 collector、备份/日志、探针与注入样式均已删除；未回改用户在验证期间自行切换/关闭的窗格，最终持久化 schema 9、3 工作区、8 apps、mode enabled、用户原活动工作区。
 
 ## 0.14.0 结论
 

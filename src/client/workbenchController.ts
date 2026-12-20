@@ -70,6 +70,7 @@ export class WorkbenchController {
     saving: false,
   }
   private listeners = new Set<() => void>()
+  private referenceListeners = new Set<() => void>()
   private captures = new Map<string, NativeViewCapture>()
   private sessionReferences = new Map<string, HeldSession>()
   private saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -94,6 +95,12 @@ export class WorkbenchController {
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  /** Tiny side-channel for Session windows waiting for a retained reference. */
+  subscribeSessionReference = (listener: () => void): (() => void) => {
+    this.referenceListeners.add(listener)
+    return () => this.referenceListeners.delete(listener)
   }
 
   isEnabled = (): boolean => this.snapshot.state?.modeEnabled === true
@@ -210,6 +217,11 @@ export class WorkbenchController {
   /** Host home for `~` display/resolution; available after bootstrap. */
   getHome(): string {
     return this.snapshot.home ?? '/'
+  }
+
+  /** One-shot live session summaries for action-time context; never subscribe here. */
+  getSessionsSnapshot(): any {
+    return this.ctx.sessions?.list?.getSnapshot?.()
   }
 
   /** Open the Host-native directory chooser without coupling the UI to DSH. */
@@ -390,6 +402,7 @@ export class WorkbenchController {
       }
     }
     this.sessionReferences.clear()
+    this.referenceListeners.clear()
   }
 
   private patch(patch: Partial<Omit<ControllerSnapshot, 'revision'>>): void {
@@ -431,10 +444,25 @@ export class WorkbenchController {
     }
     this.syncSessionReferences(next)
     this.patch({ state: next, saveError: null })
-    this.scheduleSave()
+    if (
+      !previous
+      || previous.schemaVersion !== next.schemaVersion
+      || previous.workspaceRoot !== next.workspaceRoot
+      || previous.modeEnabled !== next.modeEnabled
+      || previous.pages !== next.pages
+      || previous.activePageId !== next.activePageId
+      || previous.panes !== next.panes
+      || previous.apps !== next.apps
+      || previous.documents !== next.documents
+      || previous.editorSettings !== next.editorSettings
+      || previous.paneUi !== next.paneUi
+    ) {
+      this.scheduleSave()
+    }
   }
 
   private syncSessionReferences(state: WorkbenchState): void {
+    let changed = false
     for (const [appId, held] of this.sessionReferences) {
       const app = state.apps[appId]
       if (app?.kind === 'session' && app.sessionId === held.sessionId) continue
@@ -444,6 +472,7 @@ export class WorkbenchController {
         // already released
       }
       this.sessionReferences.delete(appId)
+      changed = true
     }
     for (const app of Object.values(state.apps)) {
       if (app.kind !== 'session' || !app.sessionId || this.sessionReferences.has(app.id)) continue
@@ -461,12 +490,16 @@ export class WorkbenchController {
         })
         this.sessionReferences.set(app.id, { sessionId: app.sessionId, reference })
         this.sessionRetainWarnings.delete(app.id)
+        changed = true
       } catch (error) {
         if (!this.sessionRetainWarnings.has(app.id)) {
           this.sessionRetainWarnings.add(app.id)
           console.warn('[agent-work-studio] could not retain Session:', errorMessage(error))
         }
       }
+    }
+    if (changed) {
+      for (const listener of [...this.referenceListeners]) listener()
     }
   }
 

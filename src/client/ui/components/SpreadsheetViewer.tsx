@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { SpreadsheetWorkbook } from '../../../shared/types'
 import { useWorkbench } from './WorkbenchContext'
 
@@ -17,16 +17,17 @@ function clampSheet(index: number, count: number): number {
   return Math.min(Math.max(0, index), Math.max(0, count - 1))
 }
 
-export function SpreadsheetViewer({
+export const SpreadsheetViewer = memo(function SpreadsheetViewer({
   workbook,
   paneId,
 }: {
   workbook: SpreadsheetWorkbook
   paneId: string
 }) {
-  const { state, dispatch } = useWorkbench()
-  const uiRef = useRef(state.paneUi[paneId])
-  uiRef.current = state.paneUi[paneId]
+  const { dispatch, controller } = useWorkbench()
+  const paneUi = controller.getSnapshot().state?.paneUi[paneId]
+  const uiRef = useRef(paneUi)
+  uiRef.current = paneUi
   const [activeSheet, setActiveSheet] = useState(() =>
     clampSheet(uiRef.current?.documentSheetIndex ?? 0, workbook.sheets.length),
   )
@@ -241,4 +242,4 @@ export function SpreadsheetViewer({
       )}
     </div>
   )
-}
+})

@@ -162,6 +162,8 @@ export function CodeEditor({
   const onSelectionChangeRef = useRef(onSelectionChange)
   const onScrollChangeRef = useRef(onScrollChange)
   const homeRef = useRef(home)
+  const lastValueRef = useRef(value)
+  const applyingExternalRef = useRef(false)
   const editableCompartmentRef = useRef<Compartment | null>(null)
   const previewCompartmentRef = useRef<Compartment | null>(null)
   const wrapCompartmentRef = useRef<Compartment | null>(null)
@@ -241,10 +243,18 @@ export function CodeEditor({
           spellcheck: 'false',
         }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) onChangeRef.current(update.state.doc.toString())
+          if (update.docChanged && !applyingExternalRef.current) {
+            const next = update.state.doc.toString()
+            lastValueRef.current = next
+            onChangeRef.current(next)
+          }
           if (update.selectionSet) {
             const selection = update.state.selection.main
-            onSelectionChangeRef.current?.(selection.anchor, selection.head)
+            if (selectionTimer) clearTimeout(selectionTimer)
+            selectionTimer = setTimeout(() => {
+              selectionTimer = undefined
+              onSelectionChangeRef.current?.(selection.anchor, selection.head)
+            }, 120)
           }
         }),
       ],
@@ -252,6 +262,7 @@ export function CodeEditor({
     const view = new EditorView({ state, parent: host })
     viewRef.current = view
     let scrollTimer: ReturnType<typeof setTimeout> | undefined
+    let selectionTimer: ReturnType<typeof setTimeout> | undefined
     const reportScroll = () => {
       if (scrollTimer) clearTimeout(scrollTimer)
       scrollTimer = setTimeout(() => {
@@ -267,6 +278,7 @@ export function CodeEditor({
     return () => {
       cancelAnimationFrame(restoreFrame)
       if (scrollTimer) clearTimeout(scrollTimer)
+      if (selectionTimer) clearTimeout(selectionTimer)
       view.scrollDOM.removeEventListener('scroll', reportScroll)
       view.destroy()
       viewRef.current = null
@@ -323,9 +335,16 @@ export function CodeEditor({
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
+    if (lastValueRef.current === value) return
     const current = view.state.doc.toString()
     if (current === value) return
-    view.dispatch({ changes: { from: 0, to: current.length, insert: value } })
+    lastValueRef.current = value
+    applyingExternalRef.current = true
+    try {
+      view.dispatch({ changes: { from: 0, to: current.length, insert: value } })
+    } finally {
+      applyingExternalRef.current = false
+    }
   }, [value])
 
   return <div ref={hostRef} className="editor-code" data-testid="code-editor" />

@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.14.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.15.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -27,6 +27,13 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
 
+### 0.15.0：订阅隔离、交互延迟与轻量过渡
+
+- **不再整树重渲染**：工作台动作/服务 context 保持稳定，各组件只订阅自己用到的状态切片；文件、编辑器、图片、只读文档、PDF/XLSX、终端、浏览器、Session 与原生页面是 memo 边界。DSH 的 Session/Theme store 改为原语级窄选择器，新建弹窗忽略仅 token 用量/更新时间变化的快照；小选区/滚动持久化只写不引起自身重渲染。选中/焦点/保存状态变化不再带着上万个 DSH 节点重新协调。
+- **减少同步布局和主线程工作**：非活动工作区、收起/被全屏遮挡的窗格立即跳过内容布局与绘制但保留全部 DOM/状态；窗格几何和焦点环不再在巨型祖先上切换状态类；空白尾区由 CSS 容器查询决定是否显示按钮，挂载/收起不读取几何；对话框不再做背景模糊。分隔线比例与窗口拖动命中按动画帧合并，关闭窗口不再延迟 150ms。仅真正持久化字段变化才写入状态文件。
+- **轻量动画保留体验**：标题栏移动用仅作用于 34px 标题栏的 180ms 位移过渡；焦点框 140ms 淡入、空白尾区 180ms 轻微淡入下落、窗格展开时 160ms 内容淡入；右键菜单、弹窗和 Session 分组原有出现动画保留。`prefers-reduced-motion` 会关闭它们。不再对整棵会话做逐帧网格高度/缩放动画。
+- **实测与边界**：详见 [STATUS.md](docs/STATUS.md) 的 0.15.0 采样。稳定流式下工作台组件重渲染为 0；真实页面采样达到平均约 6.1ms、p99 约 6.9ms、0–1 次长任务；点击处理约 0.1–0.5ms。帧级仍可能等待另一条活跃 DSH 会话的待布局（约 35–62ms），没有宣称所有情况绝对 0ms；最终动画构建未重新做逐帧量化。
+
 ### 0.14.0：收起后填满空间、可用的下方空白区与固定新建弹窗
 
 - **纵向空间自动填满**：窗口改为显式网格分割。收起窗口只占固定标题栏行；同一纵向区域内，只要还剩一个展开窗口，它就占用全部剩余高度，不再因旧比例或剩余 `fr` 权重留空。两个展开窗口仍按原比例分配；只剩一个时权重归一为 `1fr`。左右并排的列宽保持不变。
@@ -41,7 +48,7 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
 
 - **原位收起**：每个窗口标题栏新增收起按钮，右键菜单也提供「收起窗口 / 展开窗口」。收起后窗口**仍留在原工作区的原位置、原列宽**，标题栏以下的内容全部卷起，只剩一行标题栏；不再使用底部任务栏方案。上下堆叠时，已收起窗格让出的高度由同一列的可展开窗口占用；左右并排时只收起该列自己的标题栏，不横向重排其它列。若整棵布局都收起，所有标题栏按原结构保留在顶部。
 - **再次展开**：点击已收起窗口的标题栏，或点击其向下箭头，都能展开回原大小；从侧边栏再次打开一个已收起窗口对应的 Session/文件，也会自动展开并聚焦。移入新工作区、重命名、移动或关闭操作照旧。原来的「展开窗格 / 收起窗格」全屏操作改称「全屏显示窗口 / 退出全屏」，与新「收起」区分。
-- **收起动画**：切换时仅在约 200ms 内启用过渡：标题栏固定不动，窗口高度沿垂直方向卷起/放下，内容同时淡出/淡入，其它窗格平滑占用或让回高度。`prefers-reduced-motion` 时关闭过渡。收起/展开不销毁窗口 DOM 或后台工作：终端、浏览器、编辑器和 Session 仍保持挂载，收起内容加 `inert`/`aria-hidden` 不接收焦点和点击。
+- **收起过渡（0.15.0 已替换）**：0.13.0 曾对网格高度/内容透明度做约 200ms 过渡；它在真实长会话上逐帧重排上万节点，0.15.0 改为窗格一步到位 + 仅标题栏/焦点框/尾区的轻量位移动画，详见上方。收起/展开仍不销毁窗口 DOM 或后台工作：终端、浏览器、编辑器和 Session 保持挂载，收起内容加 `inert`/`aria-hidden` 不接收焦点和点击。
 - **临时视图状态**：收起状态按 `paneId` 存在当前 DSH 进程内，不写入 `workbench-state.json`，**schema 仍为 9**。关闭窗口或删除工作区会清理对应 id；重载或重开 DSH 后所有窗口按保存的布局正常显示，不会出现窗口失踪。全屏状态与焦点规则不变。
 - **新建窗口的 Session 分组**：选择已有 Session 时，按 DSH 工作区 → Session 排成可折叠树。工作区顺序、置顶优先与最近更新排序对齐 DSH 侧边栏默认布局；不属于任何工作区的 Session 放在「未分组」。点击工作区标题或箭头可展开/折叠该组；输入搜索词会展开分组并仅显示匹配项（按标题或 id），清空后保留当前折叠选择。
 - **Session 可见性**：不显示 `origin:'subagent'` 与 `origin:'side'` 的 Session；同时沿用 DSH 侧边栏的默认可见性，隐藏已归档 Session 和空白占位 Session（新建空会话请用「新建 Session」）。没有可用 Session 时禁用「已有 Session」并切到新建模式；隐藏的 id 不会成为默认选择或提交。新窗口创建、已打开 Session 去重、分组折叠均不影响其它窗口。
@@ -116,7 +123,7 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
 - **目录副标题**：标题后以较小的半透明文字显示窗口目录（home 前缀缩写为 `~`，过长截断，悬停看完整路径）。文件目录显示当前根；编辑器显示文件所在目录/空白文档默认目录；终端显示起始目录，并尽量跟踪本地 shell 实时 cwd；Session 从 DSH 摘要读取 cwd；DSH 页面无目录上下文时不显示。
 - **文件目录独立设置**：每个文件目录窗口分别保存根目录和「显示隐藏文件」开关，随工作区状态恢复，不是全局设置。点击文件窗口顶部路径可输入绝对路径、`~/...` 或相对当前根的路径，并用系统目录选择器；确认后仅改变这个窗口的根。文件列表内右键菜单勾选「显示隐藏文件」，立即刷新列表。
 - **终端动态目录**：每终端创建时使用自己的起始目录。Python PTY 桥在不修改 shell 配置/Prompt 的情况下查询本地 shell 进程 cwd（macOS 用 lsof，Linux 试 `/proc`），用 `cwd` 协议帧送回；标题与后续新建窗口的默认目录随之更新。取不到、SSH 远端目录或进程退出时回退到最后已知/起始目录。实时 cwd 是运行时状态，不写入磁盘。
-- **过渡动画**：标题点击展开/收起、新窗口插入、关闭淡出、拖拽落位后的布局调整使用 150–190ms 的 FLIP/淡入过渡；菜单/弹窗有轻量出现动画；`prefers-reduced-motion` 时关闭。动画不改变 reducer 提交顺序，也不延迟输入。
+- **过渡动画**：0.15.0 只在轻量 chrome 上做合成器友好的位移/透明度过渡：标题栏移动 180ms FLIP，焦点框 140ms 淡入，空白尾区 180ms 淡入，窗格显示 160ms 淡入；菜单、弹窗、Session 分组出现动画保留；结构布局一步提交，关闭立即执行。`prefers-reduced-motion` 时关闭。动画不改变 reducer 提交顺序，也不延迟输入。
 
 ### 自动放置选择
 
@@ -221,10 +228,10 @@ src/client/workbenchController.ts      全局模式、Session 引用、保存、
 src/client/nativeBridge.ts             捕获真实 DSH main 页面并转成工作台窗口
 src/client/ui/panes/BrowserPane.tsx    DSH guest lease 浏览器窗口、导航、历史/密码入口与显式填入
 src/client/ui/components/BrowserDataDialog.tsx     工作台自己的浏览历史与密码管理面板
-src/client/ui/WorkbenchPanel.tsx       工作区标签与右键菜单、全局新建入口、拖动层、焦点与动画
+src/client/ui/WorkbenchPanel.tsx       工作区标签与右键菜单、全局新建入口、rAF 合并拖动层、焦点管理
 src/client/ui/components/NewWindowDialog.tsx       统一新建窗口：类型/设置/四向位置/文件浏览器
 src/client/ui/components/ContextMenu.tsx           通用可访问右键菜单
-src/client/ui/components/PageSurface.tsx            空工作区、布局树、FLIP 过渡
+src/client/ui/components/PageSurface.tsx            空工作区、布局树、rAF 合并分隔线拖动
 src/client/ui/components/PaneView.tsx               窗口标题、目录副标题、左键展开、右键菜单
 src/client/ui/components/WorkbenchModeToggle.tsx    左侧栏设置上方的模式开关
 src/client/ui/components/SessionWindow.tsx          每个 Session 的 DSH Provider 窗口

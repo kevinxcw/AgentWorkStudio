@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { RotateCcw, Settings2, X } from 'lucide-react'
 import {
   DEFAULT_EDITOR_SETTINGS,
@@ -6,7 +6,7 @@ import {
   editorSettingsEqual,
   type EditorSettings,
 } from '../../../shared/editorSettings'
-import { useWorkbench } from './WorkbenchContext'
+import { useWorkbench, useWorkbenchState } from './WorkbenchContext'
 
 const PROSE_FONT_OPTIONS = [
   { value: 'system', label: '跟随 DSH' },
@@ -20,11 +20,11 @@ const CODE_FONT_OPTIONS = [
   { value: 'consolas', label: 'Consolas' },
 ] as const
 
-export function EditorSettingsButton() {
-  const { state, dispatch } = useWorkbench()
+export const EditorSettingsButton = memo(function EditorSettingsButton() {
+  const { dispatch } = useWorkbench()
+  const settings = useWorkbenchState((state) => state.editorSettings)
   const [open, setOpen] = useState(false)
   const panelRef = useRef<HTMLElement>(null)
-  const settings = state.editorSettings
 
   useEffect(() => {
     if (!open) return
@@ -196,4 +196,4 @@ export function EditorSettingsButton() {
       )}
     </>
   )
-}
+})

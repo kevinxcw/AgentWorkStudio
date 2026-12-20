@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-20。版本 `0.14.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史。
+更新：2026-12-20。版本 `0.15.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下一节。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
 
 ## 总览
 
@@ -33,6 +33,15 @@ DSH Desktop / DSH Web Client
 ```
 
 仍然是单个纯 DSH Host + Client 插件：没有自己的 Electron 壳、第二套认证或另一个 DSH 实例。0.10.0 的浏览器窗口也不自己创建 Electron webview 容器，而是请求 DSH Desktop 主进程已有的、按 lease 审核的隔离 guest。
+
+## 0.15.0 订阅隔离、交互热路径与轻量动画
+
+1. **稳定动作 context + 精确状态切片。** `WorkbenchContext` 只提供 `home/dispatch/controller/hooks/renderSession/SessionProvider` 和稳定回调；`WorkbenchUiContext` 仅放 `renamingPaneId`。任何状态变化不得整体替换 context，否则 React 会绕过 memo 重渲染全部 DSH 子树。`useWorkbenchState(selector,isEqual=Object.is)` 用 `useSyncExternalStore` 和 ref 缓存选中值；仅状态快照改变才重新执行 selector，值相等保留旧引用。`PageSurface` 选本页 page 和以 `\n` 连接的 collapsed key（无变化页不重渲染）；`PaneView` 分别选 pane/app/自身 collapsed/expanded/focused/dirty/目录，选单原语 liveSession（标题+\0+cwd）而非整个 sessions 对象；`NewWindowDialog` 的 `pickerSessionSignature` 排序后编码 id、标题、cwd、origin、blank，忽略 updatedAt/token/usage，签名相等不重渲染，sessionGroups memo 依赖签名；dialog/focus 输入仍各自本地状态。
+2. **memo 边界与订阅副作用。** `memo` 包装所有叶子窗格、`SessionWindow`、`NativePageWindow` 与 `PageSurface`；SessionWindow 比较器只比较身份/session路由，不因自定义标题变化重渲染 DSH。参考句柄变化通过 `controller.subscribeSessionReference` 侧通道通知（仅 retain 成功/release 触发），不能只依赖全局 store。`useWorkbenchTheme` 仅在 Terminal/DshTerminal 内订阅。顶层控制器保存仍发布 `saving` 快照，但选择器组件不受影响。`EditorPane/FilesPane/ImagePane/PdfViewer/SpreadsheetViewer` 读取 `controller.getSnapshot().state.paneUi[paneId]` 用于恢复，不对自身写回建立订阅；`CodeEditor` 用 `lastValueRef/applyingExternalRef` 防止外部 prop 回写重复 onChange 或整串 `doc.toString()` 检查，选区写回 120ms 防抖（滚动仍 140ms）。`pickerSessionSignature` 等纯函数由单测锁定。
+3. **持久化与关闭热点。** `WorkbenchController.commit` 仅在 schema/workspaceRoot/modeEnabled/pages/activePageId/panes/apps/documents/editorSettings/paneUi 引用变化时 `scheduleSave`；focused/expanded/collapsed/terminalCwds 仅运行时，不安排落盘。焦点/折叠/全屏不会改变这些字段。`requestClosePane` 确认未保存编辑器后派发 `ptyKill`（若终端）并立即 `dispatch({type:'closePane'})`；移除 `closingPaneIds/closeTimersRef/150ms` 和整窗淡出。`PageSurface` 分隔线拖动在 pointermove 只算比例并 rAF 合并，cleanup flush 最终比例；`WorkbenchPanel` 拖动 pointermove 合并 elementFromPoint/probe 到 rAF，pointerup 先 flush 确保落点/悬停定时器正确。
+4. **避免强制布局与祖先失效。** `.pane-slot`/`.pane-frame`/`.pane-body` 类名保持静态；收起/全屏几何、内容隐藏与 pointer-events 用 React `style` 写到实际元素，焦点框是条件挂载的兄弟绝对覆盖层 `.pane-focus-ring`。移除 `.is-focused/.is-collapsed/.is-expanded` 等在含 DSH 的祖先上的动态类以及对应后代 CSS。`BlankTail` 无 hooks/observer/layout 读取：`.pane-blank-tail { container-type:size }` + `@container (max-height:47.99px)` 隐藏按钮；点击尾部空白时仅用 `clientHeight<48` 守卫。`PageSurface` 不再使用 `useLayoutEffect` 量几何或 `Element.animate` 整窗 FLIP。`.page-surface:not(.is-active)`、被遮挡/收起的 pane-body `contentVisibility:'hidden'` 保留完整 DOM 与状态但跳过布局/绘制。移除 `backdrop-filter`。
+5. **仅合成器友好反馈。** 焦点框新增 `.pane-focus-ring` 140ms opacity 淡入；空白尾区 180ms opacity+translateY(-4px) 滑入；可见 pane-body 160ms opacity 0.55→1 淡入（内联 animation 仅在非 hidden 时存在，收起时移除，展开重启动画）。`PaneView` 在点击动作前通过 `rememberHeaderOrigin` 记录标题栏 rect（折叠/展开按钮、上下文菜单、标题拖动 pointerdown），`useLayoutEffect([collapsed,expanded])` 在状态提交后读取新 rect，仅对标题栏自身 WAAPI `translate(old-new)→0` 180ms；网格/正文不做高度 FLIP。`prefers-reduced-motion` 跳过 JS 动画且 CSS `animation:none!important`。保留原菜单、弹窗、分组出现动画和尾区 hover 颜色过渡。
+6. **验证边界。** 内置临时 render 计数探针和 collector 已删除。184 自动测试包含控制器引用通知、仅运行时变更不落盘、picker 签名稳定与动画/无强制布局 CSS 契约。真实 DSH 的帧耗数据详见 STATUS：稳定流式工作台组件渲染 0 次、平均约6.1ms/p99~6.9ms，但另一会话流式追加时收起/展开 rAF 仍约35–62ms；同步事件毫秒级。content-visibility:auto 注入测试未见收益且改变估算滚动高度，没有纳入实现。
 
 ## 术语与数据
 
@@ -174,7 +183,7 @@ DSH Desktop / DSH Web Client
 - 点击窗口任意区域会 `focusPane`；切换工作区清空焦点。没有焦点时，弹窗用 `largestPaneId(layout)` 选面积最大的窗口作位置目标，但目录默认值仍是 `$HOME`。有焦点时 `paneDirectory(state,paneId,sessions)` 规则：files→自己的 `fileRoot`；editor→`directory`（打开文件时更新成父目录）；terminal→`terminalCwds[paneId] ?? directory`；session→DSH summary `cwd` 再回退 `directory`；dsh-page 一般无目录，返回 undefined 不显示副标题。
 - 标题文字后的 `.pane-directory` 是半透明小字；`formatHomePath` 把 home 替换成 `~`，过长做中间截断，完整绝对路径放 `title`。
 - 左键点击标题在 `beginWindowDrag` 的 pointerup 且距离 `<5px` 时触发 `focusPane` + `toggleExpand`。真正拖动继续用原 5px 阈值和 window pointer 监听；右键 `button!==0` 不开拖拽，只由 `PaneView.onContextMenu` 打开 `ContextMenu`。标题栏原来的拆分下拉移除；移到新工作区/展开/关闭图标保留。
-- 标题右键菜单包含新建窗口…、重命名窗口（内联输入，Enter/失焦提交、Esc 取消、空名恢复）、展开/收起、移到新工作区、关闭。`requestClosePane` 统一处理未保存编辑器确认/终端 kill 和 150ms 淡出延迟，再派发 reducer `closePane`。
+- 标题右键菜单包含新建窗口…、重命名窗口（内联输入，Enter/失焦提交、Esc 取消、空名恢复）、展开/收起、移到新工作区、关闭。`requestClosePane` 统一处理未保存编辑器确认/终端 kill，并立即派发 reducer `closePane`（0.15.0 起无 150ms 淡出延迟）。
 
 ### 统一新建弹窗
 
@@ -192,6 +201,8 @@ DSH Desktop / DSH Web Client
 - `TerminalManager` 每个 PTY 会话记录 `cwd`；`pty/start` 请求新增 `cwd`，新 shell 校验并 `chdir` 到该目录，已有同 pane 会话重连时保留自己的真实 cwd。`resources/pty_bridge.py` 新增 `cwd` 帧：后台线程每约 0.7s 用 `lsof -F0`（macOS）或 `/proc/<pid>/cwd`（Linux）读本地 shell 进程目录，不改 shell rc/Prompt、不注入命令；Host 更新 session.cwd，`pty/read` 返回 `cwd`，`TerminalPane` 派发 `setTerminalCwd`。读不到/退出时用最后已知/起始目录；SSH 远端目录和子进程内部 `cd` 不会反映。
 
 ### 工作区菜单与动画
+
+> 0.15.0 已用上面的“仅标题栏 FLIP + 轻量 opacity”替换本节所述整窗 FLIP 与关闭淡出；以下作为历史实现记录。
 
 - 工作区 tab 的 `onContextMenu` 只显示三项：新建工作区(`addPage`)、重命名(内联 input，Enter/blur 提交，Esc 取消，不允许空名/上限40)、关闭(`deletePage`，最后一个禁用，仍走脏文档确认+PTY kill)。没有关闭其他/复制。双击 tab 也进入同一内联重命名；「新工作区」按钮保留。
 - `PageSurface` 使用 `useLayoutEffect` 量每个 `.pane-slot` 的 `getBoundingClientRect`，布局/展开状态改变时做 FLIP：已有窗口从旧矩形 `translate+scale` 到新矩形，新窗口淡入/轻微 scale；`takeLayoutOrigin(paneId)` 从拖拽 pointerup 的 preview 矩形提供起始运动原点。窗口关闭先 `is-closing` 150ms 淡出，再删结构，FLIP 让邻窗平滑补位；`split` 分隔线拖动期间 (`body.is-resizing-split`) 不做 FLIP，避免延迟。`prefers-reduced-motion` 跳过 JS 动画并 CSS 关闭过渡；不改变布局/状态逻辑。

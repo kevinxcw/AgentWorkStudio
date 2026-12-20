@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, LoaderCircle, RefreshCw } from 'lucide-react'
 import type { DocumentReadResult } from '../../../shared/types'
 import { readonlyDocumentKindForPath } from '../../../shared/fileKinds'
 import { errorMessage, workbenchApi } from '../../api'
-import { useWorkbench } from '../components/WorkbenchContext'
+import { useWorkbench, useWorkbenchState } from '../components/WorkbenchContext'
 import { DefaultAppButton } from '../components/DefaultAppButton'
 import { PdfViewer } from '../components/PdfViewer'
 import { SpreadsheetViewer } from '../components/SpreadsheetViewer'
@@ -16,9 +16,10 @@ const KIND_LABEL = {
   xlsx: 'Excel · 只读预览',
 } as const
 
-export function DocumentPane({ appId, paneId }: { appId: string; paneId: string }) {
-  const { state, dispatch } = useWorkbench()
-  const app = state.apps[appId]
+export const DocumentPane = memo(function DocumentPane({ appId, paneId }: { appId: string; paneId: string }) {
+  const { dispatch } = useWorkbench()
+  const app = useWorkbenchState((state) => state.apps[appId])
+  const editorSettings = useWorkbenchState((state) => state.editorSettings)
   const path = app?.kind === 'document' ? app.filePath : undefined
   const kind = path ? readonlyDocumentKindForPath(path) : undefined
   const [result, setResult] = useState<DocumentReadResult | null>(null)
@@ -118,7 +119,7 @@ export function DocumentPane({ appId, paneId }: { appId: string; paneId: string 
       className="editor-shell document-shell"
       data-testid="document-shell"
       data-readonly="true"
-      style={editorTypographyStyle(state.editorSettings)}
+      style={editorTypographyStyle(editorSettings)}
     >
       <div className="editor-toolbar document-toolbar">
         <div className="editor-file-meta">
@@ -145,4 +146,4 @@ export function DocumentPane({ appId, paneId }: { appId: string; paneId: string 
       </div>
     </div>
   )
-}
+})

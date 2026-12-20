@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   buildSessionChoiceGroups,
   isHiddenSessionOrigin,
+  pickerSessionSignature,
   sessionChoiceTitle,
   type PickerSessionList,
+  type PickerSessionSummary,
   type PickerWorkspaceSnapshot,
 } from '../src/client/ui/state/sessionChoices'
 
@@ -131,5 +133,30 @@ describe('new-window Session choices', () => {
     expect(sessionChoiceTitle({ displayTitle: '  Shown  ', title: 'raw' }, 'id')).toBe('Shown')
     expect(sessionChoiceTitle({ title: '  Title  ' }, 'id')).toBe('Title')
     expect(sessionChoiceTitle({ displayTitle: '   ' }, 'fallback-id')).toBe('fallback-id')
+  })
+
+  it('keeps the open picker subscription stable across stream-only summary changes', () => {
+    const initial = pickerSessionSignature(list)
+    const streamed = {
+      ...list,
+      ids: [...(list.ids ?? [])].reverse(),
+      byId: {
+        ...list.byId,
+        beta: {
+          ...list.byId?.beta,
+          updatedAt: 9999,
+          usage: { tokens: 123456 },
+        } as PickerSessionSummary,
+      },
+    }
+    expect(pickerSessionSignature(streamed)).toBe(initial)
+    const renamed = {
+      ...list,
+      byId: {
+        ...list.byId,
+        beta: { ...list.byId?.beta, displayTitle: 'Renamed Session' },
+      },
+    }
+    expect(pickerSessionSignature(renamed)).not.toBe(initial)
   })
 })

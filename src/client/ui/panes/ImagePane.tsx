@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, LoaderCircle, RefreshCw, ZoomIn, ZoomOut } from 'lucide-react'
 import { errorMessage, workbenchApi } from '../../api'
-import { useWorkbench } from '../components/WorkbenchContext'
+import { useWorkbench, useWorkbenchState } from '../components/WorkbenchContext'
 import { DefaultAppButton } from '../components/DefaultAppButton'
 
 interface LoadedImage {
@@ -27,12 +27,13 @@ function decodeBase64(base64: string): Uint8Array<ArrayBuffer> {
  * Read-only image window. The renderer receives a local Blob URL created from
  * bytes read by the Host; it never asks the browser to fetch a file:// path.
  */
-export function ImagePane({ appId, paneId }: { appId: string; paneId: string }) {
-  const { state, dispatch } = useWorkbench()
-  const app = state.apps[appId]
+export const ImagePane = memo(function ImagePane({ appId, paneId }: { appId: string; paneId: string }) {
+  const { dispatch, controller } = useWorkbench()
+  const app = useWorkbenchState((state) => state.apps[appId])
+  const paneUi = controller.getSnapshot().state?.paneUi[paneId]
   const path = app?.kind === 'image' ? app.filePath : undefined
-  const uiRef = useRef(state.paneUi[paneId])
-  uiRef.current = state.paneUi[paneId]
+  const uiRef = useRef(paneUi)
+  uiRef.current = paneUi
   const [loaded, setLoaded] = useState<LoadedImage | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -367,4 +368,4 @@ export function ImagePane({ appId, paneId }: { appId: string; paneId: string }) 
       </div>
     </div>
   )
-}
+})

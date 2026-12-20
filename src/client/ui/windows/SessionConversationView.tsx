@@ -12,17 +12,21 @@ function FixedChatConversationView(props: any) {
 
 export function SessionConversationView(props: any) {
   const { useSession, useConversation, useSessions, renderFactorySlot, openWorkspace } = props
-  const session = useSession((value: any) => value)
-  const conversation = useConversation((value: any) => value)
-  const shellPhase =
-    conversation.activeTargets.size > 0 || (!session.blank && !session.awaitingFirstTurn) || session.running
-      ? 'active'
-      : session.promptAttempted
-        ? 'engaging'
-        : 'blank'
+  // Select only the phase inputs. Whole-session snapshots change for every
+  // streamed token and would recreate the entire DSH transcript tree even
+  // while its shell (hero/active/engaging) is unchanged.
+  const conversationActive = useConversation(
+    (value: any) => (value?.activeTargets?.size ?? 0) > 0,
+  )
+  const sessionPhase = useSession((session: any) => {
+    if (session.running || (!session.blank && !session.awaitingFirstTurn)) return 'active'
+    return session.promptAttempted ? 'engaging' : 'blank'
+  })
+  const openState = useSession((session: any) => session.openState)
+  const shellPhase = conversationActive ? 'active' : sessionPhase
   const summaryBlank = useSessions((state: any) => state.byId[props.sessionId]?.blank)
-  const settling = shellPhase === 'blank' && session.openState === 'loading' && summaryBlank !== true
-  const hero = shellPhase === 'blank' && (session.openState === 'open' || summaryBlank === true)
+  const settling = shellPhase === 'blank' && openState === 'loading' && summaryBlank !== true
+  const hero = shellPhase === 'blank' && (openState === 'open' || summaryBlank === true)
   return (
     <div className="aws-session-surface" data-testid="workbench-session-surface">
       {renderFactorySlot(

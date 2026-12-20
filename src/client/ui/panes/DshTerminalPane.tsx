@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { FitAddon, Ghostty, Terminal } from 'ghostty-web'
 import { AlertTriangle, LoaderCircle, RotateCcw } from 'lucide-react'
 import type { AppInstance } from '../../../shared/types'
-import { useWorkbench } from '../components/WorkbenchContext'
+import {
+  useWorkbench,
+  useWorkbenchState,
+  useWorkbenchTheme,
+} from '../components/WorkbenchContext'
 import { getGhostty, TERMINAL_FONT_FAMILY, TERMINAL_FONT_SIZE } from './TerminalPane'
 import { terminalThemeFor } from './terminalTheme'
 
@@ -59,9 +63,9 @@ function messageOf(error: unknown): string {
  * Closing this window follows the DSH terminal close handler (the process is
  * ended); an exited process keeps the window visible, like the native tab.
  */
-export function DshTerminalPane({ appId, paneId }: { appId: string; paneId: string }) {
-  const { state, controller } = useWorkbench()
-  const app = state.apps[appId]
+export const DshTerminalPane = memo(function DshTerminalPane({ appId, paneId }: { appId: string; paneId: string }) {
+  const { controller } = useWorkbench()
+  const app = useWorkbenchState((state) => state.apps[appId])
   if (!app || app.kind !== 'dsh-terminal' || !app.sessionId) {
     return (
       <div className="placeholder-panel" role="alert">
@@ -80,7 +84,7 @@ export function DshTerminalPane({ appId, paneId }: { appId: string; paneId: stri
     )
   }
   return <DshTerminalContent view={view} app={app} />
-}
+})
 
 function DshTerminalContent({
   view,
@@ -89,7 +93,8 @@ function DshTerminalContent({
   view: DshTerminalViewLike
   app: AppInstance
 }) {
-  const { controller, theme } = useWorkbench()
+  const { controller } = useWorkbench()
+  const theme = useWorkbenchTheme()
   const hostRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)

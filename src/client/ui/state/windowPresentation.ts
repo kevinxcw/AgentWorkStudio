@@ -1,4 +1,4 @@
-import type { AppKind, WorkbenchState } from '../../../shared/types'
+import type { AppInstance, AppKind, WorkbenchState } from '../../../shared/types'
 import { baseName } from './workbench'
 
 const KIND_LABEL: Record<AppKind, string> = {
@@ -13,10 +13,8 @@ const KIND_LABEL: Record<AppKind, string> = {
   'dsh-page': 'DSH 页面',
 }
 
-/** Automatic title, before honouring a user-defined window rename. */
-export function automaticPaneTitle(state: WorkbenchState, paneId: string, sessions?: any): string {
-  const pane = state.panes[paneId]
-  const app = pane ? state.apps[pane.appId] : undefined
+/** Automatic title of one app instance, before honouring a user-defined rename. */
+export function automaticAppTitle(app: AppInstance | undefined, sessions?: any): string {
   if (!app) return '窗口'
   const override = app.customTitle?.trim()
   if (override) return override
@@ -42,4 +40,10 @@ export function automaticPaneTitle(state: WorkbenchState, paneId: string, sessio
   if (app.kind === 'image') return app.filePath ? baseName(app.filePath) : KIND_LABEL.image
   if (app.kind === 'document') return app.filePath ? baseName(app.filePath) : KIND_LABEL.document
   return KIND_LABEL.terminal
+}
+
+/** Automatic title, before honouring a user-defined window rename. */
+export function automaticPaneTitle(state: WorkbenchState, paneId: string, sessions?: any): string {
+  const pane = state.panes[paneId]
+  return automaticAppTitle(pane ? state.apps[pane.appId] : undefined, sessions)
 }
