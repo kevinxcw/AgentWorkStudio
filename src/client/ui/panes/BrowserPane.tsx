@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
   CornerDownLeft,
+  Cookie,
   ExternalLink,
   Globe2,
+  History,
+  KeyRound,
   LoaderCircle,
   RefreshCw,
   RotateCcw,
@@ -14,77 +17,24 @@ import type { AppInstance } from '../../../shared/types'
 import {
   browserAddressMessage,
   parseBrowserAddress,
-  safeBrowserUrl,
 } from '../../../shared/browserAddress'
-import { errorMessage, workbenchApi } from '../../api'
+import type {
+  BrowserDialogState,
+  BrowserStreamEvent,
+  BrowserViewState,
+} from '../../../shared/browser'
+import { errorMessage, streamBrowser, workbenchApi } from '../../api'
 import { useWorkbench } from '../components/WorkbenchContext'
+import { BrowserDataDialog, type BrowserDataTab } from '../components/BrowserDataDialog'
+import { BrowserSurface, type BrowserSurfaceHandle } from './BrowserSurface'
 
-interface DesktopBrowserReservation {
-  lease: string
-  partition: string
-}
-
-interface DesktopBrowserBridge {
-  acquire(workspace: string): Promise<DesktopBrowserReservation>
-  release(lease: string): Promise<void>
-  onOpenRequested(lease: string, listener: (url: string) => void): () => void
-}
-
-interface BrowserWebview extends HTMLElement {
-  loadURL(url: string): Promise<void>
-  getURL(): string
-  getTitle(): string
-  canGoBack(): boolean
-  canGoForward(): boolean
-  goBack(): void
-  goForward(): void
-  reload(): void
-  isLoading(): boolean
-}
-
-interface BrowserGuestEvent extends Event {
-  isMainFrame?: boolean
-  errorCode?: number
-  errorDescription?: string
-  title?: string
-}
-
-/**
- * DSH Desktop's approved guest bridge. It gives an isolated, process-local
- * partition and lets the main process enforce the final navigation policy.
- * It is intentionally narrower than Electron's webview or Node APIs.
- */
-function desktopBrowserBridge(): DesktopBrowserBridge | undefined {
-  const carrier = (globalThis as typeof globalThis & {
-    dshDesktop?: { protocolVersion?: number; browser?: DesktopBrowserBridge }
-  }).dshDesktop
-  return carrier?.protocolVersion === 1 ? carrier.browser : undefined
-}
-
-const START_ERROR =
-  '此浏览器窗口需要 DSH Desktop 自带的隔离 WebView 桥。当前环境没有兼容的桥；可在 Edge 中打开网址。'
-
-function loadFailureText(event: BrowserGuestEvent): string {
-  if (typeof event.errorCode === 'number' && typeof event.errorDescription === 'string') {
-    return `网页加载失败（${event.errorCode}）：${event.errorDescription}`
-  }
-  return '网页加载失败。请检查网络后重试。'
-}
-
-function isAborted(error: unknown): boolean {
-  const message = errorMessage(error)
-  return message.includes('ERR_ABORTED') || message.includes('(-3)')
-}
-
-/**
- * A workbench window over DSH Desktop's sandboxed webview guest lease.
- *
- * The embedded browser deliberately uses DSH's ephemeral partition. It never
- * imports Edge's profile, cookies or password store. Pages that need the
- * user's saved Edge login are handed to Edge by URL, where Edge's own
- * password manager remains responsible for autofill and the user's consent.
- */
-export function BrowserPane({ appId, paneId }: { appId: string; paneId: string }) {
+function BrowserPaneFrame({
+  appId,
+  paneId,
+}: {
+  appId: string
+  paneId: string
+}) {
   const { state, dispatch } = useWorkbench()
   const app = state.apps[appId]
   if (!app || app.kind !== 'browser') {
@@ -100,260 +50,114 @@ export function BrowserPane({ appId, paneId }: { appId: string; paneId: string }
       key={appId}
       app={app}
       paneId={paneId}
-      workspaceRoot={state.workspaceRoot}
       dispatch={dispatch}
     />
   )
 }
 
+/**
+ * A workbench window over an independent Microsoft Edge/Chromium process.
+ *
+ * DSH's own WebView lease is deliberately not used: DSH keeps its partitions
+ * ephemeral and does not expose persistent sessions or a form-fill channel.
+ * This pane receives JPEG frames and sends input over the authenticated
+ * workbench Host route. The browser therefore never links DSH's Electron
+ * settings and can keep its own local profile across DSH restarts.
+ */
+export function BrowserPane({ appId, paneId }: { appId: string; paneId: string }) {
+  return <BrowserPaneFrame appId={appId} paneId={paneId} />
+}
+
 function BrowserContent({
   app,
   paneId,
-  workspaceRoot,
   dispatch,
 }: {
   app: AppInstance
   paneId: string
-  workspaceRoot: string
   dispatch: ReturnType<typeof useWorkbench>['dispatch']
 }) {
-  const initialUrl = app.browserUrl ?? ''
-  const guestHostRef = useRef<HTMLDivElement>(null)
-  const webviewRef = useRef<BrowserWebview | null>(null)
-  const readyRef = useRef(false)
-  const currentUrlRef = useRef(initialUrl)
-  const pendingUrlRef = useRef<string | undefined>(initialUrl || undefined)
-  const [assignment] = useState(() => ({
-    epoch: 0,
-    initialUrl,
-    workspaceKey: `cwd:${workspaceRoot}`,
-  }))
-  const [epoch, setEpoch] = useState(assignment.epoch)
-  const [currentUrl, setCurrentUrl] = useState(assignment.initialUrl)
+  const currentUrlRef = useRef(app.browserUrl ?? '')
+  const viewRef = useRef<BrowserViewState | null>(null)
+  const surfaceRef = useRef<BrowserSurfaceHandle | null>(null)
+  const [view, setView] = useState<BrowserViewState | null>(null)
+  const [currentUrl, setCurrentUrl] = useState(currentUrlRef.current)
   const [draft, setDraft] = useState<string | null>(null)
-  const [pageTitle, setPageTitle] = useState('')
-  const [phase, setPhase] = useState<'starting' | 'ready' | 'failed'>('starting')
-  const [supportError, setSupportError] = useState<string | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
   const [addressError, setAddressError] = useState<string | null>(null)
+  const [supportError, setSupportError] = useState<string | null>(null)
+  const [streamError, setStreamError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [handoffError, setHandoffError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(Boolean(assignment.initialUrl))
-  const [canGoBack, setCanGoBack] = useState(false)
-  const [canGoForward, setCanGoForward] = useState(false)
+  const [epoch, setEpoch] = useState(0)
+  const [dataTab, setDataTab] = useState<BrowserDataTab | null>(null)
 
-  useEffect(() => {
-    const bridge = desktopBrowserBridge()
-    if (!bridge) {
-      setPhase('failed')
-      setSupportError(START_ERROR)
-      setLoading(false)
-      return
-    }
-    let disposed = false
-    let lease: string | undefined
-    let unsubscribeOpen: (() => void) | undefined
-    let webview: BrowserWebview | undefined
-
-    setPhase('starting')
-    setSupportError(null)
-    setLoadError(null)
-    if (!pendingUrlRef.current && currentUrlRef.current) {
-      pendingUrlRef.current = currentUrlRef.current
-    }
-    if (pendingUrlRef.current) setLoading(true)
-
-    const observeUrl = (raw: string | undefined): void => {
-      const safe = safeBrowserUrl(raw)
-      if (!safe) return
-      currentUrlRef.current = safe
-      setCurrentUrl(safe)
+  const applyState = useCallback((next: BrowserViewState): void => {
+    viewRef.current = next
+    setView(next)
+    if (next.url && next.url !== currentUrlRef.current) {
+      currentUrlRef.current = next.url
+      setCurrentUrl(next.url)
       setDraft(null)
       setAddressError(null)
-      dispatch({ type: 'setBrowserUrl', paneId, url: safe })
+      setHandoffError(null)
+      dispatch({ type: 'setBrowserUrl', paneId, url: next.url })
     }
+  }, [dispatch, paneId])
 
-    const updateNavigation = (): void => {
-      if (!webview || disposed) return
+  useEffect(() => {
+    const controller = new AbortController()
+    let disposed = false
+    setSupportError(null)
+    setStreamError(null)
+    setActionError(null)
+    setAddressError(null)
+
+    void (async () => {
       try {
-        setCanGoBack(Boolean(webview.canGoBack()))
-        setCanGoForward(Boolean(webview.canGoForward()))
-      } catch {
-        // Navigation APIs are briefly unavailable while a guest is destroyed.
-      }
-    }
-
-    const updateTitle = (event?: BrowserGuestEvent): void => {
-      if (!webview || disposed) return
-      try {
-        const observed = typeof event?.title === 'string' && event.title ? event.title : webview.getTitle()
-        setPageTitle(observed || '')
-      } catch {
-        // The guest may have been destroyed between the event and this handler.
-      }
-    }
-
-    const loadInGuest = (target: string): void => {
-      if (!webview || disposed || !readyRef.current) {
-        pendingUrlRef.current = target
-        return
-      }
-      pendingUrlRef.current = undefined
-      setLoadError(null)
-      setLoading(true)
-      void webview.loadURL(target).catch((error: unknown) => {
-        if (disposed || isAborted(error)) return
-        setLoading(false)
-        setLoadError(errorMessage(error))
-      })
-    }
-
-    const onDomReady = (): void => {
-      if (disposed || !webview) return
-      readyRef.current = true
-      setPhase('ready')
-      updateNavigation()
-      const pending = pendingUrlRef.current
-      if (pending) loadInGuest(pending)
-      else setLoading(false)
-    }
-
-    const onStartNavigation = (event: Event): void => {
-      const navigation = event as BrowserGuestEvent
-      if (navigation.isMainFrame === false) return
-      setLoading(true)
-      setLoadError(null)
-    }
-
-    const onNavigate = (): void => {
-      if (!webview || disposed) return
-      try {
-        observeUrl(webview.getURL())
-        updateTitle()
-        updateNavigation()
-      } catch {
-        // A guest can disappear while its final navigation event is dispatched.
-      }
-    }
-
-    const onNavigateInPage = (event: Event): void => {
-      if ((event as BrowserGuestEvent).isMainFrame === false) return
-      onNavigate()
-    }
-
-    const onStopLoading = (): void => {
-      if (disposed) return
-      setLoading(false)
-      onNavigate()
-    }
-
-    const onFailLoad = (event: Event): void => {
-      const failure = event as BrowserGuestEvent
-      if (failure.isMainFrame === false || failure.errorCode === -3) return
-      setLoading(false)
-      setLoadError(loadFailureText(failure))
-    }
-
-    const onFailure = (event: Event): void => {
-      if (disposed) return
-      const failure = event as BrowserGuestEvent
-      const message = `网页进程意外退出${failure.errorDescription ? `：${failure.errorDescription}` : ''}。`
-      setLoading(false)
-      setLoadError(message)
-    }
-
-    const createGuest = async (): Promise<void> => {
-      let reservation: DesktopBrowserReservation
-      try {
-        reservation = await bridge.acquire(assignment.workspaceKey)
-      } catch (error) {
-        if (!disposed) {
-          setPhase('failed')
-          setSupportError(`无法创建隔离浏览器会话：${errorMessage(error)}`)
-          setLoading(false)
+        const opened = await workbenchApi.browserOpen({
+          paneId,
+          ...(currentUrlRef.current ? { url: currentUrlRef.current } : {}),
+          width: 1024,
+          height: 720,
+        })
+        if (disposed || controller.signal.aborted) return
+        applyState(opened)
+        if (opened.status === 'failed') {
+          setSupportError(opened.error ?? '本地浏览器引擎不可用。')
+          return
         }
-        return
+        await streamBrowser(paneId, controller.signal, (event: BrowserStreamEvent) => {
+          if (disposed) return
+          if (event.type === 'state') applyState(event.state)
+          else if (event.type === 'frame') surfaceRef.current?.pushFrame(event.frame)
+          else if (event.type === 'popup') {
+            dispatch({ type: 'createWindow', spec: { kind: 'browser', url: event.url } })
+          }
+        })
+      } catch (problem) {
+        if (disposed || controller.signal.aborted) return
+        if (!viewRef.current) setSupportError(errorMessage(problem))
+        else setStreamError(errorMessage(problem))
       }
-      if (disposed) {
-        void bridge.release(reservation.lease).catch(() => undefined)
-        return
-      }
-      lease = reservation.lease
-      const host = guestHostRef.current
-      if (!host) {
-        void bridge.release(reservation.lease).catch(() => undefined)
-        return
-      }
-      const element = document.createElement('webview') as BrowserWebview
-      webview = element
-      webviewRef.current = element
-      readyRef.current = false
-      element.className = 'browser-webview'
-      element.setAttribute('data-aws-browser-frame', 'webview')
-      element.setAttribute('name', reservation.lease)
-      element.setAttribute('partition', reservation.partition)
-      element.setAttribute('allowpopups', '')
-      element.setAttribute('src', `about:blank#${reservation.lease}`)
-      element.addEventListener('dom-ready', onDomReady)
-      element.addEventListener('did-start-navigation', onStartNavigation)
-      element.addEventListener('did-navigate', onNavigate)
-      element.addEventListener('did-navigate-in-page', onNavigateInPage)
-      element.addEventListener('did-start-loading', () => {
-        if (!disposed) setLoading(true)
-      })
-      element.addEventListener('did-stop-loading', onStopLoading)
-      element.addEventListener('page-title-updated', (event) => updateTitle(event as BrowserGuestEvent))
-      element.addEventListener('did-fail-load', onFailLoad)
-      element.addEventListener('render-process-gone', onFailure)
-      element.addEventListener('destroyed', onFailure)
-      unsubscribeOpen = bridge.onOpenRequested(reservation.lease, (requested) => {
-        if (disposed) return
-        const safe = safeBrowserUrl(requested)
-        if (!safe) return
-        dispatch({ type: 'createWindow', spec: { kind: 'browser', url: safe } })
-      })
-      host.replaceChildren(element)
-    }
-
-    void createGuest()
+    })()
 
     return () => {
       disposed = true
-      unsubscribeOpen?.()
-      webview?.remove()
-      webviewRef.current = null
-      readyRef.current = false
-      if (lease) void bridge.release(lease).catch(() => undefined)
+      controller.abort()
     }
-  }, [assignment.workspaceKey, dispatch, epoch, paneId])
+    // `view` is intentionally read only to choose an error surface; changing
+    // it must not recreate the engine connection or the stream.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applyState, dispatch, epoch, paneId])
 
-  const loadTarget = (target: string): void => {
-    const alreadyThere = currentUrlRef.current === target && readyRef.current
-    currentUrlRef.current = target
-    setCurrentUrl(target)
-    setDraft(null)
+  const navigateTo = useCallback((url: string): void => {
+    setActionError(null)
     setAddressError(null)
-    setLoadError(null)
-    setLoading(true)
-    if (!readyRef.current || !webviewRef.current) {
-      pendingUrlRef.current = target
-      return
-    }
-    if (alreadyThere) {
-      try {
-        webviewRef.current.reload()
-      } catch (error) {
-        setLoading(false)
-        setLoadError(errorMessage(error))
-      }
-      return
-    }
-    pendingUrlRef.current = undefined
-    void webviewRef.current.loadURL(target).catch((error: unknown) => {
-      if (isAborted(error)) return
-      setLoading(false)
-      setLoadError(errorMessage(error))
+    setDraft(null)
+    void workbenchApi.browserNavigate(paneId, url).catch((problem: unknown) => {
+      setActionError(errorMessage(problem))
     })
-  }
+  }, [paneId])
 
   const submitAddress = (): void => {
     const parsed = parseBrowserAddress(draft ?? currentUrl, window.location.origin)
@@ -361,66 +165,71 @@ function BrowserContent({
       setAddressError(browserAddressMessage(parsed.reason))
       return
     }
-    loadTarget(parsed.url)
+    navigateTo(parsed.url)
   }
 
   const reload = (): void => {
-    if (loadError) {
-      setEpoch((value) => value + 1)
-      return
-    }
-    if (!currentUrlRef.current) return
-    if (!readyRef.current || !webviewRef.current) {
-      pendingUrlRef.current = currentUrlRef.current
-      return
-    }
-    setLoadError(null)
-    setLoading(true)
-    try {
-      webviewRef.current.reload()
-    } catch (error) {
-      setLoading(false)
-      setLoadError(errorMessage(error))
-    }
+    if (!currentUrl) return
+    setActionError(null)
+    void workbenchApi.browserReload(paneId).catch((problem: unknown) => {
+      setActionError(errorMessage(problem))
+    })
   }
 
   const goBack = (): void => {
-    try {
-      webviewRef.current?.goBack()
-    } catch {
-      // history is unavailable until dom-ready
-    }
+    setActionError(null)
+    void workbenchApi.browserBack(paneId).catch((problem: unknown) => {
+      setActionError(errorMessage(problem))
+    })
   }
 
   const goForward = (): void => {
-    try {
-      webviewRef.current?.goForward()
-    } catch {
-      // history is unavailable until dom-ready
-    }
+    setActionError(null)
+    void workbenchApi.browserForward(paneId).catch((problem: unknown) => {
+      setActionError(errorMessage(problem))
+    })
+  }
+
+  const retryEngine = (): void => {
+    viewRef.current = null
+    setView(null)
+    setEpoch((value) => value + 1)
+  }
+
+  const reconnectStream = (): void => {
+    setStreamError(null)
+    setEpoch((value) => value + 1)
   }
 
   const handOff = (target: 'edge' | 'default'): void => {
     const url = currentUrlRef.current
     if (!url) return
     setHandoffError(null)
-    void workbenchApi.openBrowserUrl(url, target).catch((error: unknown) => {
-      setHandoffError(errorMessage(error))
+    void workbenchApi.openBrowserUrl(url, target).catch((problem: unknown) => {
+      setHandoffError(errorMessage(problem))
     })
   }
 
-  const bridgeUnavailable = phase === 'failed'
-  const ready = phase === 'ready'
+  const loading = Boolean(view?.loading)
+  const ready = view?.status === 'ready'
+  const statusText = supportError
+    ? '本地浏览器不可用'
+    : !view
+      ? '正在启动本地浏览器…'
+      : view.status === 'failed'
+        ? '本地浏览器引擎已停止'
+        : streamError
+          ? '画面流已断开'
+          : actionError
+            ? '浏览器操作失败'
+            : view.error
+              ? '网页加载失败'
+              : view.loading
+                ? '正在载入…'
+                : view.title || (currentUrl ? '已载入' : '起始页')
   const addressText = draft ?? currentUrl
-  const statusText = bridgeUnavailable
-    ? '内嵌浏览器不可用'
-    : phase === 'starting'
-      ? '正在准备隔离浏览器…'
-      : loadError
-        ? '网页加载失败'
-        : loading
-          ? '正在载入…'
-          : pageTitle || (currentUrl ? '已载入' : '起始页')
+  const showStart = Boolean(view && view.status === 'ready' && !view.error && !currentUrl && !view.dialog)
+  const dataOverlay = dataTab !== null
 
   return (
     <div className="browser-pane" data-testid="browser-pane">
@@ -436,7 +245,7 @@ function BrowserContent({
           className="browser-tool"
           aria-label="后退"
           title="后退"
-          disabled={!ready || !canGoBack}
+          disabled={!ready || !view?.canGoBack}
           onClick={goBack}
         >
           <ChevronLeft size={16} aria-hidden="true" />
@@ -446,7 +255,7 @@ function BrowserContent({
           className="browser-tool"
           aria-label="前进"
           title="前进"
-          disabled={!ready || !canGoForward}
+          disabled={!ready || !view?.canGoForward}
           onClick={goForward}
         >
           <ChevronRight size={16} aria-hidden="true" />
@@ -484,9 +293,42 @@ function BrowserContent({
         </div>
         <button
           type="button"
+          className="browser-data-button"
+          aria-label="浏览历史"
+          title="浏览历史"
+          onClick={() => setDataTab('history')}
+          disabled={!ready}
+        >
+          <History size={14} aria-hidden="true" />
+          <span>历史</span>
+        </button>
+        <button
+          type="button"
+          className="browser-data-button"
+          aria-label="本地密码"
+          title="本地密码与填充"
+          onClick={() => setDataTab('passwords')}
+          disabled={!ready}
+        >
+          <KeyRound size={14} aria-hidden="true" />
+          <span>密码</span>
+        </button>
+        <button
+          type="button"
+          className="browser-data-button"
+          aria-label="Cookie 与站点数据"
+          title="Cookie 与站点数据"
+          onClick={() => setDataTab('cookies')}
+          disabled={!ready}
+        >
+          <Cookie size={14} aria-hidden="true" />
+          <span>站点数据</span>
+        </button>
+        <button
+          type="button"
           className="browser-handoff"
-          aria-label="在 Edge 打开当前网址"
-          title="把网址交给 Edge；账号登录与密码由 Edge 自己处理"
+          aria-label="用日常 Edge 打开当前网址"
+          title="交给日常 Microsoft Edge：使用它自己的账号与设置"
           disabled={!currentUrl}
           onClick={() => handOff('edge')}
           data-testid="browser-open-edge"
@@ -509,65 +351,136 @@ function BrowserContent({
           </button>
         </div>
       )}
+      {actionError && (
+        <div className="browser-banner browser-banner-error" role="alert">
+          {actionError}
+        </div>
+      )}
 
       <div className="browser-viewport" aria-busy={loading}>
-        <div ref={guestHostRef} className="browser-guest" data-testid="browser-guest" />
+        <BrowserSurface
+          ref={surfaceRef}
+          paneId={paneId}
+          title={view?.title ?? ''}
+          ready={Boolean(ready && !streamError)}
+          onInputError={setActionError}
+        />
 
-        {!bridgeUnavailable && phase === 'starting' && (
+        {view?.dialog && (
+          <BrowserNativeDialog
+            key={`${view.dialog.type}:${view.dialog.message}`}
+            paneId={paneId}
+            dialog={view.dialog}
+          />
+        )}
+
+        {!view && !supportError && (
           <div className="browser-overlay" role="status">
             <LoaderCircle size={18} className="spin" aria-hidden="true" />
-            <p>正在准备隔离浏览器…</p>
+            <p>正在启动本地浏览器…</p>
           </div>
         )}
 
-        {bridgeUnavailable && (
+        {supportError && (
           <div className="browser-overlay browser-overlay-error" role="alert">
             <AlertTriangle size={24} aria-hidden="true" />
-            <strong>无法打开内嵌浏览器</strong>
+            <strong>无法打开本地浏览器</strong>
             <p>{supportError}</p>
-            {currentUrl && (
-              <button type="button" className="browser-overlay-action" onClick={() => handOff('default')}>
-                <ExternalLink size={13} aria-hidden="true" /> 用系统浏览器打开
-              </button>
-            )}
-          </div>
-        )}
-
-        {ready && loadError && (
-          <div className="browser-overlay browser-overlay-error" role="alert">
-            <AlertTriangle size={24} aria-hidden="true" />
-            <strong>网页无法加载</strong>
-            <p>{loadError}</p>
             <div className="browser-overlay-actions">
               <button type="button" className="browser-overlay-action" onClick={() => setEpoch((value) => value + 1)}>
                 <RotateCcw size={13} aria-hidden="true" /> 重试
               </button>
-              <button type="button" className="browser-overlay-action" onClick={() => handOff('edge')}>
-                <ExternalLink size={13} aria-hidden="true" /> 在 Edge 打开
+              {currentUrl && (
+                <button type="button" className="browser-overlay-action" onClick={() => handOff('default')}>
+                  <ExternalLink size={13} aria-hidden="true" /> 用系统浏览器打开
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {view?.status === 'failed' && !supportError && (
+          <div className="browser-overlay browser-overlay-error" role="alert">
+            <AlertTriangle size={24} aria-hidden="true" />
+            <strong>本地浏览器引擎已停止</strong>
+            <p>{view.error || '页面已关闭。'}</p>
+            <div className="browser-overlay-actions">
+              <button type="button" className="browser-overlay-action" onClick={retryEngine}>
+                <RotateCcw size={13} aria-hidden="true" /> 重新启动
+              </button>
+              {currentUrl && (
+                <button type="button" className="browser-overlay-action" onClick={() => handOff('edge')}>
+                  <ExternalLink size={13} aria-hidden="true" /> 在 Edge 打开
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {streamError && view?.status !== 'failed' && (
+          <div className="browser-overlay browser-overlay-error" role="alert">
+            <AlertTriangle size={24} aria-hidden="true" />
+            <strong>本地浏览器画面流已断开</strong>
+            <p>{streamError}</p>
+            <div className="browser-overlay-actions">
+              <button type="button" className="browser-overlay-action" onClick={reconnectStream}>
+                <RotateCcw size={13} aria-hidden="true" /> 重新连接
               </button>
             </div>
           </div>
         )}
 
-        {ready && !loadError && !currentUrl && (
+        {view?.status === 'ready' && view.error && !streamError && (
+          <div className="browser-overlay browser-overlay-error" role="alert">
+            <AlertTriangle size={24} aria-hidden="true" />
+            <strong>网页无法加载</strong>
+            <p>{view.error}</p>
+            <div className="browser-overlay-actions">
+              <button type="button" className="browser-overlay-action" onClick={reload}>
+                <RotateCcw size={13} aria-hidden="true" /> 重新载入
+              </button>
+              {currentUrl && (
+                <button type="button" className="browser-overlay-action" onClick={() => handOff('edge')}>
+                  <ExternalLink size={13} aria-hidden="true" /> 在 Edge 打开
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {showStart && !streamError && (
           <div className="browser-start" data-testid="browser-start">
             <div className="browser-start-mark" aria-hidden="true">
               <Globe2 size={32} strokeWidth={1.35} />
             </div>
-            <h3>浏览器</h3>
+            <h3>本地浏览器</h3>
             <p>在上方输入 HTTP(S) 网址开始浏览。</p>
             <p className="browser-start-note">
-              网页运行在 DSH 的临时隔离分区，不使用 Edge 的账号登录或保存的密码。
-              需要 Edge 密码登录时，点「在 Edge 打开」，由 Edge 自己完成填充与验证。
+              画面由本机独立的 Microsoft Edge 引擎渲染，使用工作台自己的持久配置。
+              Cookie、历史与加密密码库保存在本地，不读取你日常 Edge 账号的数据；密码需由这里选择填充。
             </p>
           </div>
+        )}
+
+        {dataOverlay && dataTab && (
+          <BrowserDataDialog
+            paneId={paneId}
+            currentUrl={currentUrl}
+            initialTab={dataTab}
+            onClose={() => setDataTab(null)}
+            onNavigate={navigateTo}
+          />
         )}
       </div>
 
       <footer className="browser-statusbar">
         <span
           className={`browser-status-dot ${
-            loadError || bridgeUnavailable ? 'is-error' : loading || !ready ? 'is-busy' : 'is-ready'
+            supportError || view?.status === 'failed' || view?.error || streamError
+              ? 'is-error'
+              : loading || !view || !ready
+                ? 'is-busy'
+                : 'is-ready'
           }`}
           aria-hidden="true"
         />
@@ -575,11 +488,63 @@ function BrowserContent({
         <span className="browser-status-spacer" />
         <span
           className="browser-isolation-note"
-          title="由 DSH Desktop 的浏览器桥分配进程内临时分区；Cookie 与登录状态不来自 Edge，也不会保存到工作台。"
+          title="由 Workbench Host 启动独立的 Edge 引擎，使用工作台自己的本地 profile。不读取 Edge 日常账号的 Cookie 或密码库。"
         >
-          DSH 隔离会话 · 不共享 Edge 登录
+          {view?.engine || '本地引擎'} · 本地配置
         </span>
       </footer>
+    </div>
+  )
+}
+
+function BrowserNativeDialog({
+  paneId,
+  dialog,
+}: {
+  paneId: string
+  dialog: BrowserDialogState
+}) {
+  const [promptText, setPromptText] = useState(dialog.defaultPrompt ?? '')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  const answer = (accept: boolean): void => {
+    if (busy) return
+    setBusy(true)
+    setProblem(null)
+    const action = accept
+      ? workbenchApi.browserDialog(paneId, true, dialog.type === 'prompt' ? promptText : undefined)
+      : workbenchApi.browserDialog(paneId, false, undefined)
+    void action.catch((error: unknown) => {
+      setProblem(errorMessage(error))
+    }).finally(() => { setBusy(false) })
+  }
+
+  return (
+    <div className="browser-native-dialog-layer" role="presentation">
+      <section className="browser-native-dialog" role="alertdialog" aria-modal="true" aria-label="网页对话框">
+        <strong>{dialog.type === 'beforeunload' ? '要离开这个网页吗？' : '网页提示'}</strong>
+        <p>{dialog.message || '当前页面要求确认。'}</p>
+        {dialog.type === 'prompt' && (
+          <input
+            className="browser-native-dialog-input"
+            value={promptText}
+            onChange={(event) => setPromptText(event.target.value)}
+            autoFocus
+          />
+        )}
+        {problem && <span className="browser-native-dialog-error" role="alert">{problem}</span>}
+        <div className="browser-native-dialog-actions">
+          {dialog.type !== 'alert' && (
+            <button type="button" onClick={() => answer(false)} disabled={busy}>
+              {dialog.type === 'beforeunload' ? '留在此页' : '取消'}
+            </button>
+          )}
+          <button type="button" className="browser-data-primary" onClick={() => answer(true)} disabled={busy}>
+            {dialog.type === 'beforeunload' ? '离开页面' : '确定'}
+          </button>
+        </div>
+      </section>
     </div>
   )
 }

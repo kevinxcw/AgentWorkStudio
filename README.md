@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.10.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.11.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -27,7 +27,17 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
 
-### 0.10.0：内嵌浏览器窗口与 Edge 交接
+### 0.11.0：独立 Edge 引擎的本地浏览器窗口
+
+- **窗口仍然在工作台里**：新建窗口的「浏览器」现在由 Workbench Host 启动独立的无界面 Microsoft Edge/Chromium 进程，使用自己的工作台专用 profile。Host 通过本机 CDP 取渲染帧，经需要 DSH owner 身份的同源 NDJSON 流送到工作台 canvas；鼠标、键盘、滚轮和输入法组合事件只从该窗口送回对应 page target。该路径不使用 DSH 的 WebView lease，也不改 DSH 主进程/fuse。
+- **本地 profile 与记录**：`$DSH_HOME/agent-work-studio/browser/profile` 是独立 Edge 用户数据目录，不读取或写入日常 Edge 账号的 profile。工作台工具栏的「历史」「密码」「站点数据」打开管理页：历史可按标题/URL 搜索、删除与清空；Cookie 按站点列出、可显式显示值、可逐条/全部删除，并可单独清理该站点 storage 与缓存。
+- **密码与填充**：密码只在用户确认或手动保存时进入本地加密库。macOS 上密钥保存在登录 Keychain（`security` CLI），密码记录用 AES-256-GCM 写入模式 0600 的 `credentials.gcm.json`；保存、查看、编辑、删除和填入都要在管理页显式操作。填充仅在当前顶层页面是 HTTPS 或 loopback HTTP 且与记录的精确 origin 一致时可用，不自动提交。该库是我们自己的，不导入 Edge 的密码。
+- **持久化范围**：Host 重新启动会杀掉旧 Edge 进程并在同一专用 profile 上创建新进程，已登录网站仍保有 Cookie；历史和加密密码库也继续存在。工作台 schema 仍为 9，不把 Cookie、历史、密码写进 `workbench-state.json` 或 Session。
+- **边界**：需要本机 Edge（缺失时可显式指定兼容 Chromium 可执行文件）。当前只验证 macOS，Edge 以 headless 方式运行并拒绝下载；没有摄像头/麦克风等权限授予、扩展、passkey、支付卡/地址填充、标签管理、文本搜索/打印或 Agent 浏览器工具。canvas 渲染不提供原生页面的无障碍语义；输入法组合、剪贴板/拖放、文件选择、WebAuthn 与复杂站点的保真度尚未完整验证。
+
+### 0.10.0（历史）：内嵌浏览器窗口与 Edge 交接
+
+> 0.11.0 已把浏览器改为上面的独立 Edge 引擎；本节保留 0.10.0 的旧实现记录。旧 `window.dshDesktop.browser` lease 浏览器与临时分区不再由当前 `BrowserPane` 使用。
 
 - **浏览器窗口**：新建窗口新增「浏览器」（网址可留空打开起始页）；窗口工具栏有后退、前进、刷新、网址栏和「在 Edge 打开」。从 DSH Session 侧栏触发的 `sidebarRight.openTab('browser', { params: { url } })` 同样进入工作台窗口；网页里获准的 `target=_blank` 会打开新的工作台浏览器窗口。
 - **只允许 HTTP(S)**：地址栏裸域名默认补 `https://`；拒绝 `file:`、`data:`、`javascript:`、`chrome:`/`microsoft-edge:` 等协议、内嵌用户名/密码的 URL 和 DSH 自身 origin。Host 在交给外部浏览器前再次校验。
@@ -120,7 +130,7 @@ widthFit/heightFit 重罚低于 19% 宽 / 27% 高的候选
 - 会话列表、当前会话、消息历史、输入框、待处理交互/审批、模型/上下文设置由 DSH 原生逻辑负责；工作台窗口只提供真实 DSH 视图载体，不复制聊天 UI。
 - 插件包的安装、启停、配置与插件页面由 DSH 原生插件管理负责；工作台显示的是 DSH 渲染的真实页面组件。
 - 技能、工具、设置、系统对话框使用 DSH 原生界面。左侧栏导航和视觉仍由 DSH 管理。
-- 连接凭据、账号、受管 DSH 进程、独立 webview/partition：插件没有这些概念，也不保存 DSH 登录信息。
+- 连接凭据、账号、受管 DSH 进程：插件没有这些概念，也不保存 DSH 登录信息。0.11.0 的本地浏览器会启动独立的 Edge 子进程，但只使用自己的专用 profile，不连接 DSH 的 WebView lease。
 
 ## 开发
 
@@ -145,13 +155,15 @@ npm run build
 - `WORKBENCH_PLUGIN_ROOT`：覆盖默认 `os.homedir()` 的根目录。
 - `WORKBENCH_PLUGIN_STATE_DIR`：覆盖插件状态目录。
 - `WORKBENCH_PYTHON`、`WORKBENCH_PTY_BRIDGE`、`SHELL`：选择 Python、终端桥脚本和 shell。
+- `AWS_BROWSER_EXECUTABLE`：指定要启动的 Chromium 系浏览器（默认先查找本机安装的 Microsoft Edge）。
+- `AWS_BROWSER_NO_SANDBOX=1`：仅用于 DSH 的受限测试环境，去掉 Edge 的 renderer sandbox；正常使用不要设置。正式 DSH Host 启动的 Edge 保持自己的 sandbox。
 
-默认状态文件：`$DSH_HOME/agent-work-studio/workbench-state.json`；未设置 `DSH_HOME` 时为 `~/.dsh/agent-work-studio/workbench-state.json`。删除后重新加载会得到干净的默认画布（工作台模式初始为关）。不会保存 DSH 凭据。
+默认状态文件：`$DSH_HOME/agent-work-studio/workbench-state.json`；未设置 `DSH_HOME` 时为 `~/.dsh/agent-work-studio/workbench-state.json`。本地浏览器的独立 Edge profile、`history.json` 与 `credentials.gcm.json` 位于同级 `browser/` 目录。删除后重新加载会得到干净的默认画布（工作台模式初始为关）；不会保存 DSH 凭据。
 
 ## 明确边界
 
-- **不是独立 App**：没有自己的 Electron 主进程、BrowserWindow 或第二个 DSH 连接。没有独立操作系统窗口；工作区和窗口全部位于 DSH 右侧主区域内。浏览器窗口复用 DSH Desktop 自己创建的 webview guest，插件不直接开启 webview/Node 权限。
-- **浏览器边界**：内嵌浏览器不是另一个浏览器内核或 Edge profile。它依赖 DSH Desktop `0.3.0-rc.4` 的 `window.dshDesktop.browser` guest lease/preload 契约与主进程导航策略（升级 DSH 需复验）；分区是 DSH 进程内按 cwd 共享的临时分区，不读取或导入 Edge 账号、Cookie、历史、收藏或密码。权限请求、下载、扩展、摄像头/麦克风/定位/通知和密码管理器不提供；DSH Web 或没有兼容 bridge 时显示不可用。`browserUrl` 只恢复地址，不恢复 SPA 表单、标签页、后退/前进历史或登录态；「在 Edge 打开」只把 URL 交给 Edge，密码填充完全由 Edge 负责。
+- **不是独立 DSH 客户端**：插件没有自己的 Electron 主进程、BrowserWindow 或第二个 DSH 连接；工作区和窗口仍位于 DSH 右侧主区域内。0.11.0 的「浏览器」是 Workbench Host 启动的独立无界面 Edge 子进程，画面经受认证的同源流画入工作台 canvas，不是 DSH 的 WebView。
+- **浏览器边界**：独立 Edge 使用工作台自己的持久 profile（`browser/profile`），不读取或导入日常 Edge 账号的 Cookie、历史、收藏或密码。密码库是我们自己的 OS 密钥保护 AES-GCM 文件；填充需在管理页选择，只匹配精确 HTTPS/loopback origin。下载由 Chromium 拒绝，权限请求不授予，不提供扩展、passkey、支付卡/地址填充、标签管理、打印或 Agent 工具。需要本机 Edge；DSH Web 或没有可用浏览器时显示错误说明。canvas 模式的无障碍、输入法组合、文件选择、WebAuthn 与大站点保真度仍是已知边界。
 - **主题一致不等于复制 DSH**：插件使用 DSH 的 token；DSH 原生插件页、会话页仍是原生组件。无权限时不读取/改写 DSH 的内部状态。
 - **视图复用依赖当前 DSH client slot 实现**：会话通过 DSH 自己的 `conversation.content` 工厂装入每个窗口的 `SessionProvider`；其它原生 `main` 页面通过按版本适配的 live slot bridge 复用真实组件与授权 props。升级 DSH 后需复验；不是稳定的跨版本公共 SDK。
 - **DSH 身份与权限是唯一边界**：Host route 需要当前 DSH 已认证 owner，不接受其他 peer。文件/终端操作由同用户 Node 进程执行，是产品路径校验而不是 OS 隔离沙箱。
@@ -184,7 +196,12 @@ src/host/openUrl.ts                    校验 URL 后无 shell 地交给系统�
 src/client/index.tsx                   Client apply：controller、style、bridge、slot 注册
 src/client/workbenchController.ts      全局模式、Session 引用、保存、导航编排
 src/client/nativeBridge.ts             捕获真实 DSH main 页面并转成工作台窗口
-src/client/ui/panes/BrowserPane.tsx    DSH guest lease 浏览器窗口、导航、错误与 Edge 交接
+src/host/remoteBrowser.ts             独立 Edge 进程/CDP、帧流、输入、Cookie、填充与填充判断
+src/host/browserStore.ts              历史与系统密钥保护的密码库
+src/host/vaultKey.ts                  macOS Keychain 浏览器密码库密钥
+src/client/ui/panes/BrowserPane.tsx   本地浏览器窗口：导航、历史/密码/站点数据管理入口与 Edge 交接
+src/client/ui/panes/BrowserSurface.tsx 远程网页 canvas、帧解码和鼠标/键盘/输入法桥
+src/client/ui/components/BrowserDataDialog.tsx 历史、密码、Cookie 管理界面
 src/client/ui/WorkbenchPanel.tsx       工作区标签与右键菜单、全局新建入口、拖动层、焦点与动画
 src/client/ui/components/NewWindowDialog.tsx       统一新建窗口：类型/设置/四向位置/文件浏览器
 src/client/ui/components/ContextMenu.tsx           通用可访问右键菜单

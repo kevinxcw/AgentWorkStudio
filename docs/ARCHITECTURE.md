@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-20。版本 `0.10.0`，DSH Desktop `0.3.0-rc.4`。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史，当前增量见「0.10.0 内嵌浏览器窗口与 Edge 交接」、「0.9.0 侧栏/链接窗口桥与 PDF 缩放渲染」以及更早章节。
+更新：2026-12-20。版本 `0.11.0`，DSH Desktop `0.3.0-rc.4`。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；当前浏览器增量见「0.11.0 独立 Edge 引擎的本地浏览器」，0.10.0 及更早章节为历史。0.11.0 的浏览器数据由 Workbench Host 启动的独立 Edge 进程管理，不占 DSH 的 WebView lease。
 
 ## 总览
 
@@ -196,7 +196,36 @@ DSH Desktop / DSH Web Client
 - 工作区 tab 的 `onContextMenu` 只显示三项：新建工作区(`addPage`)、重命名(内联 input，Enter/blur 提交，Esc 取消，不允许空名/上限40)、关闭(`deletePage`，最后一个禁用，仍走脏文档确认+PTY kill)。没有关闭其他/复制。双击 tab 也进入同一内联重命名；「新工作区」按钮保留。
 - `PageSurface` 使用 `useLayoutEffect` 量每个 `.pane-slot` 的 `getBoundingClientRect`，布局/展开状态改变时做 FLIP：已有窗口从旧矩形 `translate+scale` 到新矩形，新窗口淡入/轻微 scale；`takeLayoutOrigin(paneId)` 从拖拽 pointerup 的 preview 矩形提供起始运动原点。窗口关闭先 `is-closing` 150ms 淡出，再删结构，FLIP 让邻窗平滑补位；`split` 分隔线拖动期间 (`body.is-resizing-split`) 不做 FLIP，避免延迟。`prefers-reduced-motion` 跳过 JS 动画并 CSS 关闭过渡；不改变布局/状态逻辑。
 
-## 0.10.0 内嵌浏览器窗口与 Edge 交接
+## 0.11.0 独立 Edge 引擎的本地浏览器
+
+### 为什么换引擎
+
+DSH Desktop 的 `DesktopBrowserGuests` 只给工作台一个进程内临时 `webview` lease：`window.dshDesktop.browser` 只有 `acquire/release/onOpenRequested`，主进程重写 webview 偏好并抹掉 `preload`，浏览器数据没有持久化/Cookie/填充 API；当前安装的 Electron 还没启用 `cookieEncryption` fuse。0.11.0 没有改 DSH，也没有把它的 lease 改成持久；浏览器改为 Workbench Host 启动的独立 Edge/Chromium 渲染进程。
+
+### 引擎、帧流与输入
+
+- `RemoteBrowserManager`（`src/host/remoteBrowser.ts`）懒启动本机 Edge（优先 Microsoft Edge，另有本机 Chrome/Chromium 回退和 `AWS_BROWSER_EXECUTABLE`），参数为 `--headless=new`、`--remote-debugging-port=0`、`--remote-debugging-address=127.0.0.1`、专用 `--user-data-dir=<stateDir>/browser/profile`、禁止首启/同步/后台服务等。正常 Host 启动保留 Edge 自己的 renderer sandbox；只有显式测试环境 `AWS_BROWSER_NO_SANDBOX=1` 才加 `--no-sandbox`，真实 DSH Host 的验证进程没有这个 flag。
+- Host 用 Node 的 WebSocket 连 stderr 给出的 CDP endpoint；`Browser.getVersion` 给出引擎名称，`Browser.setDownloadBehavior({behavior:'deny'})` 拒绝下载。每个浏览器 pane 创建独立 page target 并 `Target.attachToTarget(flatten:true)`；新建时清掉启动 `about:blank` 历史，避免后退第一页落到空白。
+- `Page.startScreencast` 发 JPEG 帧（quality 68），`Page.screencastFrameAck` 的 frame `sessionId` 是数字（0.11 实测 bug：原用 string 检查导致只收到首帧）。Host 只保留最新帧，经需要 DSH owner 身份且带 `x-agent-work-studio: 1` 的 POST `/agent-work-studio/api/browser/stream` 输出 NDJSON；收到 `state`、`frame`（base64）、`popup` 事件。该路由由 `src/host/index.ts` 流式响应，慢客户端时丢弃新帧以作背压。`client/api.ts` 的 `streamBrowser()` 用 fetch 流解析，不通过轮询。
+- `BrowserSurface`（canvas）用 `createImageBitmap` 画 JPEG，并处理 pointer、wheel、keydown/up、composition、paste。客户端把输入按帧批为 POST `browser/input`；Host 校验 pane 与事件形状后调用 CDP `Input.dispatchMouseEvent`/`dispatchKeyEvent`/`insertText`/`imeSetComposition`。坐标以当前 canvas/远端 deviceWidth 比例映射。`ResizeObserver` 节流调用 `Emulation.setDeviceMetricsOverride`；DOM 页面本身在远端进程，因此不接触 DSH 的 DOM、Node 或 preload。
+- 状态来自 CDP：`Page.frameNavigated`/`navigatedWithinDocument`、main frame load 事件、`Target.targetInfoChanged`、`Page.getNavigationHistory`；load 完成后读取 title/location。`target=_blank` 的新目标用 `Target.targetCreated` 的 `openerId` 识别，Host 广播 `{type:'popup',url}` 给来源 pane，工作台 reducer 新建 browser 窗口后自己打开新 target；原 target 关闭。
+- Host 维护 `BrowserViewState`（engine、url、title、loading、canGoBack/Forward、error、dialog）。JavaScript alert/confirm/prompt 会变成状态中的 `dialog`，由工作台的 `browser/dialog` 路由调用 `Page.handleJavaScriptDialog`；加载失败或 target/engine 崩溃进入错误 overlay，重试或重连由 `BrowserPane` 的 epoch 重开流或重建 target。工作台 state 仍只在 `AppInstance.browserUrl` 保存最后规范化 URL，sheet/历史/密码/ Cookie 不进 schema。
+
+### 本地数据与密码
+
+- `BrowserProfileStore`（`src/host/browserStore.ts`）拥有 `stateDir/browser/history.json` 与 `credentials.gcm.json`。历史只记录顶层 HTTP(S) 已提交导航与标题，短时间重复 URL 合并，最多 5000 条；支持查询、单条删除、清空。历史文件、浏览器 profile 均位于 Workbench stateDir，不发送给 Session/模型。
+- 密码记录字段是站点 origin、用户名、加密的密码、时间戳。`credentials.gcm.json` 整体使用 AES-256-GCM（随机 nonce + AAD），文件写入时 0600；主密钥是 32 字节随机值，macOS 上 `MacKeychainVaultKeyProvider` 通过系统 `security` CLI 写入/读取登录 Keychain，避免把主密钥放在文件中。密码读/解密只发生在 Host；管理页只列 origin/username/updatedAt，显示/编辑/复现要单独操作。用错系统密钥时解密失败，旧加密文件不覆盖。
+- 工具栏「密码」打开 `BrowserDataDialog`：可手动新增/更新（表单）、从当前页面显式「读取当前页面登录」→ Host 暂存在内存（5 分钟过期的一次性 token）→ 用户确认保存；可逐条删除、显示密码、填入。`BrowserSurface` 不参与密码通道。`RemoteBrowserManager.fillCredential` 以 Host 当前 page URL 的 `browserCredentialOrigin` 校验精确 HTTPS/loopback origin，再由 CDP `Runtime.evaluate` 找当前顶层文档的用户名/密码 input，用 native setter + input/change 事件填入，不自动提交。`captureLogin` 也只读当前顶层表单，返回密码只在 Host 临时 token 内；渲染器只收 origin/username/token。
+- Cookie 管理由 `Storage.getCookies` 返回当前 profile 的 Cookie 元数据，删除走 `Network.deleteCookies`（0.11 实测 `Storage.deleteCookies` 不存在），全部清空走 `Storage.clearCookies`。「清除此站点存储」调 `Storage.clearDataForOrigin` 时故意不含 cookies 类型，实测 localStorage 清掉而 cookie 保留；清缓存用 `Network.clearBrowserCache`。管理页默认遮罩值，只有显式显示才展示；provider 的 cookie DB 在专用 profile 内，不使用日常 Edge 配置。
+- 对话/弹窗操作、密码保存/清除、Cookie 清除、历史清空都走 Workbench Host 的 owner-only POST 路由；`WorkbenchHost.dispose` 关掉流、关闭 browser target、Browser.close、必要 SIGTERM/SIGKILL，并等待 store flush。`WorkbenchController.commit` 在 browser app 被删除/替换时调用 `browser/close`。
+
+### 真实验证记录与边界
+
+`0.11.0` 的真实 DSH Host 验证了 Edge 进程启动、页面渲染、鼠标/键盘输入、表单登录、Cookie 读写/清除、历史记录/清空、密码捕获/Keychain 保存/填入/删除、Host 重启后的 Cookie 与密码持久化（禁用再启用插件使旧 Edge 退出）。未完整验证的操作及 canvas 的人因限制见 `STATUS.md`；不能用这些能力声称原生 Edge 账号/密码库已被导入。
+
+## 0.10.0 内嵌浏览器窗口与 Edge 交接（历史）
+
+> 以下 0.10.0 记录已由 0.11.0 取代；当前 `BrowserPane` 不调用 `window.dshDesktop.browser`。保留只为追溯旧 lease/临时分区设计与验证。
 
 ### 复用的 DSH guest bridge
 

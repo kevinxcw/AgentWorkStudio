@@ -5,7 +5,9 @@ import { WorkbenchFiles } from './files.js'
 import { WorkbenchDocuments, type WorkbenchDocumentsOptions } from './documents.js'
 import { TerminalManager, type TerminalManagerOptions } from './terminals.js'
 import { openBrowserHandoff, type BrowserHandoffTarget } from './openUrl.js'
+import { RemoteBrowserManager, type RemoteBrowserOptions } from './remoteBrowser.js'
 import { isSafeBrowserUrl } from '../shared/browserAddress.js'
+import type { BrowserStreamEvent } from '../shared/browser.js'
 import type { WorkbenchBootstrap } from '../shared/types.js'
 
 export interface WorkbenchHostOptions {
@@ -16,6 +18,8 @@ export interface WorkbenchHostOptions {
   documents?: WorkbenchDocumentsOptions
   /** Test hook for handing a validated browser URL to the OS or Edge. */
   openUrl?: (url: string, target: BrowserHandoffTarget) => Promise<void>
+  /** Independent Edge/Chromium renderer for the local browser window. */
+  browser?: Omit<RemoteBrowserOptions, 'stateDir'>
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -45,6 +49,7 @@ export class WorkbenchHost {
   readonly documents: WorkbenchDocuments
   readonly store: StateStore
   readonly terminals: TerminalManager
+  readonly browser: RemoteBrowserManager
   private readonly openUrl: (url: string, target: BrowserHandoffTarget) => Promise<void>
 
   constructor(options: WorkbenchHostOptions) {
@@ -55,6 +60,7 @@ export class WorkbenchHost {
     this.documents = new WorkbenchDocuments(this.files, options.documents)
     this.store = new StateStore(this.stateDir)
     this.openUrl = options.openUrl ?? ((url, target) => openBrowserHandoff(url, target))
+    this.browser = new RemoteBrowserManager({ ...options.browser, stateDir: this.stateDir })
     this.terminals = new TerminalManager({
       ...options.terminal,
       cwd: options.terminal?.cwd ?? this.root,
@@ -95,6 +101,58 @@ export class WorkbenchHost {
         await this.openUrl(body.url, body.target)
         return { opened: true }
       }
+      case 'browser/open':
+        return this.browser.openBrowser(body)
+      case 'browser/navigate':
+        return this.browser.navigateBrowser(body)
+      case 'browser/reload':
+        return this.browser.reloadBrowser(body)
+      case 'browser/back':
+        return this.browser.historyStep(body.paneId, -1)
+      case 'browser/forward':
+        return this.browser.historyStep(body.paneId, 1)
+      case 'browser/resize':
+        return this.browser.resizeBrowser(body)
+      case 'browser/input':
+        return this.browser.inputBrowser(body)
+      case 'browser/dialog':
+        return this.browser.answerDialog(body)
+      case 'browser/close':
+        return this.browser.closeBrowser(body)
+      case 'browser/history/list':
+        return this.browser.historyList(body)
+      case 'browser/history/delete':
+        return this.browser.historyDelete(body)
+      case 'browser/history/clear':
+        return this.browser.historyClear()
+      case 'browser/passwords/list':
+        return this.browser.credentialsList()
+      case 'browser/passwords/save':
+        return this.browser.addCredential(body)
+      case 'browser/passwords/delete':
+        return this.browser.credentialsDelete(body)
+      case 'browser/passwords/clear':
+        return this.browser.credentialsClear()
+      case 'browser/passwords/reveal':
+        return this.browser.readCredential(body)
+      case 'browser/passwords/capture':
+        return this.browser.captureLogin(body)
+      case 'browser/passwords/confirm-capture':
+        return this.browser.saveCapturedLogin(body)
+      case 'browser/passwords/fill':
+        return this.browser.fillCredential(body)
+      case 'browser/cookies/list':
+        return this.browser.cookiesList(body)
+      case 'browser/cookies/delete':
+        return this.browser.cookiesDelete(body)
+      case 'browser/cookies/clear':
+        return this.browser.cookiesClear(body)
+      case 'browser/site-data/clear':
+        return this.browser.clearSiteData(body)
+      case 'browser/cache/clear':
+        return this.browser.clearCache(body)
+      case 'browser/data/clear':
+        return this.browser.clearBrowserData(body)
       case 'fs/write-file':
         return this.files.writeFile(body.path, body.content)
       case 'fs/stat':
@@ -119,7 +177,16 @@ export class WorkbenchHost {
     }
   }
 
+  subscribeBrowser(
+    paneId: unknown,
+    send: (event: BrowserStreamEvent) => void,
+    close: () => void,
+  ): () => void {
+    return this.browser.subscribeBrowser(paneId, send, close)
+  }
+
   dispose(): void {
     this.terminals.dispose()
+    void this.browser.dispose()
   }
 }
