@@ -59,73 +59,6 @@ function readJson(req: IncomingMessage): Promise<unknown> {
   })
 }
 
-/**
- * Keep a long-lived owner-only response for encoded frames and state. Each
- * JSON line is one event; the matching Client fetch is aborted on unmount.
- */
-function serveBrowserStream(
-  host: WorkbenchHost,
-  body: unknown,
-  res: ServerResponse,
-): Promise<void> {
-  return new Promise((resolveStream) => {
-    let cleaned = false
-    let blocked = false
-    let unsubscribe: (() => void) | undefined
-    const paneId = typeof body === 'object' && body !== null
-      ? (body as { paneId?: unknown }).paneId
-      : undefined
-
-    const cleanup = (): void => {
-      if (cleaned) return
-      cleaned = true
-      unsubscribe?.()
-      unsubscribe = undefined
-      res.off('drain', onDrain)
-      res.off('close', onClose)
-      resolveStream()
-    }
-    const finish = (): void => {
-      if (cleaned) return
-      try {
-        if (!res.writableEnded) res.end()
-      } catch { /* the peer already went away */ }
-      cleanup()
-    }
-    const onClose = (): void => { cleanup() }
-    const onDrain = (): void => { blocked = false }
-
-    res.once('close', onClose)
-    res.on('drain', onDrain)
-    res.on('error', onClose)
-    try {
-      res.writeHead(200, {
-        'content-type': 'application/x-ndjson; charset=utf-8',
-        'cache-control': 'no-store',
-        'x-accel-buffering': 'no',
-      })
-      res.flushHeaders()
-      unsubscribe = host.subscribeBrowser(paneId, (event) => {
-        if (cleaned) return
-        if (blocked && event.type === 'frame') return
-        try {
-          const accepted = res.write(`${JSON.stringify(event)}\n`)
-          if (!accepted) blocked = true
-        } catch {
-          finish()
-        }
-      }, finish)
-    } catch (error) {
-      if (!res.headersSent) {
-        sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
-      } else {
-        try { res.destroy() } catch { /* already closed */ }
-      }
-      cleanup()
-    }
-  })
-}
-
 function createRoute(host: WorkbenchHost): WebRoute {
   return {
     kind: 'prefix',
@@ -152,17 +85,9 @@ function createRoute(host: WorkbenchHost): WebRoute {
       const route = pathname.slice(API_PREFIX.length + 1)
       try {
         const body = await readJson(req)
-        if (route === 'browser/stream') {
-          await serveBrowserStream(host, body, res)
-          return
-        }
         const value = await host.handle(route, body)
         sendJson(res, 200, { ok: true, value })
       } catch (error) {
-        if (res.headersSent) {
-          try { res.destroy() } catch { /* already gone */ }
-          return
-        }
         const message = error instanceof Error ? error.message : String(error)
         sendJson(res, 400, { ok: false, error: message })
       }

@@ -37,7 +37,7 @@ const CATEGORIES: Array<{
   { id: 'editor', label: '编辑器', hint: '空白文档、Markdown 或只读文档', Icon: FileCode2 },
   { id: 'terminal', label: '终端', hint: '在指定目录启动本地 shell', Icon: SquareTerminal },
   { id: 'session', label: 'Session', hint: '选择已有会话或新建', Icon: MessageSquareText },
-  { id: 'browser', label: '浏览器', hint: '独立 Edge 引擎的本地 HTTP(S) 浏览器', Icon: Globe2 },
+  { id: 'browser', label: '浏览器', hint: '隔离 WebView 中的 HTTP(S) 网页', Icon: Globe2 },
   { id: 'dsh-page', label: 'DSH 页面', hint: '一个原生插件页面', Icon: PanelsTopLeft },
 ]
 
@@ -541,8 +541,8 @@ export function NewWindowDialog({
                       />
                     </label>
                     <p className="aws-form-hint">
-                      由本机独立的 Microsoft Edge 引擎渲染，使用工作台自己的本地配置。
-                      可持久保存 Cookie、历史与加密密码；不读取你日常 Edge 账号的数据。
+                      网页运行在 DSH 的临时隔离分区，不使用 Edge 账号或保存的密码。
+                      需要时可在窗口工具栏把当前网址交给 Edge，由 Edge 的密码管理器负责登录。
                     </p>
                   </section>
                 )}

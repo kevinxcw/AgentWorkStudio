@@ -1,6 +1,6 @@
 {
   "name": "@local/agent-work-studio",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "private": true,
   "type": "module",
   "description": "A DeepSeek Harness plugin that turns the main area into a tiled workbench with real session/plugin views, inline Markdown Live Preview and LaTeX, read-only PDF/Office/image viewers and global editor settings.",

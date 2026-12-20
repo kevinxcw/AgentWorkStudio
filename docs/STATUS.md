@@ -1,23 +1,25 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-20。版本 `0.11.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-20。版本 `0.11.1`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
 
-## 0.11.0 结论
+## 0.11.1 结论
 
-`0.11.0` 将浏览器改为 **Workbench Host 启动的独立无界面 Microsoft Edge 引擎**，画面和输入经插件自己的同源桥进现有工作台窗口；不修改 DSH Desktop 的 WebView/fuse/主进程。原有窗口入口、地址解析和「在 Edge 打开」交接保留，schema 仍为 9。
+`0.11.1` 撤回 0.11.0 的独立无头 Edge 浏览器，恢复 0.10.0 的 DSH 原生 WebView 浏览器；其余工作台能力与 schema 9 不变。
 
-- **实现**：`src/host/remoteBrowser.ts` 用 `--headless=new`、专用 `--user-data-dir` 和临时 loopback CDP 端口启动 Edge；`Page.startScreencast` JPEG 帧经 owner-only NDJSON 路由送到 `BrowserSurface` canvas，鼠标/键盘/滚轮/输入法组合借 CDP 回送。`BrowserPane` 再不调用 `window.dshDesktop.browser.acquire`，检查或改动 DSH 自身的浏览器存储均与此无关。
-- **本地数据**：独立 profile 在 `$DSH_HOME/agent-work-studio/browser/profile`；历史在 `history.json`；密码库在 `credentials.gcm.json`（AES-256-GCM，文件 0600，主密钥在 macOS 登录 Keychain）。三者不写入 `workbench-state.json`、Session 或模型上下文。
-- **管理页**：工具栏有「历史」「密码」「站点数据」三个入口（外加保留的「在 Edge 打开」）。历史支持按标题/URL 搜索、单条删除和清空；密码支持读取当前页面登录、显式确认保存、新增/编辑/逐条显示、删除和「填入」；站点数据支持列出 Cookie、逐条/全部删除、清除站点 storage 与缓存。密码填充只在当前顶层页面为 HTTPS 或 loopback HTTP 且精确 origin 匹配时可用，不自动提交。
-- **真实 DSH 验证（macOS，DSH Desktop 0.3.0-rc.4，实际使用 Edge 159.0.4402.55）**：在独立「工作区 4」新建本地浏览器并访问 `http://127.0.0.1:47821/login`；真实点击/键盘向远端用户名和密码字段输入，点击「登录测试站点」后服务端收到 `alice` / 测试密码，页面的 HttpOnly Cookie 生效并显示「已登录」。历史页真实列出访问条目并清空。密码页真实读取当前页面登录、确认保存（Keychain 成功）、显示 `alice`、点击「填入」后远端用户名和密码字段被填入。Cookie 页真实列出 `aws-session` 并显示 HttpOnly；点击「清除全部 Cookie」并确认后重载页面，登录态消失。
-- **跨 Host 重启**：禁用后再启用插件（Host 重新创建并终止/重启 Edge 进程）后，新 Host 恢复登录态页面（凭据 Cookie 已从专用 profile 读回），密码列表仍能读取并成功「填入」保存的登录；证明 Cookie 持久化、加密密码库与 Keychain 读取在真实 DSH 中生效。完整退出并重开 DSH Desktop 进程未在本轮执行，不宣称已验证该操作。
-- **清理**：测试密码/历史/Cookie 均经 UI 删除；删除测试创建的 `browser/` 目录（验证前不存在），关闭「工作区 4」并切回原工作区；真实状态中保留原有 3 个工作区、7 个 apps、1 个文档。测试 HTTP 服务、临时目录和测试夹具已停止/删除。日志中的 `405` 是热重载瞬间旧 Client 对新 Host 的短暂保存失败；切回工作区后显示「已保存」。
-- **自动验证**：17 个测试文件、158/158 通过；Client/Host typecheck、Node strict 未使用项检查通过（见下方最新命令结果）。`tests/remoteBrowser.test.ts` 覆盖 origin 规则、历史增删查、AES-GCM 密文不含明文、重开可解密、错误密钥不覆盖、可执行文件发现。`tests/viewContracts.test.ts` 锁定独立引擎/canvas 且不读取日常 Edge profile。
-- **已知边界**：只验证 macOS 与当前 Edge 版本；中文输入法组合、剪贴板粘贴/复制、拖放、文件选择、WebAuthn/passkey、媒体权限、窗口弹窗、站点保真度、长时性能和复杂多窗口没有完整实测。canvas 使网页内容对辅助技术只有图像/键盘输入标签，不是原生页面的无障碍树。下载通过 CDP 拒绝但未逐一触发；没有标签管理、文本搜索/打印、扩展、支付卡/地址填充或 Agent 工具。`BrowserPane` 不再使用 DSH WebView，故 DSH Web profile 也不具备该本地引擎。
+- **回退原因（已复现）**：0.11.0 写死单倍截图/低质量 JPEG，并在窗口大于初始 1024×720 后继续用旧截图上限；同一次探针中 1400×900 视口只收到 1024×658 的位图再铺满画布。鼠标坐标按位图像素换算却作为 CSS 视口坐标发送：视觉上悬停 `(1100,150)` 页面实际收到 `(805,110)`，悬浮菜单不触发；点击 `(1075,730)` 实际点中 `(786,534)` 的另一个控件。关闭探针确认 `closeBrowser` 后页面数归零但 Edge 进程仍活，重新打开复用同一 PID；生产态也见到 0 个浏览器窗格时后台 Edge 仍有 B 站页面与音频服务子进程。只改参数无法消除浏览器原生浮层缺失，且重新设计帧/坐标/生命周期超出小修范围，因此整体撤回。
+- **恢复内容**：恢复 `BrowserPane` 的 DSH guest lease、工具栏/错误态/Edge URL 交接和 0.10.0 样式；删除 `RemoteBrowserManager`/`browserStore`/`vaultKey`、canvas `BrowserSurface`、`BrowserDataDialog`、`src/shared/browser.ts`、远程浏览器 Host 路由与帧流、数据管理入口和 0.11.0 专用测试。`scripts/` 不启动浏览器。工作台状态没有改写，仍为 schema 9。
+- **保留数据**：0.11.0 期间保存在 `~/.dsh/agent-work-studio/browser/` 的 `history.json`、profile 与可能存在的密码库未删除、未迁移，当前 0.11.1 不读取。浏览器回到「仅持久化最后 URL；Cookie 随 DSH 进程；无历史/密码管理/自动填充」的 0.10.0 行为。
+- **0.11.1 自动验证**：恢复后的测试集 **16 文件 153/153 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；`npm audit --omit=dev` 为 0 vulnerabilities，`npm pack --dry-run` 为 29 files（1.85 MB packed / 5.87 MB unpacked，包含保留的调研文档，无远程浏览器实现文件）。构建前清理输出目录，确认旧的 `out/host/remoteBrowser.js`、`browserStore.js`、`vaultKey.js` 不再存在，避免链接目录带着旧 Host 产物。
+- **真实 DSH 验证**：见下文「0.11.1 真实 DSH 复验」；0.10.0 的原始验证细节保留作基线。
 
-## 0.10.0 结论（历史）
+## 0.11.1 真实 DSH 复验
 
-> 以下为 0.10.0 已交付版本的记录；0.11.0 起浏览器窗口已改为上面的独立 Edge 引擎，不再使用 DSH guest lease。保留本节用于追溯校验历史与交接来源。
+- 用 0.11.1 的最终构建停用并重新启用 `@local/agent-work-studio`，再重载 DSH renderer；原工作区窗口/文档仍在，schema 仍为 9。旧 0.11.0 遗留的专用 headless Edge 进程（只使用 `~/.dsh/agent-work-studio/browser/profile`）已在确认没有浏览器窗格后停止。
+- 在原本空白的「工作区 4」用「新建窗口 → 浏览器」打开临时本地 HTTP 页 `http://127.0.0.1:47823/`。窗口实际显示 DSH 原生 `<webview>`：标题 `浏览器 · 127.0.0.1`、地址栏 URL、页面中文正常清晰渲染，状态栏为「DSH 隔离会话 · 不共享 Edge 登录」。
+- 真实网页按钮「点击验证」通过可访问性点击后，原页文本由「等待点击」变为「点击成功」；对仅带 CSS `:hover` 规则的「悬停验证」目标做一次点击后，页内悬浮提示「悬浮菜单已显示」出现（不是 canvas 画面）。随后关闭该窗口返回「空白工作区」，schema 状态为 7 apps、0 个 browser app，未留下工作台专用 headless Edge 进程；临时 HTTP server 已停止，并切回验证前的工作区。
+- 这轮只复验回退主链路与关闭行为；0.11.0 的远程浏览器专项测试已随实现删除。0.10.0 的完整历史真实验证（example.com、后退/前进、target=_blank、整页 reload 恢复等）见上一节，未在 0.11.1 重复全套。
+
+## 0.10.0 结论
 
 `0.10.0` 新增工作台内嵌浏览器窗口，并把「使用 Edge 已保存账号/密码」限定为**安全交接 URL 到 Edge**，不读取 Edge 数据：
 
@@ -27,7 +29,7 @@
 - **安全解析**：共享 `src/shared/browserAddress.ts` 只接受 HTTP(S)、拒绝内嵌用户名/密码、`file:`/`javascript:`/`data:`/`chrome:`/`microsoft-edge:` 及 DSH 自身 origin；裸域名补 https。Host `browser/open-external` 再次验证 URL 与 target，不暴露通用命令执行。
 - **迁移**：schema 1–8 合法状态迁移到 9；7/8 只升版本并过当前 validator，6/4/5/1–3 走既有补 `paneUi`/`editorSettings`/绝对路径链。旧布局/窗口/文档未丢。
 
-## 0.10.0 自动与真实 DSH 验证（历史）
+## 0.10.0 自动与真实 DSH 验证
 
 - **自动验证**：**16 个测试文件，153/153 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check`、`npm audit --omit=dev` 0 vulnerabilities、`npm pack --dry-run` 28 files（1.8 MB packed / 5.8 MB unpacked）。`tests/browser.test.ts` 新增 9 项（URL 策略/凭据与 DSH origin 拒绝、窗口创建/更新/非法拒绝、标题、schema 8→9、Edge 命令/失败、Host 校验），`sidebarBridge` +1（browser tab→窗口且非法 URL 被丢弃），`viewContracts` +1（DSH lease，不读 Edge profile，handoff 无 shell）。相关 4 个原测试文件更新 schema 9 预期。
 - **真实 DSH Desktop（macOS，0.3.0-rc.4）**：

@@ -421,14 +421,6 @@ export class WorkbenchController {
 
   private commit(next: WorkbenchState): void {
     const previous = this.snapshot.state
-    if (previous) {
-      for (const [paneId, pane] of Object.entries(previous.panes)) {
-        const app = previous.apps[pane.appId]
-        if (app?.kind !== 'browser') continue
-        if (next.panes[paneId]?.appId === app.id) continue
-        void workbenchApi.browserClose(paneId).catch(() => undefined)
-      }
-    }
     if (previous && this.sidebarBridge) {
       for (const [paneId, pane] of Object.entries(previous.panes)) {
         const app = previous.apps[pane.appId]

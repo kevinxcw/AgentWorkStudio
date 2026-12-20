@@ -1,6 +1,6 @@
 # Agent Work Studio 项目目标
 
-> 2026-12-20，0.11.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ `5bb35ee`（0.8.0 按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）→ 0.9.0（Session 链接与 sidebarRight 窗口桥、持久终端窗口、多行引用修复、PDF 缩放双缓冲/预览渲染、schema 8）→ 0.10.0（DSH 隔离 WebView 浏览器窗口、Edge URL 交接、schema 9）→ 当前 0.11.0（独立无头 Edge 引擎的本地浏览器：canvas 帧流/输入、专用持久 profile、历史、加密密码库与 Cookie 管理；不读取日常 Edge 账号/密码）。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
+> 2026-12-20，0.11.1：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ `5bb35ee`（0.8.0 按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）→ 0.9.0（Session 链接与 sidebarRight 窗口桥、持久终端窗口、多行引用修复、PDF 缩放双缓冲/预览渲染、schema 8）→ 0.10.0（DSH 隔离 WebView 浏览器窗口、Edge URL 交接、schema 9）→ 0.11.0（独立无头 Edge 画面方案，实测后退回）→ **当前 0.11.1（恢复 DSH 隔离 WebView 浏览器）**。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
 
 ## 一句话目标
 
@@ -8,7 +8,7 @@
 
 ## 产品形态
 
-- **主机是 DSH Desktop**。不替换左侧栏、不画第二套侧栏，不做独立 Electron App、第二套认证或 DSH 连接。0.11.0 的浏览器窗口由 Workbench Host 启动独立的无头 Edge/Chromium 子进程，帧/输入经工作台自己的 owner-only 流进 canvas；不使用 DSH WebView lease，也不读日常 Edge 账号数据。
+- **主机是 DSH Desktop**。不替换左侧栏、不画第二套侧栏，不做独立 Electron App、第二套认证或 DSH 连接。浏览器窗口不自己创建 Electron webview 容器，只复用 DSH 主进程按 lease 审核的隔离 webview guest。
 - 左侧栏底部（设置上方）全局 **工作台模式 switch**。开：右侧全由工作台占据；关：恢复 DSH 原生 main，不销毁工作区/窗口布局/Session 引用/PTY。
 - 顶部标签是**工作区**：可切换、双击重命名、关闭（至少保留一个）、新建空白工作区。每个工作区可含多个同时可见、可嵌套分屏的**窗口**。非活动工作区保持挂载与状态。
 - **默认点击 Session**：已打开→聚焦其原工作区，不重复；未打开→插入当前工作区，不新建工作区。当前工作区空则占满；否则按几何评分选一个现有窗口及边，把新窗口放进去，用户之后可拖分隔线或再移动。
@@ -107,16 +107,7 @@
 
 未交付/未验证项以 STATUS 为准。
 
-## 0.11.0 验收基线（已交付/已验证部分）
-
-1. 新建「浏览器」窗口能加载测试站点；Host 启动的 Edge 无头进程使用专用 `browser/profile`，JPEG 帧经 owner-only NDJSON 到工作台 canvas，鼠标/键盘输入经 CDP 回送；不再调用 `window.dshDesktop.browser`。
-2. 历史页能列出/搜索/删除/清空；密码页能显式读取当前页面登录、确认保存到 OS Keychain 保护的本机密文、显式查看/编辑/删除并选择「填入」；站点数据页能列 Cookie、删/全部清除并显示清 Cookie 后重载退出登录。保存密码/历史/Cookie 不进入工作台 schema、Session 或模型上下文。
-3. 禁用再启用插件使 Host/Edge 重启后，专用 profile 的登录 Cookie 仍有效，加密密码库仍可读取和填入；密码库/状态文件权限与密文不含明文经测试检查。
-4. 详细真实 DSH 验证、17 文件 158/158 自动测试、build/typecheck/strict 结果见 STATUS；canvas 无原网页无障碍树、IME/剪贴板/复杂站点/媒体/WebAuthn 等未完整验证项同步写入 STATUS。
-
-## 0.10.0 验收基线（历史）
-
-> 0.11.0 已改用独立 Edge 引擎；以下 DSH guest lease 靠端为历史记录。
+## 0.10.0 验收基线（已交付/已验证部分）
 
 1. 新建窗口里可选择「浏览器」；真实工作台浏览器窗口可载入 HTTP(S) 页面，带后退/前进/刷新/网址栏，拒绝非 HTTP(S)、内嵌凭据和 DSH origin。地址只持久化最后的规范化 URL；整页 reload 后按该 URL 重建窗口。
 2. 浏览器窗口通过 `window.dshDesktop.browser.acquire` 的 DSH guest lease/partition 创建，主进程仍审核并强制隔离偏好、导航/权限/下载策略；工作台不直接开启 Node/webview 权限、不创建 Electron 壳或独立浏览器配置。
@@ -143,4 +134,4 @@
 
 ## 后续方向
 
-在 0.11.0 上可优先补真实中文 IME、剪贴板、无头 Edge canvas 的无障碍与复杂登录页填充回归，再评估 PDF 文本层/搜索、XLSX 样式/合并/列宽、按需拆 MathJax/PDF.js 包体。浏览器保持「独立无头 Edge + 工作台自己的专用 profile + 显式填表」的安全边界，不导入日常 Edge 账号密码；下载/权限及新能力需逐项评审。Obsidian 扩展、Mermaid 交互和终端图形协议按需继续；任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。
+在 0.11.1 上可优先补真实 IME/长文档性能回归与浏览器权限/错误路径，再评估 PDF 文本层/搜索、XLSX 样式/合并/列宽、按需拆 MathJax/PDF.js 包体。浏览器保持「DSH 隔离 WebView + URL 交接 Edge」的安全边界，不导入 Edge 密码；若未来要做工作台自己的历史、加密密码库或显式填充，必须先单独验证 DSH 原生 WebView 的可用通道并守住精确 origin/不自动提交的边界，不能把 0.11.0 的远程画面方案重新包装回来。Obsidian 扩展、Mermaid 交互和终端图形协议按需继续；任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。
