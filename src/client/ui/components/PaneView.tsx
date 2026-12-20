@@ -182,9 +182,10 @@ export const PaneView = memo(function PaneView({
         borderColor: 'color-mix(in srgb, var(--aws-border) 72%, var(--aws-border-soft))',
         boxShadow: '0 1px 2px color-mix(in srgb, var(--aws-text) 3%, transparent)',
       }
-    : expanded
-      ? { position: 'absolute', inset: 0, zIndex: 30, width: 'auto', height: 'auto' }
-      : undefined
+    : undefined
+  const frameStyle: CSSProperties | undefined = expanded
+    ? { position: 'absolute', inset: 0, zIndex: 30, width: 'auto', height: 'auto' }
+    : undefined
   const bodyStyle: CSSProperties | undefined =
     collapsed || hiddenByExpanded
       ? { contentVisibility: 'hidden', pointerEvents: collapsed ? 'none' : undefined }
@@ -228,9 +229,16 @@ export const PaneView = memo(function PaneView({
     <div
       ref={frameRef}
       className="pane-frame"
+      style={frameStyle}
       data-pane-frame={paneId}
     >
-      {focused && <span className="pane-focus-ring" aria-hidden="true" />}
+      {focused && (
+        <span
+          className="pane-focus-ring"
+          style={collapsed ? { inset: '0 0 auto 0', height: 36 } : undefined}
+          aria-hidden="true"
+        />
+      )}
       <section
       className="pane-slot"
       style={slotStyle}

@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-20。版本 `0.15.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下一节。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
+更新：2026-12-20。版本 `0.15.1`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下一节，0.15.1 的窗口交互修复见下一节。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
 
 ## 总览
 
@@ -33,6 +33,14 @@ DSH Desktop / DSH Web Client
 ```
 
 仍然是单个纯 DSH Host + Client 插件：没有自己的 Electron 壳、第二套认证或另一个 DSH 实例。0.10.0 的浏览器窗口也不自己创建 Electron webview 容器，而是请求 DSH Desktop 主进程已有的、按 lease 审核的隔离 guest。
+
+## 0.15.1 窗口交互修复
+
+1. **焦点框与收起高度**：`.pane-focus-ring` 是 `.pane-frame` 的绝对定位兄弟。`collapsed` 时给 ring 内联 `inset: '0 0 auto 0'; height: 36`，只包围 36px 标题栏，不覆盖 `BlankTail` 下方的空白。非收起/全屏状态仍 `inset:0` 覆盖完整窗格。这个局部判断不能改回对整列/尾区的祖先类切换。
+2. **全屏包含块**：0.15.0 为焦点环给 `.pane-frame` 加了 `position: relative`，而全屏几何仍把 `position:absolute; inset:0; zIndex:30` 放在 `.pane-slot` 上，导致全屏被限制在所在网格单元。0.15.1 将全屏定位移到 `PaneView` 的 `frameStyle`（`.pane-frame` 内联 `position:absolute; inset:0; zIndex:30; width:auto; height:auto`），由已定位的 `.page-surface` 作为包含块；slot 不再分得全屏样式。不要删除 `.pane-frame { position: relative }`，否则焦点环会相对整页定位；若调整焦点方案，必须同时保留全屏包含块测试。
+3. **新建弹窗布局**：左侧每个类型按钮新增 `.new-window-category-text`（`flex:1; min-width:0`）；标题保持单行省略，下方 `.new-window-category small` 改为 `overflow-wrap:anywhere; white-space:normal`，可随文字内容自然换行且不撑破 182px 栏。位置网格中心不再是 `aria-hidden` 的标题文字，而是正式 `role=radio` 的「自适应」按钮（`data-testid="new-window-placement-auto"`）；`PlacementDirection = InsertionZone | 'auto'`。选择 `auto` 时普通工作区的提交 `placement` 为 `undefined`，`createWindow` 省略该字段，`openNativePageWindow` 传 `undefined`，reducer 走既有的 `layoutAcceptingNewPane` → `chooseInsertionSlot` 非 focus 自动分配；空工作区和空白尾区仍优先强制 `fill`/`blankTail`。副标题、位置说明与按钮选中态同步更新，不能把中心格恢复成占位文字或强制以 `largestPaneId` 为显式目标。
+4. **Session 分组折叠**：`NewWindowDialog` 的局部状态从 `collapsedGroups` 改为 `expandedGroups`，初始空 `Set`，因此所有工作区分组默认折叠；点击组头只切换该组，`aria-expanded` 与是否渲染 `role=listbox` 子项同步。搜索输入非空时把当前全部组 key 放入 `expandedGroups`，便于直接看到匹配结果；清空后保留当前展开集合。此状态仅存在于弹窗实例，不持久化、不改变会话或工作区。
+5. **回归测试**：`viewContracts` 锁定 36px 收起焦点框、category 文本换行、自适应控件与无 placement 分派、默认折叠集合和全屏定位在 frame 上；`workbench.test` 新增无 placement 的 `createWindow` 与显式自动 `chooseInsertionSlot` 结果等价的几何断言。总计 **18 文件、187/187**。
 
 ## 0.15.0 订阅隔离、交互热路径与轻量动画
 

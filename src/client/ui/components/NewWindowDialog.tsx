@@ -16,6 +16,7 @@ import {
   MessageSquareText,
   PanelsTopLeft,
   Search,
+  Sparkles,
   SquareTerminal,
   X,
 } from 'lucide-react'
@@ -38,6 +39,7 @@ import {
 } from '../state/sessionChoices'
 
 type NewWindowCategory = 'files' | 'editor' | 'terminal' | 'session' | 'browser' | 'dsh-page'
+type PlacementDirection = InsertionZone | 'auto'
 
 const CATEGORIES: Array<{
   id: NewWindowCategory
@@ -149,7 +151,7 @@ export function NewWindowDialog({
     [sessionGroups],
   )
   const [category, setCategory] = useState<NewWindowCategory>('files')
-  const [direction, setDirection] = useState<InsertionZone>('right')
+  const [direction, setDirection] = useState<PlacementDirection>('right')
 
   const [filesRoot, setFilesRoot] = useState(defaultDirectory)
   const [showHidden, setShowHidden] = useState(false)
@@ -162,7 +164,7 @@ export function NewWindowDialog({
   )
   const [selectedSessionId, setSelectedSessionId] = useState(availableSessionIds[0] ?? '')
   const [sessionQuery, setSessionQuery] = useState('')
-  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set())
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())
   const [newSessionDirectory, setNewSessionDirectory] = useState(defaultDirectory)
   const [browserUrl, setBrowserUrl] = useState('')
   const [selectedPanelId, setSelectedPanelId] = useState(pages[0]?.panelId ?? '')
@@ -237,12 +239,12 @@ export function NewWindowDialog({
   const submit = async () => {
     if (submitting) return
     setError(null)
-    let placement: WindowPlacement
+    let placement: WindowPlacement | undefined
     if (emptyWorkspace) {
       placement = { targetPaneId: null, zone: 'fill' }
     } else if (blankTail) {
       placement = { targetPaneId: null, zone: 'fill', blankTail }
-    } else {
+    } else if (direction !== 'auto') {
       if (!anchorPaneId || !target) {
         setError('没有可用的定位窗口。请先点击一个窗口，再打开新建窗口。')
         return
@@ -318,7 +320,7 @@ export function NewWindowDialog({
         onClose()
         return
       }
-      dispatch({ type: 'createWindow', spec, placement })
+      dispatch({ type: 'createWindow', spec, ...(placement ? { placement } : {}) })
       onClose()
     } catch (caught) {
       setError(errorMessage(caught))
@@ -329,7 +331,7 @@ export function NewWindowDialog({
 
   const selectedSummary = sessions?.byId?.[selectedSessionId]
   const toggleSessionGroup = (key: string) => {
-    setCollapsedGroups((current) => {
+    setExpandedGroups((current) => {
       const next = new Set(current)
       if (next.has(key)) next.delete(key)
       else next.add(key)
@@ -359,9 +361,11 @@ export function NewWindowDialog({
                   ? '当前工作区为空，新窗口会占满整个工作区。'
                   : fillingTail
                     ? '新窗口将填入标题栏下方的空白区域。'
-                    : target
-                      ? `新窗口将占据“${targetTitle}”的${DIRECTIONS.find((item) => item.id === direction)?.label ?? ''}半边`
-                      : '请选择新窗口的设置。'}
+                      : target
+                        ? direction === 'auto'
+                          ? '新窗口将自动选择当前工作区中的合适位置。'
+                          : `新窗口将占据“${targetTitle}”的${DIRECTIONS.find((item) => item.id === direction)?.label ?? ''}半边`
+                        : '请选择新窗口的设置。'}
               </p>
             </div>
             <button
@@ -392,7 +396,7 @@ export function NewWindowDialog({
                   <span className="new-window-category-icon" aria-hidden="true">
                     <Icon size={17} strokeWidth={1.65} />
                   </span>
-                  <span>
+                  <span className="new-window-category-text">
                     <strong>{label}</strong>
                     <small>{hint}</small>
                   </span>
@@ -524,7 +528,9 @@ export function NewWindowDialog({
                             onChange={(event) => {
                               const value = event.target.value
                               setSessionQuery(value)
-                              if (value.trim()) setCollapsedGroups(new Set())
+                              if (value.trim()) {
+                                setExpandedGroups(new Set(sessionGroups.map((group) => group.key)))
+                              }
                             }}
                             placeholder="筛选 Session"
                             aria-label="筛选已有 Session"
@@ -539,7 +545,7 @@ export function NewWindowDialog({
                             <p className="aws-session-picker-empty">没有符合条件的 Session。</p>
                           ) : (
                             filteredSessionGroups.map((group, index) => {
-                              const expanded = !collapsedGroups.has(group.key)
+                              const expanded = expandedGroups.has(group.key)
                               const listId = `${sessionPickerId}-group-${index}`
                               return (
                                 <section
@@ -721,7 +727,7 @@ export function NewWindowDialog({
                       相对 focus 窗口
                       {target ? `：${targetTitle}` : ''}
                     </p>
-                    <div className="placement-grid" role="radiogroup" aria-label="相对 focus 窗口的位置">
+                    <div className="placement-grid" role="radiogroup" aria-label="新窗口位置">
                       {DIRECTIONS.map(({ id, label, Icon }) => (
                         <button
                           key={id}
@@ -736,11 +742,20 @@ export function NewWindowDialog({
                           <span>{label}</span>
                         </button>
                       ))}
-                      <span className="placement-center" aria-hidden="true">
-                        {target && anchorPaneId
-                          ? automaticPaneTitle(state, anchorPaneId, sessions).slice(0, 8)
-                          : '窗口'}
-                      </span>
+                      <button
+                        className={`placement-button placement-center ${
+                          direction === 'auto' ? 'is-active' : ''
+                        }`}
+                        type="button"
+                        role="radio"
+                        aria-checked={direction === 'auto'}
+                        title="根据现有窗格尺寸与比例自动选择位置"
+                        onClick={() => setDirection('auto')}
+                        data-testid="new-window-placement-auto"
+                      >
+                        <Sparkles size={13} strokeWidth={1.7} aria-hidden="true" />
+                        <span>自适应</span>
+                      </button>
                     </div>
                   </>
                 )}
@@ -749,7 +764,9 @@ export function NewWindowDialog({
                     ? '创建后占满整个工作区并获得 focus。'
                     : fillingTail
                       ? '新窗口填入标题栏下方的空白区域并获得 focus。'
-                      : '新窗口占所选半边，原窗口缩到另一半；新建后新窗口获得 focus。'}
+                      : direction === 'auto'
+                        ? '根据现有窗格尺寸与比例自动选择位置；新建后新窗口获得 focus。'
+                        : '新窗口占所选半边，原窗口缩到另一半；新建后新窗口获得 focus。'}
                 </p>
               </section>
 

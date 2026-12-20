@@ -1,10 +1,11 @@
-# Handoff — DSH 平铺式工作台 0.15.0
+# Handoff — DSH 平铺式工作台 0.15.1
 
-更新：2026-12-20。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。当前实现以 **0.15.0** 的订阅隔离/帧合并/轻量动画、**0.14.0** 的自适应网格/空白尾区/固定弹窗、**0.13.0** 的原位收起与 Session 选择器、0.12.0 的浏览器数据/填充、0.11.1 的原生 WebView 恢复和 STATUS 为准；0.9.0 及更早细节保留为历史。
+更新：2026-12-20。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。当前实现以 **0.15.1** 的窗口交互修复、**0.15.0** 的订阅隔离/帧合并/轻量动画、**0.14.0** 的自适应网格/空白尾区/固定弹窗、**0.13.0** 的原位收起与 Session 选择器、0.12.0 的浏览器数据/填充、0.11.1 的原生 WebView 恢复和 STATUS 为准；0.9.0 及更早细节保留为历史。
 
 ## 当前状态
 
-- 包 `@local/agent-work-studio`，版本 **0.15.0**，纯 DSH Host + Client 插件；最终构建已重新载入运行中的 DSH。自动测试 **18 文件 184/184**。
+- 包 `@local/agent-work-studio`，版本 **0.15.1**，纯 DSH Host + Client 插件；最终构建已重新载入运行中的 DSH。自动测试 **18 文件 187/187**。
+- 0.15.1 修复：收起窗口的焦点环仅覆盖 36px 标题栏；全屏定位从 `.pane-slot` 移到 `.pane-frame`，恢复相对 `.page-surface` 覆盖整个工作区；新建窗口左侧说明文字正常换行，中心格改为「自适应」单选并按非 focus `chooseInsertionSlot` 分配；Session 工作区分组默认折叠、点击展开，搜索时自动展开。真实验证见 STATUS 0.15.1；界面操作均已恢复，未改用户布局/文档。
 - 0.15.0 把工作台 context 改为稳定动作 + `useWorkbenchState(selector)`；所有重叶子窗格 memo，DSH sessions/workspace/theme 只在具体消费者处窄订阅。面板不再因流式 token 用量/更新时间或无关焦点/保存字段重渲染整个会话树。收起/全屏几何与焦点 chrome 改内联样式/独立焦点环，隐藏内容立即跳过布局/绘制；BlankTail 改 CSS 容器查询无强制布局；拖动 rAF 合并，关闭立即提交，仅持久字段更改才保存。补回焦点/尾区/内容/标题栏位移轻量动画，不恢复整窗网格/FLIP 过渡。
 - 临时性能探针 `perfProbe.ts`、collector、状态备份和注入样式均已清理；不要提交 `__awsPerf` 或 `data-chat-flow` CSS。真实测量、波动范围和剩余帧级延迟见 STATUS 0.15.0；最终动画构建未重新逐帧量化。验证中用户自行切换工作区/关闭了一个右侧窗格，未回改用户操作。
 - 0.14.0 把分割布局改成显式 Grid，修复单子项收起时 `flex-grow` 导致只填一半的留白；只有一列没有任何展开窗口时才产生真正空白尾区，可单击创建或拖动窗口填入。新建窗口弹窗外框固定 790×680（受视口夹取），内部滚动/留白。schema 仍 9。
@@ -16,6 +17,13 @@
 - **Edge 边界**：没有读取/解密 Edge 账号、Cookie 或密码，也没有读取 Edge 的 Keychain 条目。`0.12.0` 的密码库主密钥是单独的工作台 Keychain 条目；别把 Edge profile/Login Data/Edge Keychain 接入插件。CUA 对 Edge 的窗口访问审批超时，未实机点击「在 Edge 打开」或启动 `open -a Microsoft Edge`；只覆盖 Host 校验、无 shell 命令构造/spawn 失败的单测。
 - 本机已安装 `/Applications/LibreOffice.app`（26.8.3.1，Homebrew cask）。DOCX/PPTX 只读预览依赖它；不是 npm 依赖。macOS Fontconfig 配置必须保留，否则 DOCX/PPTX 中文为空白。
 
+## 0.15.1 窗口交互修复
+
+1. **`.pane-frame` 必须保留 `position: relative`** 作为 `.pane-focus-ring` 的包含块；全屏样式（`position:absolute; inset:0; zIndex:30; width:auto; height:auto`）必须在 **`.pane-frame` 的 `frameStyle`** 上，不能放回 `.pane-slot`。否则在有网格轨道的布局中只铺满原单元，全屏失效。收起时焦点环内联 `inset:'0 0 auto 0'; height:36`，不要恢复全高否则会框住下方尾区。
+2. **弹窗位置中心**：`PlacementDirection = InsertionZone | 'auto'`；「自适应」是真正的 radio button，选择后 `createWindow` 不携带 `placement`（native window 传 `undefined`），reducer 的 `!placement` 分支才调用自动布局 `layoutAcceptingNewPane/chooseInsertionSlot`。空工作区/空白尾区仍覆盖显式四向。中心已禁止渲染 `automaticPaneTitle(...).slice(0,8)`。
+3. **弹窗左侧说明**：`.new-window-category-text { flex:1; min-width:0 }`；`strong` 单行省略，`small` 必须 `white-space:normal; overflow-wrap:anywhere` 才能换行。Session 分组状态 `expandedGroups` 初始为空 Set（默认折叠）；搜索输入非空时显式加入全部组 key。旧的 `collapsedGroups` 默认展开逻辑不要恢复，除非用户改要求。
+4. **验证**：自动 18 文件 187/187、typecheck、strict、build、diff 通过；真实 DSH 中验证收起独立 README 列的焦点框只包标题栏且尾区正常、文件目录全屏/退出恢复、左侧说明两行、自适应选中及说明更新、Session 三组默认折叠、点击 AgentWorkStudio 展开看到实际会话；弹窗取消、窗口恢复原状，没有写文档或创建/关闭窗口。本轮未重做性能采样或跨平台复验。
+
 ## 0.15.0 性能优化与轻量动画
 
 1. **context 形状不可回退。** `WorkbenchContextValue` 不带 `state/sessions/workspaces/theme/closingPaneIds`；新增消费者用 `useWorkbenchState` 取窄切片，不能把整 state重新塞回 context。`WorkbenchUiContext` 只放 renaming。`useWorkbenchState` 需保留 selector/equality ref 与按 `state===` 的缓存；返回新对象会导致 useSyncExternalStore 无限更新，因此选择原语或稳定的对象引用。`SessionWindow` 是自定义 memo 比较器（只比 id/sessionId/parent/mode）并通过 `controller.subscribeSessionReference` 更新引用，不能退回 `controller.getSessionReference` 后无订阅。`SessionConversationView` 仅选 phase primitives，不能恢复 useSession(value=>value)。
@@ -24,7 +32,7 @@
 4. **pane DOM 状态。** `.pane-slot/.pane-frame/.pane-body` 保持静态 className，用 `slotStyle/bodyStyle` inline 设置几何与 `contentVisibility`；焦点是 `.pane-frame` 内条件渲染的绝对兄弟 `.pane-focus-ring`。不要在含 DSH 的祖先增删 `.is-focused/.is-collapsed/.is-expanded` 或接入 `.is-collapse-animating` 类。`.page-surface:not(.is-active)` 与收起/被展开挡住的 body 必须保留 `content-visibility:hidden`（不卸载）。BlankTail 不得改回 `useLayoutEffect/ResizeObserver/getBoundingClientRect`；按钮显示靠 `.pane-blank-tail` 的 `container-type:size` + `@container (max-height:47.99px)`，点击背景守卫 `clientHeight<48`。
 5. **动画边界。** 仅小 chrome：focus-ring `aws-focus-in`、blank-tail `aws-tail-in`、pane-body `aws-pane-reveal`；标题栏由 PaneView 在操作前 `rememberHeaderOrigin`，useLayoutEffect 只对 header WAAPI translate。不要恢复对 `.split-node` grid-template-rows 或整个 pane 的 transform/opacity 动画。菜单/弹窗/分组已有动画和 `prefers-reduced-motion` 覆盖保留。
 6. **热路径合并。** PageSurface 分隔线 drag 的 pointermove 仅存比例并 rAF `flush`；WorkbenchPanel 窗口 drag 的 pointermove 仅存最后 pointer 并 rAF `publishAt`，pointerup 前 flush 再读 drop。检查 cleanup 必须取消未执行 frame 并保留最终值。
-7. **测试与痕迹。** 自动 18 文件184/184、typecheck、Client+Host strict、build、diff、audit、pack 见 STATUS。真实 DSH 采样：稳定流式工作台组件渲染0次，平均帧6.1ms/p99约6.9；另一活跃会话流式时收起/展开 rAF 约35–62ms；no-op约2–8ms。不要把这些波动数字写成硬性基准。最终动画构建已载入目视正常，未重新做帧级采集，未做 Windows/Linux/DSH Web。用户关掉右侧窗格后的 apps=8 是用户操作结果，勿用旧备份回写。
+7. **测试与痕迹。** 0.15.0 当时为 18 文件184/184；0.15.1 更新后为 **18 文件187/187**，typecheck、Client+Host strict、build、diff 通过（STATUS 记录完整验收）。真实 DSH 采样：稳定流式工作台组件渲染0次，平均帧6.1ms/p99约6.9；另一活跃会话流式时收起/展开 rAF 约35–62ms；no-op约2–8ms。不要把这些波动数字写成硬性基准。最终动画构建已载入目视正常，未重新做帧级采集，未做 Windows/Linux/DSH Web。用户关掉右侧窗格后的 apps=8 是用户操作结果，勿用旧备份回写。
 
 ## 0.14.0 自适应网格、空白尾区与固定弹窗
 
@@ -42,7 +50,7 @@
 
 1. **收起语义是纵向卷起，不是底部 dock，也不是全屏。** `PaneView` 新增「收起窗口/展开窗口」按钮与右键项；点击已收起标题栏、按钮或从侧边栏重新选择已打开对象都会展开。普通展开窗口点击标题栏仍是全屏切换；原全屏标签改为「全屏显示窗口/退出全屏」。不要把收起实现为 `closePane`、条件卸载或仅 `display:none` 整个 pane；`.pane-slot` 必须留在原 DOM/原布局叶子，`.pane-body` 保留挂载并加 `inert`/`aria-hidden`，只用高度裁切和禁用交互。
 2. **布局与动画。** `collapsedPaneIds` 是 `WorkbenchState` 运行时字段，排除持久化；`toggleCollapsed` 维护它并清理同窗格 expanded、设置 focused；close/deletePage/重新聚焦已有对象清理恢复。`layout.ts` 的 `fullyCollapsedHeight` 返回整棵子树完全收起时的高度（36px/叶，column 相加+9px handle，row 取 max，否则 null）。`PageSurface` 用 `.page-layout-root` 包住根布局并在完全收起时固定 height；`SplitView` 的 column 收起 child 设固定 flex-basis、row 收起 child 保留原 flex-grow 并设固定 height+align-self start。只有 `is-collapse-animating` 暂态启用 CSS 过渡（230ms class/200ms layout/150ms opacity），FLIP 跳过该暂态；`prefers-reduced-motion` 完全关闭。不要改持久化 ratio/layout 来实现收起。
-3. **Session 选择器。** `sessionChoices.ts` 是纯投影：按 `useWorkspaces` 的 items 顺序分组，组内 pinned 优先后 updatedAt 降序/id tie-break；隐藏 `origin:'subagent'|'side'`、`blank:true`、`archivedSessionIds`，空组省略，游离会话归「未分组」，无 workspace 快照时全归未分组。`WorkbenchPanel` 通过 `dsh.useWorkspaces` 取值、经 `WorkbenchContext.workspaces` 传给 `NewWindowDialog`；该 hook 是 DSH 全局 StandardProps 适配点，升级 DSH 要复验。分组折叠是弹窗局部 Set，默认全展开；搜索会展开匹配组，清空不清折叠选择；隐藏 id 不可作为默认值或提交。归档/空白过滤是为对齐侧边栏默认可见性额外加的，用户明确点名的是 subagent/side；若未来用户要求可选归档，应显式扩大范围而不是无意恢复。
+3. **Session 选择器。** `sessionChoices.ts` 是纯投影：按 `useWorkspaces` 的 items 顺序分组，组内 pinned 优先后 updatedAt 降序/id tie-break；隐藏 `origin:'subagent'|'side'`、`blank:true`、`archivedSessionIds`，空组省略，游离会话归「未分组」，无 workspace 快照时全归未分组。`WorkbenchPanel` 通过 `dsh.useWorkspaces` 取值、经 `WorkbenchContext.workspaces` 传给 `NewWindowDialog`；该 hook 是 DSH 全局 StandardProps 适配点，升级 DSH 要复验。分组折叠是弹窗局部 Set；0.13.0 曾默认全展开，**0.15.1 起默认全折叠、点击展开**；搜索会展开匹配组，清空不清展开选择；隐藏 id 不可作为默认值或提交。归档/空白过滤是为对齐侧边栏默认可见性额外加的，用户明确点名的是 subagent/side；若未来用户要求可选归档，应显式扩大范围而不是无意恢复。
 4. **验证和痕迹。** 18 文件 174/174、typecheck/strict/build/audit(0)/pack(32 files)/diff 检查通过。真实 DSH 中对 README（row 列内）和「整体设计」（column 底部）分别收起/恢复，确认只留标题栏、下方窗格保持原位、同列上方吸收释放高度、没有卸载或丢内容；选择器分组与组头点击折叠/恢复真实 UI 通过，最终过滤后组计数与侧边栏可见项对齐。未做逐帧动画量化、跨重启人工复验或 Windows/Linux/DSH Web。测试用操作已恢复，未创建/删除窗口，未改写持久 layout。
 
 ## 0.12.0 浏览器数据与填充

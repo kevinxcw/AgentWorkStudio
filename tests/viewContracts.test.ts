@@ -130,6 +130,7 @@ describe('view interaction contracts', () => {
     expect(surface).not.toContain('is-collapse-animating')
     expect(pane).not.toContain('is-focused')
     expect(pane).toContain('pane-focus-ring')
+    expect(pane).toContain("style={collapsed ? { inset: '0 0 auto 0', height: 36 } : undefined}")
     expect(pane).toContain('contentVisibility')
     expect(pane).toContain('animation: \'aws-pane-reveal')
     // Structural geometry commits once; only lightweight chrome transitions animate.
@@ -197,6 +198,20 @@ describe('view interaction contracts', () => {
     expect(dialog).toContain('className="new-window-settings-scroll"')
   })
 
+  it('wraps category hints and wires the adaptive placement choice to no-focus allocation', () => {
+    const css = read('src/client/ui/styles.css')
+    const dialog = read('src/client/ui/components/NewWindowDialog.tsx')
+    expect(dialog).toContain('className="new-window-category-text"')
+    expect(css).toContain('.aws-root .new-window-category-text {')
+    expect(css).toContain('overflow-wrap: anywhere;')
+    expect(dialog).toContain('data-testid="new-window-placement-auto"')
+    expect(dialog).toContain('<span>自适应</span>')
+    expect(dialog).not.toContain('automaticPaneTitle(state, anchorPaneId, sessions).slice(0, 8)')
+    expect(dialog).toContain("direction !== 'auto'")
+    expect(dialog).toContain("dispatch({ type: 'createWindow', spec, ...(placement ? { placement } : {}) })")
+    expect(dialog).toContain('openNativePageWindow(nativePage.panelId, nativePage.title, placement)')
+  })
+
   it('renders the new-window Sessions in collapsible DSH workspace groups without hidden modes', () => {
     const dialog = read('src/client/ui/components/NewWindowDialog.tsx')
     const panel = read('src/client/ui/WorkbenchPanel.tsx')
@@ -211,6 +226,11 @@ describe('view interaction contracts', () => {
     expect(dialog).toContain('buildSessionChoiceGroups(sessions, workspaces)')
     expect(dialog).toContain('aria-expanded={expanded}')
     expect(dialog).toContain('aws-session-group-toggle')
+    expect(dialog).toContain(
+      'const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())',
+    )
+    expect(dialog).toContain('const expanded = expandedGroups.has(group.key)')
+    expect(dialog).not.toContain('collapsedGroups')
     expect(dialog).toContain('availableSessionIds.length === 0')
     expect(choices).toContain("summary?.origin === 'subagent'")
     expect(choices).toContain("summary?.origin === 'side'")
@@ -219,5 +239,16 @@ describe('view interaction contracts', () => {
     expect(choices).toContain("title: '未分组'")
     expect(css).toContain('.aws-root .aws-session-group-toggle {')
     expect(css).toContain('.aws-root .aws-session-group-list {')
+  })
+
+  it('positions an expanded window against the workspace instead of its grid slot', () => {
+    const pane = read('src/client/ui/components/PaneView.tsx')
+    const css = read('src/client/ui/styles.css')
+    expect(css).toContain('.aws-root .pane-frame {\n  position: relative;')
+    expect(pane).toContain('const frameStyle: CSSProperties | undefined = expanded')
+    expect(pane).toContain(
+      "{ position: 'absolute', inset: 0, zIndex: 30, width: 'auto', height: 'auto' }",
+    )
+    expect(pane).toContain('style={frameStyle}')
   })
 })

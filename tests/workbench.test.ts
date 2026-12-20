@@ -10,6 +10,7 @@ import {
   workbenchReducer,
 } from '../src/client/ui/state/workbench'
 import {
+  chooseInsertionSlot,
   collectPaneIds,
   collectPaneRects,
   largestPaneId,
@@ -421,6 +422,34 @@ describe('focus, window metadata, and directory contexts', () => {
 })
 
 describe('unified new-window placement', () => {
+  it('walks no-focus automatic allocation when createWindow omits placement', () => {
+    let automatic = createInitialState(HOME)
+    const automaticLayout = automatic.pages[0].layout
+    if (!automaticLayout) throw new Error('expected an initial layout')
+    const choice = chooseInsertionSlot(automaticLayout)
+    if (!choice) throw new Error('expected an automatic insertion slot')
+    automatic = workbenchReducer(automatic, {
+      type: 'createWindow',
+      spec: { kind: 'files', fileRoot: '/tmp/data' },
+    })
+    const automaticPane = automatic.focusedPaneId!
+    expect(automaticPane).not.toBe(choice.targetPaneId)
+
+    let explicit = createInitialState(HOME)
+    const explicitLayout = explicit.pages[0].layout
+    if (!explicitLayout) throw new Error('expected an initial layout')
+    const explicitChoice = chooseInsertionSlot(explicitLayout)
+    if (!explicitChoice) throw new Error('expected an automatic insertion slot')
+    explicit = workbenchReducer(explicit, {
+      type: 'createWindow',
+      spec: { kind: 'files', fileRoot: '/tmp/data' },
+      placement: { targetPaneId: explicitChoice.targetPaneId, zone: explicitChoice.zone },
+    })
+    expect(rectOf(automatic, automaticPane)).toEqual(
+      rectOf(explicit, explicit.focusedPaneId!),
+    )
+  })
+
   it('creates a file window with initial settings in the chosen top half and removes it without a duplicate', () => {
     let state = createInitialState(HOME)
     const target = findPane(state, 'editor')

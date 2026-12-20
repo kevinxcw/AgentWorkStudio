@@ -1,6 +1,18 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-20。版本 `0.15.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-20。版本 `0.15.1`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.15.1 结论
+
+`0.15.1` 修复 0.15.0 之后的 5 个界面交互问题；持久化 schema 仍为 **9**，布局算法、文档格式、会话数据与 DSH 原生视图未改。
+
+- **收起焦点框**：`PaneView` 在 `collapsed` 时给 `.pane-focus-ring` 内联 `inset: '0 0 auto 0'; height: 36`，只包住标题栏；不再覆盖 `pane-frame` 内标题栏下方的 `BlankTail`。展开/全屏时仍为 `inset:0` 覆盖整个窗格。
+- **全屏恢复**：根因是 0.15.0 为焦点环给 `.pane-frame` 添加 `position: relative` 后，全屏的绝对定位仍写在 `.pane-slot` 上，只能相对原网格槽铺满。现将全屏 `position:absolute; inset:0; zIndex:30; width:auto; height:auto` 移到 `.pane-frame` 的 `frameStyle`，以已定位的 `.page-surface` 为包含块；`.pane-slot` 只留收起几何。全屏按钮状态与 Esc 退出 reducer 未改。
+- **新建窗口说明与位置**：左侧类别按钮文本容器 `.new-window-category-text` 获取 `flex:1; min-width:0`，小字提示 `white-space:normal; overflow-wrap:anywhere` 自然换行；位置网格中心由 `aria-hidden` 标题截图改为 `role=radio` 的「自适应」按钮（`data-testid="new-window-placement-auto"`）。`PlacementDirection = InsertionZone | 'auto'`；选自适应时普通创建的 `placement` 为 `undefined`，`createWindow` 省略该字段、`openNativePageWindow` 传 `undefined`，reducer 走非 focus 的 `layoutAcceptingNewPane` → `chooseInsertionSlot`。空工作区与空白尾区仍强制 `fill`/`blankTail`；副标题与位置说明同步切换。
+- **Session 分组默认折叠**：`NewWindowDialog` 改存 `expandedGroups`（初始空 Set）；`expandedGroups.has(group.key)` 决定 `aria-expanded` 与是否渲染子列表，点击组头切换；搜索输入非空时加入全部组 key 自动展开，清空后保留展开集合。选择器仍用 `pickerSessionSignature` 窄订阅，状态仅弹窗局部。
+- **自动验证**：`tests/viewContracts.test.ts` 新增/更新 36px 焦点框、换行与自适应控件/无 placement 分派、默认折叠集合、全屏定位包含块和小字换行断言；`tests/workbench.test.ts` 新增 `createWindow` 无 placement 与显式 `chooseInsertionSlot` 同几何结果断言。最终 **18 文件、187/187 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过。版本号 package/lock 升至 **0.15.1**。
+- **真实 DSH 桌面验证（macOS 0.3.0-rc.4）**：截图中新建窗口左侧「编辑器 / 终端 / 浏览器」等说明已在图标右侧换行，不溢出；弹窗中心为「自适应」radio，选中后 `aria-checked=1`、副标题变为「新窗口将自动选择当前工作区中的合适位置。」且位置说明变为自动尺寸/比例文案；点「取消」关闭。Session 类别下三个工作区分组（AgentWorkStudio 1、示例工作区 A 5、未分组 8）均 `expanded=false`，点击 AgentWorkStudio 后展开并显示实际 Session 选项。全屏：点击文件目录「全屏显示窗口」后，目录窗格从 x≈222 扩展到 x≈1986 覆盖整个工作区，按钮变为「退出全屏（Esc）」；点击后恢复原四窗格布局；无窗口新增或删除。收起：收起独立右列 README.md 后 AX 名称变为「…窗口，已收起」，截图显示 36px 标题栏焦点框仅围住标题栏，下方空白尾区及「新建窗口到此处」未圈入；点击展开后恢复原内容/布局。
+- **状态与边界**：验证仅使用运行时收起/全屏、弹窗开关与测试提交前取消，最终界面和窗口数量恢复；未发送会话消息、未改写文档、未改持久布局或 schema。本轮未重新做性能采样、帧级量化、Windows/Linux/DSH Web 或完整重启验证。
 
 ## 0.15.0 结论
 
