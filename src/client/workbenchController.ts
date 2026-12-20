@@ -6,6 +6,7 @@ import { collectPaneIds, largestPaneId } from './ui/state/layout'
 import {
   createInitialState,
   fromPersistedState,
+  isDocumentDirty,
   migratePersistedState,
   toPersistedState,
   workbenchReducer,
@@ -230,6 +231,24 @@ export class WorkbenchController {
     if (typeof picker !== 'function') return null
     const selected = await picker.call(this.ctx.uiWorkspace)
     return typeof selected === 'string' && selected.startsWith('/') ? selected : null
+  }
+
+  /**
+   * Save an already-open editable buffer before handing its file to a preview.
+   * Only the snapshot captured at click time is written; edits made while the
+   * write is in flight stay dirty. Missing, loading or clean buffers are no-ops.
+   */
+  async flushDirtyDocument(path: string): Promise<void> {
+    const document = this.snapshot.state?.documents[path]
+    if (!document || document.status !== 'ready' || !isDocumentDirty(document)) return
+    const contentAtSave = document.content
+    await workbenchApi.writeFile(path, contentAtSave)
+    this.dispatch({
+      type: 'docSaved',
+      path,
+      savedContent: contentAtSave,
+      savedAt: Date.now(),
+    })
   }
 
   /** Native non-conversation pages that can be hosted in workbench windows. */

@@ -22,7 +22,7 @@ import {
   isValidEditorSettings,
   type EditorSettings,
 } from '../../../shared/editorSettings'
-import { isImagePath, isReadonlyDocumentPath } from '../../../shared/fileKinds'
+import { isHtmlPath, isImagePath, isReadonlyDocumentPath } from '../../../shared/fileKinds'
 import { isSafeBrowserUrl } from '../../../shared/browserAddress'
 import { parentDirectory } from '../../../shared/paths'
 import { newId } from './ids'
@@ -147,6 +147,9 @@ export function appDirectory(
   const absolute = (value: unknown): string | undefined =>
     typeof value === 'string' && value.startsWith('/') ? value : undefined
   if (app.kind === 'files') return absolute(app.fileRoot) ?? absolute(workspaceRoot)
+  if (app.kind === 'browser' && app.htmlPath) {
+    return absolute(app.directory) ?? absolute(parentDirectory(app.htmlPath)) ?? absolute(workspaceRoot)
+  }
   if (app.kind === 'editor' || app.kind === 'image' || app.kind === 'document') {
     return absolute(app.directory)
       ?? (app.filePath ? absolute(parentDirectory(app.filePath)) : undefined)
@@ -256,6 +259,7 @@ export type WorkbenchAction =
   | { type: 'openFile'; paneId: string; path: string }
   | { type: 'openFileSmart'; fromPaneId: string; path: string }
   | { type: 'openLinkedFile'; fromPaneId: string; path: string }
+  | { type: 'openFileSource'; fromPaneId: string; path: string }
   | { type: 'openImage'; paneId: string; path: string }
   | { type: 'openDocument'; paneId: string; path: string }
   | { type: 'docLoaded'; path: string; content: string }
@@ -353,6 +357,14 @@ function appFromSpec(spec: NewWindowSpec): AppInstance {
   }
   if (spec.kind === 'terminal') return { id, kind: 'terminal', directory: spec.directory }
   if (spec.kind === 'browser') {
+    if (spec.htmlPath && spec.directory) {
+      return {
+        id,
+        kind: 'browser',
+        directory: spec.directory,
+        htmlPath: spec.htmlPath,
+      }
+    }
     return { id, kind: 'browser', ...(spec.url ? { browserUrl: spec.url } : {}) }
   }
   if (spec.kind === 'session') {
@@ -380,7 +392,18 @@ function appSpecIsWellFormed(spec: NewWindowSpec): boolean {
     return isAbsoluteFileSystemPath(spec.directory) && isAbsoluteFileSystemPath(spec.filePath)
   }
   if (spec.kind === 'terminal') return isAbsoluteFileSystemPath(spec.directory)
-  if (spec.kind === 'browser') return spec.url === undefined || isSafeBrowserUrl(spec.url)
+  if (spec.kind === 'browser') {
+    if (spec.htmlPath !== undefined) {
+      return (
+        spec.url === undefined
+        && isHtmlPath(spec.htmlPath)
+        && isAbsoluteFileSystemPath(spec.htmlPath)
+        && spec.directory !== undefined
+        && isAbsoluteFileSystemPath(spec.directory)
+      )
+    }
+    return spec.url === undefined || isSafeBrowserUrl(spec.url)
+  }
   if (spec.kind === 'session') {
     return spec.sessionId.length > 0
       && (spec.directory === undefined || isAbsoluteFileSystemPath(spec.directory))
@@ -468,6 +491,128 @@ function focusExistingApp(state: WorkbenchState, existing: AppLocation): Workben
 /** Opening an existing target window always brings a rolled-up pane back. */
 function revealCollapsedPane(paneIds: string[], paneId: string): string[] {
   return paneIds.includes(paneId) ? paneIds.filter((candidate) => candidate !== paneId) : paneIds
+}
+
+function focusPaneInPage(
+  state: WorkbenchState,
+  page: Page,
+  paneId: string,
+): WorkbenchState {
+  const collapsedPaneIds = revealCollapsedPane(state.collapsedPaneIds, paneId)
+  if (
+    state.activePageId === page.id
+    && state.focusedPaneId === paneId
+    && state.expandedPaneId === null
+    && collapsedPaneIds === state.collapsedPaneIds
+  ) {
+    return state
+  }
+  return {
+    ...state,
+    activePageId: page.id,
+    focusedPaneId: paneId,
+    expandedPaneId: null,
+    collapsedPaneIds,
+  }
+}
+
+/** Open a local HTML file in the workbench browser, reusing one window per file. */
+function openHtmlPreviewInPage(
+  state: WorkbenchState,
+  page: Page,
+  fromPaneId: string,
+  path: string,
+  placement: 'row' | 'aspect',
+): WorkbenchState {
+  if (!page.layout) return state
+  const existing = collectPaneIds(page.layout).find((paneId) => {
+    const pane = state.panes[paneId]
+    const app = pane ? state.apps[pane.appId] : undefined
+    return app?.kind === 'browser' && app.htmlPath === path
+  })
+  if (existing) return focusPaneInPage(state, page, existing)
+
+  const app: AppInstance = {
+    id: newId('app'),
+    kind: 'browser',
+    htmlPath: path,
+    directory: parentDirectory(path),
+  }
+  const paneId = newId('pane')
+  let direction: SplitDirection = 'row'
+  if (placement === 'aspect') {
+    const sourceRect = collectPaneRects(page.layout).find((entry) => entry.paneId === fromPaneId)?.rect
+    direction = sourceRect && sourceRect.width >= sourceRect.height * 0.9 ? 'row' : 'column'
+  }
+  const layout = splitPaneNode(
+    page.layout,
+    fromPaneId,
+    direction,
+    paneId,
+    newId('split'),
+    0.42,
+  ) ?? layoutAcceptingNewPane(page.layout, paneId)
+  return {
+    ...state,
+    pages: state.pages.map((candidate) =>
+      candidate.id === page.id ? { ...candidate, layout } : candidate,
+    ),
+    apps: { ...state.apps, [app.id]: app },
+    panes: { ...state.panes, [paneId]: { id: paneId, appId: app.id } },
+    activePageId: page.id,
+    focusedPaneId: paneId,
+    expandedPaneId: null,
+  }
+}
+
+/** Explicitly open/switch to editable source, never running the file as a page. */
+function openEditableSourceInPage(
+  state: WorkbenchState,
+  page: Page,
+  fromPaneId: string,
+  path: string,
+): WorkbenchState {
+  if (!page.layout) return state
+  const existing = collectPaneIds(page.layout).find((paneId) => {
+    const pane = state.panes[paneId]
+    return pane ? state.apps[pane.appId]?.kind === 'editor' : false
+  })
+  if (existing) {
+    const opened = workbenchReducer(state, { type: 'openFile', paneId: existing, path })
+    if (opened === state) return state
+    return { ...opened, activePageId: page.id, expandedPaneId: null }
+  }
+  const app: AppInstance = {
+    id: newId('app'),
+    kind: 'editor',
+    filePath: path,
+    directory: parentDirectory(path),
+  }
+  const paneId = newId('pane')
+  const sourceRect = collectPaneRects(page.layout).find((entry) => entry.paneId === fromPaneId)?.rect
+  const direction: SplitDirection = sourceRect && sourceRect.width >= sourceRect.height * 0.9
+    ? 'row'
+    : 'column'
+  const layout = splitPaneNode(
+    page.layout,
+    fromPaneId,
+    direction,
+    paneId,
+    newId('split'),
+    0.42,
+  ) ?? layoutAcceptingNewPane(page.layout, paneId)
+  return {
+    ...state,
+    pages: state.pages.map((candidate) =>
+      candidate.id === page.id ? { ...candidate, layout } : candidate,
+    ),
+    apps: { ...state.apps, [app.id]: app },
+    panes: { ...state.panes, [paneId]: { id: paneId, appId: app.id } },
+    documents: addDocumentIfNeeded(state.documents, path),
+    activePageId: page.id,
+    focusedPaneId: paneId,
+    expandedPaneId: null,
+  }
 }
 
 /**
@@ -798,7 +943,14 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
     case 'setBrowserUrl': {
       const pane = state.panes[action.paneId]
       const app = pane ? state.apps[pane.appId] : undefined
-      if (!app || app.kind !== 'browser' || app.browserUrl === action.url) return state
+      if (
+        !app
+        || app.kind !== 'browser'
+        || app.htmlPath !== undefined
+        || app.browserUrl === action.url
+      ) {
+        return state
+      }
       if (!isSafeBrowserUrl(action.url)) return state
       return {
         ...state,
@@ -957,6 +1109,9 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
     case 'openFileSmart': {
       const page = pageContainingPane(state, action.fromPaneId)
       if (!page || !page.layout) return state
+      if (isHtmlPath(action.path)) {
+        return openHtmlPreviewInPage(state, page, action.fromPaneId, action.path, 'row')
+      }
       if (isImagePath(action.path) || isReadonlyDocumentPath(action.path)) {
         const targetKind = isImagePath(action.path) ? 'image' : 'document'
         const target = collectPaneIds(page.layout)
@@ -1036,6 +1191,9 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       if (!action.path.startsWith('/') || action.path.includes('\0')) return state
       const page = pageContainingPane(state, action.fromPaneId)
       if (!page || !page.layout) return state
+      if (isHtmlPath(action.path)) {
+        return openHtmlPreviewInPage(state, page, action.fromPaneId, action.path, 'aspect')
+      }
       const kind = isImagePath(action.path)
         ? 'image'
         : isReadonlyDocumentPath(action.path)
@@ -1089,6 +1247,13 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         focusedPaneId: paneId,
         expandedPaneId: null,
       }
+    }
+
+    case 'openFileSource': {
+      if (!action.path.startsWith('/') || action.path.includes('\0')) return state
+      const page = pageContainingPane(state, action.fromPaneId)
+      if (!page || !page.layout) return state
+      return openEditableSourceInPage(state, page, action.fromPaneId, action.path)
     }
 
     case 'openImage': {

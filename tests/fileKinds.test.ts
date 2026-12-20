@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   fileExtension,
   imageMimeForPath,
+  isHtmlPath,
   isImagePath,
   isMarkdownPath,
   readonlyDocumentKindForPath,
@@ -22,6 +23,9 @@ describe('file-extension dispatch', () => {
     expect(localFileKind('/tmp/report.csv')).toBe('text')
     expect(localFileKind('/tmp/report.xls')).toBe('text')
     expect(localFileKind('/tmp/code.ts')).toBe('text')
+    expect(localFileKind('/tmp/site/index.html')).toBe('html')
+    expect(localFileKind('/tmp/site/index.HTM')).toBe('html')
+    expect(isHtmlPath('/tmp/site/page.xhtml')).toBe(false)
     expect(readonlyDocumentKindForPath('/tmp/report.PDF')).toBe('pdf')
     expect(readonlyDocumentKindForPath('/tmp/report.xlsx')).toBe('xlsx')
     expect(readonlyDocumentKindForPath('/tmp/report.old.xlsx')).toBe('xlsx')

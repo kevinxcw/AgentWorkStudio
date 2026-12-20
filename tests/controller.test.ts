@@ -249,4 +249,37 @@ describe('WorkbenchController', () => {
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 1000 })
     booted.controller.dispose()
   })
+
+  it('flushes a dirty HTML buffer before preview and keeps state dirty when writing fails', async () => {
+    const booted = await bootedController(null, true)
+    const state = booted.controller.getSnapshot().state!
+    const editor = Object.values(state.panes).find(
+      (pane) => state.apps[pane.appId].kind === 'editor',
+    )!
+    const path = '/tmp/site/index.html'
+    booted.controller.dispatch({ type: 'openFile', paneId: editor.id, path })
+    booted.controller.dispatch({ type: 'docLoaded', path, content: '<h1>One</h1>' })
+    booted.controller.dispatch({ type: 'docChange', path, content: '<h1>Two</h1>' })
+    const write = vi.spyOn(workbenchApi, 'writeFile').mockResolvedValue({ mtimeMs: 1 })
+
+    await booted.controller.flushDirtyDocument(path)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenCalledWith(path, '<h1>Two</h1>')
+    expect(booted.controller.getSnapshot().state!.documents[path]).toMatchObject({
+      content: '<h1>Two</h1>',
+      savedContent: '<h1>Two</h1>',
+    })
+
+    await booted.controller.flushDirtyDocument(path)
+    expect(write).toHaveBeenCalledTimes(1)
+
+    booted.controller.dispatch({ type: 'docChange', path, content: '<h1>Three</h1>' })
+    write.mockRejectedValueOnce(new Error('disk full'))
+    await expect(booted.controller.flushDirtyDocument(path)).rejects.toThrow('disk full')
+    expect(booted.controller.getSnapshot().state!.documents[path]).toMatchObject({
+      content: '<h1>Three</h1>',
+      savedContent: '<h1>Two</h1>',
+    })
+    booted.controller.dispose()
+  })
 })

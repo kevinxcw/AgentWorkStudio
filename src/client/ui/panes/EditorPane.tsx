@@ -4,6 +4,7 @@ import {
   BookOpen,
   Code2,
   FileText,
+  Globe2,
   LoaderCircle,
   PencilLine,
   RefreshCw,
@@ -18,6 +19,7 @@ import { isDocumentDirty } from '../state/workbench'
 import { errorMessage, workbenchApi } from '../../api'
 import {
   fileExtension,
+  isHtmlPath,
   isImagePath,
   isMarkdownPath,
   isReadonlyDocumentPath,
@@ -29,6 +31,7 @@ import {
   requestHeadingReveal,
   subscribeHeadingReveal,
 } from '../../markdown/navigation'
+import { requestHtmlPreviewRefresh } from '../state/htmlPreviewRefresh'
 
 function messageOf(error: unknown): string {
   return errorMessage(error)
@@ -85,15 +88,18 @@ export const EditorPane = memo(function EditorPane({ appId, paneId }: { appId: s
   // must never rerender the editor shell and its CodeMirror host.
   const paneUi = controller.getSnapshot().state?.paneUi[paneId]
   const markdown = path ? isMarkdownPath(path) : false
+  const isHtml = path ? isHtmlPath(path) : false
   const mode: MarkdownViewMode = markdown
     ? (app?.kind === 'editor' ? app.markdownViewMode ?? 'edit' : 'edit')
     : 'source'
   const [saving, setSaving] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [openError, setOpenError] = useState<string | null>(null)
   const [linkError, setLinkError] = useState<string | null>(null)
   const [headingReveal, setHeadingReveal] = useState<{ fragment: string; nonce: number } | null>(null)
   const savingRef = useRef(false)
+  const previewingRef = useRef(false)
   const readScrollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const docPath = document?.path
   const uiMatchesDocument = docPath !== undefined && paneUi?.editorPath === docPath
@@ -170,7 +176,11 @@ export const EditorPane = memo(function EditorPane({ appId, paneId }: { appId: s
           })
           return
         }
-        if (isImagePath(info.path) || isReadonlyDocumentPath(info.path) || isWorkbenchTextPath(info.path)) {
+        if (isHtmlPath(info.path)) {
+          await controller.flushDirtyDocument(info.path)
+          requestHtmlPreviewRefresh(info.path)
+          dispatch({ type: 'openLinkedFile', fromPaneId: paneId, path: info.path })
+        } else if (isImagePath(info.path) || isReadonlyDocumentPath(info.path) || isWorkbenchTextPath(info.path)) {
           dispatch({ type: 'openLinkedFile', fromPaneId: paneId, path: info.path })
         } else {
           try {
@@ -186,7 +196,7 @@ export const EditorPane = memo(function EditorPane({ appId, paneId }: { appId: s
         setLinkError(`无法打开链接：${messageOf(error)}`)
       }
     },
-    [dispatch, paneId],
+    [controller, dispatch, paneId],
   )
   const openFragment = useCallback(
     (fragment: string) => {
@@ -234,9 +244,9 @@ export const EditorPane = memo(function EditorPane({ appId, paneId }: { appId: s
     })
   }, [docPath, document?.status, revealHeading])
 
-  const save = async () => {
-    if (!path || !document || document.status !== 'ready' || savingRef.current) return
-    if (!isDocumentDirty(document)) return
+  const save = async (): Promise<boolean> => {
+    if (!path || !document || document.status !== 'ready' || savingRef.current) return false
+    if (!isDocumentDirty(document)) return true
     const contentAtSave = document.content
     savingRef.current = true
     setSaving(true)
@@ -249,8 +259,10 @@ export const EditorPane = memo(function EditorPane({ appId, paneId }: { appId: s
         savedContent: contentAtSave,
         savedAt: Date.now(),
       })
+      return true
     } catch (error) {
       setSaveError(messageOf(error))
+      return false
     } finally {
       savingRef.current = false
       setSaving(false)
@@ -306,6 +318,19 @@ export const EditorPane = memo(function EditorPane({ appId, paneId }: { appId: s
   }
 
   const dirty = isDocumentDirty(document)
+  const openPreview = async () => {
+    if (!path || previewingRef.current) return
+    previewingRef.current = true
+    setPreviewing(true)
+    try {
+      if (!(await save())) return
+      requestHtmlPreviewRefresh(path)
+      dispatch({ type: 'openFileSmart', fromPaneId: paneId, path })
+    } finally {
+      previewingRef.current = false
+      setPreviewing(false)
+    }
+  }
   const setMode = (nextMode: MarkdownViewMode) => {
     if (!app || app.kind !== 'editor' || mode === nextMode) return
     dispatch({ type: 'setMarkdownViewMode', paneId, mode: nextMode })
@@ -356,7 +381,25 @@ export const EditorPane = memo(function EditorPane({ appId, paneId }: { appId: s
           </div>
         )}
         <EditorSettingsButton />
-        <DefaultAppButton path={path} onError={setOpenError} />
+        {isHtml ? (
+          <button
+            type="button"
+            className="editor-save-button editor-preview-button"
+            disabled={saving || previewing}
+            title={dirty
+              ? '保存当前 HTML，再在工作台浏览器中查看渲染结果'
+              : '在工作台浏览器中预览；已有预览会刷新'}
+            onClick={() => void openPreview()}
+            data-testid="preview-html"
+          >
+            {saving || previewing
+              ? <LoaderCircle size={13} className="spin" aria-hidden="true" />
+              : <Globe2 size={13} aria-hidden="true" />}
+            {dirty ? '保存并预览' : '浏览器预览'}
+          </button>
+        ) : (
+          <DefaultAppButton path={path} onError={setOpenError} />
+        )}
         <button
           type="button"
           className="editor-save-button"

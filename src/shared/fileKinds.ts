@@ -10,7 +10,7 @@ export type ImageMime =
   | 'image/svg+xml'
 
 export type ReadonlyDocumentKind = 'pdf' | 'docx' | 'pptx' | 'xlsx'
-export type LocalFileKind = 'markdown' | 'image' | 'document' | 'text'
+export type LocalFileKind = 'markdown' | 'image' | 'document' | 'html' | 'text'
 
 const IMAGE_MIME_BY_EXTENSION: Record<string, ImageMime> = {
   png: 'image/png',
@@ -62,9 +62,16 @@ export function isReadonlyDocumentPath(path: string): boolean {
   return readonlyDocumentKindForPath(path) !== undefined
 }
 
+/** Local pages preview in the workbench browser; `.htm` is the legacy spelling. */
+export function isHtmlPath(path: string): boolean {
+  const extension = fileExtension(path)
+  return extension === 'html' || extension === 'htm'
+}
+
 export function localFileKind(path: string): LocalFileKind {
   if (isImagePath(path)) return 'image'
   if (isReadonlyDocumentPath(path)) return 'document'
+  if (isHtmlPath(path)) return 'html'
   // CSV/TSV intentionally stay in the editor: their source text is directly
   // editable. "Open with default app" is the route to a spreadsheet UI.
   return markdownFileKind(path)

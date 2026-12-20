@@ -1,8 +1,8 @@
 import type { EditorSettings } from './editorSettings.js'
 import type { ImageMime, ReadonlyDocumentKind } from './fileKinds.js'
 
-export const SCHEMA_VERSION = 9
-export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const
+export const SCHEMA_VERSION = 10
+export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const
 
 export type LocalAppKind = 'files' | 'editor' | 'terminal'
 /** Session and native DSH-page windows are composed by the Client half. */
@@ -86,6 +86,11 @@ export interface AppInstance {
   dshShellPath?: string
   /** Embedded browser window: last committed HTTP(S) address (canonical URL). */
   browserUrl?: string
+  /**
+   * Embedded browser in local HTML preview mode. Mutually exclusive with
+   * browserUrl; the Host issues a fresh loopback URL for this path on mount.
+   */
+  htmlPath?: string
   /** Title captured when a native DSH page was opened as a window. */
   title?: string
 }
@@ -98,7 +103,7 @@ export type NewWindowSpec =
   | { kind: 'document'; directory: string; filePath: string }
   | { kind: 'terminal'; directory: string }
   | { kind: 'session'; sessionId: string; title?: string; directory?: string }
-  | { kind: 'browser'; url?: string }
+  | { kind: 'browser'; url?: string; htmlPath?: string; directory?: string }
   | { kind: 'dsh-page'; panelId: string; title: string }
 
 /** Explicit placement relative to a target window, or filling an empty workspace. */

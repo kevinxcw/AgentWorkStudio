@@ -9,6 +9,8 @@ import { isSafeBrowserUrl, safeBrowserUrl } from '../shared/browserAddress.js'
 import { browserCredentialOrigin } from '../shared/browserData.js'
 import { BrowserProfileStore } from './browserStore.js'
 import { defaultBrowserVaultKeyProvider, type BrowserVaultKeyProvider } from './vaultKey.js'
+import { HtmlPreviewServer, MAX_PREVIEW_FILE_BYTES } from './htmlPreview.js'
+import { isHtmlPath } from '../shared/fileKinds.js'
 import type { WorkbenchBootstrap } from '../shared/types.js'
 
 export interface WorkbenchHostOptions {
@@ -51,6 +53,7 @@ export class WorkbenchHost {
   readonly store: StateStore
   readonly terminals: TerminalManager
   readonly browserData: BrowserProfileStore
+  readonly htmlPreview: HtmlPreviewServer
   private readonly openUrl: (url: string, target: BrowserHandoffTarget) => Promise<void>
 
   constructor(options: WorkbenchHostOptions) {
@@ -71,6 +74,7 @@ export class WorkbenchHost {
       cwd: options.terminal?.cwd ?? this.root,
       home: options.terminal?.home ?? this.home,
     })
+    this.htmlPreview = new HtmlPreviewServer()
   }
 
   async handle(route: string, input: unknown): Promise<unknown> {
@@ -105,6 +109,46 @@ export class WorkbenchHost {
         if (!isSafeBrowserUrl(body.url)) throw new Error('只能把 HTTP(S) 网址交给系统浏览器。')
         await this.openUrl(body.url, body.target)
         return { opened: true }
+      }
+      case 'html-preview/open': {
+        const file = await this.files.resolveExistingFile(body.path)
+        if (!isHtmlPath(file.target)) throw new Error('只能预览 .html 或 .htm 文件。')
+        if (file.size > MAX_PREVIEW_FILE_BYTES) throw new Error('HTML 文件超过 64 MB，暂不预览。')
+        return { url: await this.htmlPreview.register(file.target) }
+      }
+      case 'html-preview/open-external': {
+        const requestedUrl = typeof body.url === 'string' && body.url
+          ? safeBrowserUrl(body.url)
+          : undefined
+        if (requestedUrl) {
+          const localFile = await this.htmlPreview.resolveFileUrl(requestedUrl)
+          if (localFile) {
+            await this.documents.openWithDefault(localFile)
+            return { opened: true, local: true }
+          }
+          if (!this.htmlPreview.ownsUrl(requestedUrl)) {
+            await this.openUrl(requestedUrl, 'default')
+            return { opened: true, local: false }
+          }
+        }
+        const fallbackPath = typeof body.path === 'string' ? body.path : undefined
+        if (fallbackPath) {
+          const file = await this.files.resolveExistingFile(fallbackPath)
+          if (!isHtmlPath(file.target)) throw new Error('只能把 .html 或 .htm 文件交给默认浏览器。')
+          await this.documents.openWithDefault(file.target)
+          return { opened: true, local: true }
+        }
+        if (requestedUrl) {
+          await this.openUrl(requestedUrl, 'default')
+          return { opened: true, local: false }
+        }
+        throw new Error('没有可交给默认浏览器的页面。')
+      }
+      case 'html-preview/resolve': {
+        const requestedUrl = typeof body.url === 'string' ? safeBrowserUrl(body.url) : undefined
+        return {
+          path: requestedUrl ? await this.htmlPreview.resolveFileUrl(requestedUrl) : null,
+        }
       }
       case 'browser/history/list': {
         const query = typeof body.query === 'string' ? body.query.slice(0, 500) : ''
@@ -179,6 +223,7 @@ export class WorkbenchHost {
 
   dispose(): void {
     this.terminals.dispose()
+    this.htmlPreview.dispose()
     void this.browserData.flush().catch(() => undefined)
   }
 }

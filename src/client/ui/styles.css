@@ -1328,6 +1328,25 @@
   white-space: nowrap;
 }
 
+.aws-root .files-preview-error {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 6px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--aws-error) 22%, transparent);
+  background: color-mix(in srgb, var(--aws-error) 7%, transparent);
+  color: var(--aws-error);
+  font-size: 10.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.aws-root .files-preview-error svg {
+  flex: none;
+  margin-top: 1px;
+}
+
 /* Editor */
 .aws-root .editor-shell {
   position: relative;
@@ -1967,6 +1986,33 @@
 .aws-root .browser-address-box:focus-within {
   border-color: var(--aws-accent);
   box-shadow: 0 0 0 2px var(--aws-accent-soft);
+}
+
+.aws-root .browser-preview-file {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 27px;
+  padding: 0 9px;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 7px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-text-soft);
+  font-size: 11px;
+}
+
+.aws-root .browser-preview-file svg {
+  flex: none;
+  color: var(--aws-muted);
+}
+
+.aws-root .browser-preview-file span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .aws-root .browser-address {

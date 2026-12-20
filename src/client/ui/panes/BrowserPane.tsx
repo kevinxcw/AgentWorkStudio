@@ -5,6 +5,7 @@ import {
   ChevronRight,
   CornerDownLeft,
   ExternalLink,
+  FileCode2,
   Globe2,
   History,
   KeyRound,
@@ -22,9 +23,13 @@ import {
   browserCredentialOrigin,
   type BrowserCredentialSummary,
 } from '../../../shared/browserData'
+import { isHtmlPath } from '../../../shared/fileKinds'
+import { parentDirectory } from '../../../shared/paths'
 import { errorMessage, workbenchApi } from '../../api'
 import { useWorkbench, useWorkbenchState } from '../components/WorkbenchContext'
 import { BrowserDataDialog, type BrowserDataTab } from '../components/BrowserDataDialog'
+import { baseName } from '../state/workbench'
+import { subscribeHtmlPreviewRefresh } from '../state/htmlPreviewRefresh'
 
 interface DesktopBrowserReservation {
   lease: string
@@ -70,7 +75,7 @@ function desktopBrowserBridge(): DesktopBrowserBridge | undefined {
 }
 
 const START_ERROR =
-  '此浏览器窗口需要 DSH Desktop 自带的隔离 WebView 桥。当前环境没有兼容的桥；可在 Edge 中打开网址。'
+  '此浏览器窗口需要 DSH Desktop 自带的隔离 WebView 桥。当前环境没有兼容的桥；可在默认浏览器中打开网址。'
 
 function loadFailureText(event: BrowserGuestEvent): string {
   if (typeof event.errorCode === 'number' && typeof event.errorDescription === 'string') {
@@ -88,9 +93,14 @@ function isAborted(error: unknown): boolean {
  * A workbench window over DSH Desktop's sandboxed webview guest lease.
  *
  * The embedded browser deliberately uses DSH's ephemeral partition. It never
- * imports Edge's profile, cookies or password store. Pages that need the
- * user's saved Edge login are handed to Edge by URL, where Edge's own
- * password manager remains responsible for autofill and the user's consent.
+ * imports the system browser's profile, cookies or password store. Pages can
+ * be handed to the default browser by URL, where that browser's own password
+ * manager remains responsible for autofill and the user's consent.
+ *
+ * A browser app with `htmlPath` is the local HTML preview mode: it asks the
+ * Host for a scoped loopback URL instead of restoring a remote browserUrl,
+ * hides the address bar/history/password tools, and adds source editing plus
+ * a default-browser handoff for the saved local file.
  */
 export const BrowserPane = memo(function BrowserPane({ appId, paneId }: { appId: string; paneId: string }) {
   const { dispatch } = useWorkbench()
@@ -126,7 +136,8 @@ function BrowserContent({
   workspaceRoot: string
   dispatch: ReturnType<typeof useWorkbench>['dispatch']
 }) {
-  const initialUrl = app.browserUrl ?? ''
+  const previewPath = app.htmlPath
+  const initialUrl = previewPath ? '' : app.browserUrl ?? ''
   const guestHostRef = useRef<HTMLDivElement>(null)
   const webviewRef = useRef<BrowserWebview | null>(null)
   const readyRef = useRef(false)
@@ -146,7 +157,8 @@ function BrowserContent({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [addressError, setAddressError] = useState<string | null>(null)
   const [handoffError, setHandoffError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(Boolean(assignment.initialUrl))
+  const [loading, setLoading] = useState(Boolean(assignment.initialUrl) || Boolean(previewPath))
+  const [previewReloadTick, setPreviewReloadTick] = useState(0)
   const [canGoBack, setCanGoBack] = useState(false)
   const [canGoForward, setCanGoForward] = useState(false)
   const [dataTab, setDataTab] = useState<BrowserDataTab | null>(null)
@@ -182,7 +194,7 @@ function BrowserContent({
       setCurrentUrl(safe)
       setDraft(null)
       setAddressError(null)
-      dispatch({ type: 'setBrowserUrl', paneId, url: safe })
+      if (!previewPath) dispatch({ type: 'setBrowserUrl', paneId, url: safe })
     }
 
     const updateNavigation = (): void => {
@@ -258,6 +270,7 @@ function BrowserContent({
 
     const reportHistoryVisit = (): void => {
       if (!webview || disposed) return
+      if (previewPath) return
       try {
         const url = safeBrowserUrl(webview.getURL())
         if (!url) return
@@ -366,6 +379,26 @@ function BrowserContent({
         if (disposed) return
         const safe = safeBrowserUrl(requested)
         if (!safe) return
+        if (previewPath) {
+          void workbenchApi.resolveHtmlPreviewUrl(safe).then(({ path }) => {
+            if (disposed) return
+            if (!path) {
+              dispatch({ type: 'createWindow', spec: { kind: 'browser', url: safe } })
+              return
+            }
+            if (isHtmlPath(path)) {
+              dispatch({
+                type: 'createWindow',
+                spec: {
+                  kind: 'browser',
+                  htmlPath: path,
+                  directory: parentDirectory(path),
+                },
+              })
+            }
+          }).catch(() => undefined)
+          return
+        }
         dispatch({ type: 'createWindow', spec: { kind: 'browser', url: safe } })
       })
       host.replaceChildren(element)
@@ -381,9 +414,9 @@ function BrowserContent({
       readyRef.current = false
       if (lease) void bridge.release(lease).catch(() => undefined)
     }
-  }, [assignment.workspaceKey, dispatch, epoch, paneId])
+  }, [assignment.workspaceKey, dispatch, epoch, paneId, previewPath])
 
-  const loadTarget = (target: string): void => {
+  function loadTarget(target: string): void {
     const alreadyThere = currentUrlRef.current === target && readyRef.current
     currentUrlRef.current = target
     setCurrentUrl(target)
@@ -412,6 +445,43 @@ function BrowserContent({
     })
   }
 
+  useEffect(() => {
+    if (!previewPath) return
+    return subscribeHtmlPreviewRefresh(previewPath, () => {
+      setPreviewReloadTick((value) => value + 1)
+    })
+  }, [previewPath])
+
+  useEffect(() => {
+    if (!previewPath) return
+    let cancelled = false
+    setLoadError(null)
+    setHandoffError(null)
+    setDraft(null)
+    setAddressError(null)
+    setLoading(true)
+    void workbenchApi.htmlPreviewUrl(previewPath).then(({ url }) => {
+      if (cancelled) return
+      const safe = safeBrowserUrl(url)
+      if (!safe) {
+        setLoading(false)
+        setLoadError('HTML 预览地址无效。')
+        return
+      }
+      loadTarget(safe)
+    }).catch((error: unknown) => {
+      if (cancelled) return
+      setLoading(false)
+      setLoadError(`无法准备 HTML 预览：${errorMessage(error)}`)
+    })
+    return () => {
+      cancelled = true
+    }
+    // Reloading or focusing the same preview increments previewReloadTick;
+    // loadTarget is intentionally read from this render rather than a dep.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewPath, previewReloadTick, paneId])
+
   const submitAddress = (): void => {
     const parsed = parseBrowserAddress(draft ?? currentUrl, window.location.origin)
     if (!parsed.ok) {
@@ -422,6 +492,12 @@ function BrowserContent({
   }
 
   const reload = (): void => {
+    if (previewPath && (!currentUrlRef.current || loadError)) {
+      setLoadError(null)
+      setLoading(true)
+      setPreviewReloadTick((value) => value + 1)
+      return
+    }
     if (loadError) {
       setEpoch((value) => value + 1)
       return
@@ -458,9 +534,20 @@ function BrowserContent({
   }
 
   const handOff = (target: 'edge' | 'default'): void => {
+    setHandoffError(null)
+    if (previewPath) {
+      if (target !== 'default') return
+      const url = currentUrlRef.current
+      void workbenchApi.openHtmlPreviewExternal({
+        path: previewPath,
+        ...(url ? { url } : {}),
+      }).catch((error: unknown) => {
+        setHandoffError(errorMessage(error))
+      })
+      return
+    }
     const url = currentUrlRef.current
     if (!url) return
-    setHandoffError(null)
     void workbenchApi.openBrowserUrl(url, target).catch((error: unknown) => {
       setHandoffError(errorMessage(error))
     })
@@ -545,12 +632,14 @@ function BrowserContent({
   const statusText = bridgeUnavailable
     ? '内嵌浏览器不可用'
     : phase === 'starting'
-      ? '正在准备隔离浏览器…'
+      ? previewPath ? '正在准备本地 HTML 预览…' : '正在准备隔离浏览器…'
       : loadError
-        ? '网页加载失败'
+        ? previewPath ? 'HTML 预览加载失败' : '网页加载失败'
         : loading
           ? '正在载入…'
-          : pageTitle || (currentUrl ? '已载入' : '起始页')
+          : previewPath
+            ? pageTitle || '本地 HTML 预览'
+            : pageTitle || (currentUrl ? '已载入' : '起始页')
 
   return (
     <div className="browser-pane" data-testid="browser-pane">
@@ -585,69 +674,106 @@ function BrowserContent({
           type="button"
           className="browser-tool"
           aria-label="重新载入"
-          title="重新载入"
-          disabled={!ready || !currentUrl}
+          title={previewPath ? '重新读取磁盘上的 HTML 并刷新预览' : '重新载入'}
+          disabled={!ready || (!currentUrl && !previewPath)}
           onClick={reload}
         >
           <RefreshCw size={14} aria-hidden="true" />
         </button>
-        <div className="browser-address-box">
-          <Globe2 size={14} aria-hidden="true" />
-          <input
-            className="browser-address"
-            aria-label="网址"
-            placeholder="输入网址，例如 example.com"
-            value={addressText}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            onChange={(event) => {
-              setDraft(event.target.value)
-              setAddressError(null)
-            }}
-            data-testid="browser-address"
-          />
-          {loading && <LoaderCircle size={13} className="spin" aria-hidden="true" />}
-          <button type="submit" className="browser-go" aria-label="打开网址" title="打开网址">
-            <CornerDownLeft size={14} aria-hidden="true" />
-          </button>
-        </div>
-        <button
-          type="button"
-          className="browser-data-button"
-          aria-label="浏览历史"
-          title="浏览历史"
-          onClick={() => setDataTab('history')}
-          disabled={!ready}
-          data-testid="browser-history-button"
-        >
-          <History size={14} aria-hidden="true" />
-          <span>历史</span>
-        </button>
-        <button
-          type="button"
-          className="browser-data-button"
-          aria-label="本地密码"
-          title="本地密码与填充"
-          onClick={() => setDataTab('passwords')}
-          disabled={!ready}
-          data-testid="browser-passwords-button"
-        >
-          <KeyRound size={14} aria-hidden="true" />
-          <span>密码</span>
-        </button>
-        <button
-          type="button"
-          className="browser-handoff"
-          aria-label="在 Edge 打开当前网址"
-          title="把网址交给 Edge；账号登录与密码由 Edge 自己处理"
-          disabled={!currentUrl}
-          onClick={() => handOff('edge')}
-          data-testid="browser-open-edge"
-        >
-          <ExternalLink size={13} aria-hidden="true" />
-          <span>在 Edge 打开</span>
-        </button>
+        {previewPath ? (
+          <>
+            <div
+              className="browser-preview-file"
+              title={`${previewPath}\n预览读取磁盘上已保存的内容`}
+              data-testid="html-preview-file"
+            >
+              <Globe2 size={14} aria-hidden="true" />
+              <span>{baseName(previewPath)}</span>
+            </div>
+            <button
+              type="button"
+              className="browser-data-button"
+              aria-label="编辑 HTML 源码"
+              title="在工作台编辑器中打开源码；保存后点刷新或再次预览"
+              onClick={() => dispatch({ type: 'openFileSource', fromPaneId: paneId, path: previewPath })}
+              data-testid="html-preview-edit-source"
+            >
+              <FileCode2 size={14} aria-hidden="true" />
+              <span>编辑源码</span>
+            </button>
+            <button
+              type="button"
+              className="browser-handoff"
+              aria-label="用默认浏览器打开当前 HTML"
+              title="用系统默认浏览器打开当前 HTML 文件；交给浏览器的登录与密码由它自己管理"
+              onClick={() => handOff('default')}
+              data-testid="browser-open-default"
+            >
+              <ExternalLink size={13} aria-hidden="true" />
+              <span>用默认浏览器打开</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="browser-address-box">
+              <Globe2 size={14} aria-hidden="true" />
+              <input
+                className="browser-address"
+                aria-label="网址"
+                placeholder="输入网址，例如 example.com"
+                value={addressText}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                onChange={(event) => {
+                  setDraft(event.target.value)
+                  setAddressError(null)
+                }}
+                data-testid="browser-address"
+              />
+              {loading && <LoaderCircle size={13} className="spin" aria-hidden="true" />}
+              <button type="submit" className="browser-go" aria-label="打开网址" title="打开网址">
+                <CornerDownLeft size={14} aria-hidden="true" />
+              </button>
+            </div>
+            <button
+              type="button"
+              className="browser-data-button"
+              aria-label="浏览历史"
+              title="浏览历史"
+              onClick={() => setDataTab('history')}
+              disabled={!ready}
+              data-testid="browser-history-button"
+            >
+              <History size={14} aria-hidden="true" />
+              <span>历史</span>
+            </button>
+            <button
+              type="button"
+              className="browser-data-button"
+              aria-label="本地密码"
+              title="本地密码与填充"
+              onClick={() => setDataTab('passwords')}
+              disabled={!ready}
+              data-testid="browser-passwords-button"
+            >
+              <KeyRound size={14} aria-hidden="true" />
+              <span>密码</span>
+            </button>
+            <button
+              type="button"
+              className="browser-handoff"
+              aria-label="用默认浏览器打开当前网址"
+              title="把当前网址交给系统默认浏览器；登录与密码由浏览器自己处理"
+              disabled={!currentUrl}
+              onClick={() => handOff('default')}
+              data-testid="browser-open-default"
+            >
+              <ExternalLink size={13} aria-hidden="true" />
+              <span>用默认浏览器打开</span>
+            </button>
+          </>
+        )}
       </form>
 
       {addressError && (
@@ -659,7 +785,7 @@ function BrowserContent({
         <div className="browser-banner browser-banner-error" role="alert">
           <span>{handoffError}</span>
           <button type="button" className="browser-banner-action" onClick={() => handOff('default')}>
-            用默认浏览器打开
+            重试
           </button>
         </div>
       )}
@@ -670,7 +796,7 @@ function BrowserContent({
         {!bridgeUnavailable && phase === 'starting' && (
           <div className="browser-overlay" role="status">
             <LoaderCircle size={18} className="spin" aria-hidden="true" />
-            <p>正在准备隔离浏览器…</p>
+            <p>{previewPath ? '正在准备本地 HTML 预览…' : '正在准备隔离浏览器…'}</p>
           </div>
         )}
 
@@ -679,9 +805,9 @@ function BrowserContent({
             <AlertTriangle size={24} aria-hidden="true" />
             <strong>无法打开内嵌浏览器</strong>
             <p>{supportError}</p>
-            {currentUrl && (
+            {(currentUrl || previewPath) && (
               <button type="button" className="browser-overlay-action" onClick={() => handOff('default')}>
-                <ExternalLink size={13} aria-hidden="true" /> 用系统浏览器打开
+                <ExternalLink size={13} aria-hidden="true" /> 用默认浏览器打开
               </button>
             )}
           </div>
@@ -693,17 +819,24 @@ function BrowserContent({
             <strong>网页无法加载</strong>
             <p>{loadError}</p>
             <div className="browser-overlay-actions">
-              <button type="button" className="browser-overlay-action" onClick={() => setEpoch((value) => value + 1)}>
+              <button
+                type="button"
+                className="browser-overlay-action"
+                onClick={() => {
+                  if (previewPath) reload()
+                  else setEpoch((value) => value + 1)
+                }}
+              >
                 <RotateCcw size={13} aria-hidden="true" /> 重试
               </button>
-              <button type="button" className="browser-overlay-action" onClick={() => handOff('edge')}>
-                <ExternalLink size={13} aria-hidden="true" /> 在 Edge 打开
+              <button type="button" className="browser-overlay-action" onClick={() => handOff('default')}>
+                <ExternalLink size={13} aria-hidden="true" /> 用默认浏览器打开
               </button>
             </div>
           </div>
         )}
 
-        {ready && !loadError && !currentUrl && (
+        {ready && !loadError && !currentUrl && !previewPath && (
           <div className="browser-start" data-testid="browser-start">
             <div className="browser-start-mark" aria-hidden="true">
               <Globe2 size={32} strokeWidth={1.35} />
@@ -739,9 +872,13 @@ function BrowserContent({
         <span className="browser-status-spacer" />
         <span
           className="browser-isolation-note"
-          title="由 DSH Desktop 的浏览器桥分配进程内临时分区；Cookie 与登录状态不来自 Edge，也不会保存到工作台。"
+          title={
+            previewPath
+              ? '通过本机回环地址只读提供 HTML 所在目录；页面脚本与网络行为同浏览器，读取的是磁盘上已保存的文件。'
+              : '由 DSH Desktop 的浏览器桥分配进程内临时分区；Cookie 与登录状态不来自系统浏览器，也不会保存到工作台。'
+          }
         >
-          DSH 隔离会话 · 不共享 Edge 登录
+          {previewPath ? '本地 HTML 预览 · 读取已保存文件' : 'DSH 隔离会话 · 不共享系统浏览器登录'}
         </span>
       </footer>
     </div>

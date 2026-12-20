@@ -9,6 +9,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  Globe2,
   Image as ImageIcon,
   Presentation,
   LoaderCircle,
@@ -17,8 +18,10 @@ import {
 } from 'lucide-react'
 import type { FileEntry } from '../../../shared/types'
 import { formatHomePath, resolveUserPath } from '../../../shared/paths'
+import { isHtmlPath } from '../../../shared/fileKinds'
 import { useWorkbench, useWorkbenchState } from '../components/WorkbenchContext'
 import { ContextMenu } from '../components/ContextMenu'
+import { requestHtmlPreviewRefresh } from '../state/htmlPreviewRefresh'
 import { errorMessage, workbenchApi } from '../../api'
 
 function messageOf(error: unknown): string {
@@ -49,6 +52,7 @@ function iconForFile(name: string) {
   if (lower.endsWith('.xlsx')) return FileSpreadsheet
   if (lower.endsWith('.pptx')) return Presentation
   if (lower.endsWith('.pdf') || lower.endsWith('.docx')) return FileText
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return Globe2
   if (
     lower.endsWith('.md') ||
     lower.endsWith('.txt') ||
@@ -92,7 +96,8 @@ export const FilesPane = memo(function FilesPane({ paneId }: { paneId: string })
   const [rootBusy, setRootBusy] = useState(false)
   const [rootError, setRootError] = useState<string | null>(null)
   const [browsing, setBrowsing] = useState(false)
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; entry?: FileEntry } | null>(null)
+  const [previewError, setPreviewError] = useState<string | null>(null)
 
   const loadDir = useCallback(async (path: string) => {
     setLoading((previous) => ({ ...previous, [path]: true }))
@@ -116,6 +121,7 @@ export const FilesPane = memo(function FilesPane({ paneId }: { paneId: string })
     const cache = cacheForPane(paneId)
     const previousRoot = previousRootRef.current
     const rootChanged = previousRoot !== null && previousRoot !== root
+    setPreviewError(null)
     if (rootChanged) cache.clear()
     // Keep the in-memory cache for this pane even when the displayed root is a
     // symlink (/tmp vs /private/tmp on macOS): entries use real paths, while
@@ -199,7 +205,22 @@ export const FilesPane = memo(function FilesPane({ paneId }: { paneId: string })
     }
   }
 
-  const openFile = (entry: FileEntry) => {
+  const openFile = async (entry: FileEntry, action: 'preview' | 'source' = 'preview') => {
+    setPreviewError(null)
+    if (isHtmlPath(entry.path)) {
+      if (action === 'source') {
+        dispatch({ type: 'openFileSource', fromPaneId: paneId, path: entry.path })
+        return
+      }
+      try {
+        await controller.flushDirtyDocument(entry.path)
+        requestHtmlPreviewRefresh(entry.path)
+        dispatch({ type: 'openFileSmart', fromPaneId: paneId, path: entry.path })
+      } catch (error) {
+        setPreviewError(`无法保存 HTML 后预览：${messageOf(error)}`)
+      }
+      return
+    }
     dispatch({ type: 'openFileSmart', fromPaneId: paneId, path: entry.path })
   }
 
@@ -282,7 +303,13 @@ export const FilesPane = memo(function FilesPane({ paneId }: { paneId: string })
             data-testid={`tree-entry-${entry.kind}-${entry.path}`}
             onClick={() => {
               if (isDirectory) void toggleDirectory(entry)
-              else openFile(entry)
+              else void openFile(entry)
+            }}
+            onContextMenu={(event) => {
+              if (entry.kind !== 'file' || !isHtmlPath(entry.path)) return
+              event.preventDefault()
+              event.stopPropagation()
+              setMenu({ x: event.clientX, y: event.clientY, entry })
             }}
           >
             <span className="tree-chevron" aria-hidden="true">
@@ -435,9 +462,15 @@ export const FilesPane = memo(function FilesPane({ paneId }: { paneId: string })
           >
             {renderLevel(root, 0)}
           </div>
+          {previewError && (
+            <div className="files-preview-error" role="alert">
+              <AlertTriangle size={12} aria-hidden="true" />
+              <span>{previewError}</span>
+            </div>
+          )}
           <div className="files-footer">
             <File size={11} aria-hidden="true" />
-            <span>单击文件在编辑器打开 · 右键设置隐藏文件</span>
+            <span>单击 HTML 预览，其他文件在编辑器打开 · 右键更多</span>
           </div>
         </>
       ) : (
@@ -454,12 +487,33 @@ export const FilesPane = memo(function FilesPane({ paneId }: { paneId: string })
           label="文件列表菜单"
           onClose={() => setMenu(null)}
           items={[
-            {
-              id: 'hidden',
-              label: '显示隐藏文件',
-              checked: showHidden,
-              onSelect: () => dispatch({ type: 'setFilesShowHidden', paneId, showHidden: !showHidden }),
-            },
+            ...(menu.entry && isHtmlPath(menu.entry.path)
+              ? [
+                  {
+                    id: 'html-preview',
+                    label: '浏览器预览',
+                    icon: Globe2,
+                    onSelect: () => void openFile(menu.entry!, 'preview'),
+                  },
+                  {
+                    id: 'html-source',
+                    label: '编辑源码',
+                    icon: FileCode2,
+                    onSelect: () => void openFile(menu.entry!, 'source'),
+                  },
+                ]
+              : [
+                  {
+                    id: 'hidden',
+                    label: '显示隐藏文件',
+                    checked: showHidden,
+                    onSelect: () => dispatch({
+                      type: 'setFilesShowHidden',
+                      paneId,
+                      showHidden: !showHidden,
+                    }),
+                  },
+                ]),
           ]}
         />
       )}

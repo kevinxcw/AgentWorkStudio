@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { workbenchApi } from '../src/client/api'
 import {
   installSidebarRightBridge,
   parseFileAddress,
@@ -16,6 +17,7 @@ function fixture() {
     dispatch: (action: any) => dispatched.push(action),
     sourceSessionId: () => 'parent-session',
     anchorPaneForSession: () => undefined,
+    flushDirtyDocument: vi.fn(async () => undefined),
     setSidebarBridge: vi.fn(),
     fallbackToNativeSidebar: vi.fn(async () => true),
   }
@@ -142,5 +144,32 @@ describe('DSH sidebar-right bridge routing', () => {
     dispose()
     expect(sidebar.openTab).toBe(original)
     expect(controller.setSidebarBridge).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('opens HTML file resources through the workbench browser after flushing the buffer', async () => {
+    const { dispatched, controller, sidebar, ctx } = fixture()
+    controller.anchorPaneForSession = () => 'parent-pane'
+    const stat = vi.spyOn(workbenchApi, 'statPath').mockResolvedValue({
+      path: '/tmp/site/index.html',
+      kind: 'file',
+      size: 64,
+      mtimeMs: 1,
+    })
+    const dispose = installSidebarRightBridge(ctx as any, controller)
+    try {
+      sidebar.openResource('dsh-resource://file/absolute/tmp/site/index.html', {})
+      await vi.waitFor(() => {
+        expect(dispatched).toContainEqual({
+          type: 'openLinkedFile',
+          fromPaneId: 'parent-pane',
+          path: '/tmp/site/index.html',
+        })
+      })
+      expect(controller.flushDirtyDocument).toHaveBeenCalledWith('/tmp/site/index.html')
+      expect(stat).toHaveBeenCalledWith('/tmp/site/index.html')
+    } finally {
+      stat.mockRestore()
+      dispose()
+    }
   })
 })

@@ -32,6 +32,7 @@ import { browserAddressMessage, parseBrowserAddress } from '../../../shared/brow
 import { errorMessage, workbenchApi } from '../../api'
 import { useWorkbench, useWorkbenchState } from './WorkbenchContext'
 import { automaticPaneTitle } from '../state/windowPresentation'
+import { requestHtmlPreviewRefresh } from '../state/htmlPreviewRefresh'
 import {
   buildSessionChoiceGroups,
   pickerSessionSignature,
@@ -270,9 +271,15 @@ export function NewWindowDialog({
           const info = await workbenchApi.statPath(path)
           if (info.kind !== 'file') throw new Error(`请选择已有文件，而不是目录：${path}`)
           const kind = localFileKind(path)
+          if (kind === 'html') {
+            await controller.flushDirtyDocument(path)
+            requestHtmlPreviewRefresh(path)
+          }
           spec = kind === 'image' || kind === 'document'
             ? { kind, filePath: path, directory: parentDirectory(path) }
-            : { kind: 'editor', filePath: path, directory: parentDirectory(path) }
+            : kind === 'html'
+              ? { kind: 'browser', htmlPath: path, directory: parentDirectory(path) }
+              : { kind: 'editor', filePath: path, directory: parentDirectory(path) }
         }
       } else if (category === 'terminal') {
         const directory = resolveDirectory(terminalDirectory)

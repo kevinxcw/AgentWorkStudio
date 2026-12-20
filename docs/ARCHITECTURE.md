@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-20。版本 `0.15.1`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下一节，0.15.1 的窗口交互修复见下一节。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
+更新：2026-12-20。版本 `0.16.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，**0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见上一节**。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
 
 ## 总览
 
@@ -19,7 +19,7 @@ DSH Desktop / DSH Web Client
 │        ├─ Workspace (WorkPage) ← 一个工作区，layout 可以为 null（空白）
 │        │  └─ LayoutNode（可嵌套 split）
 │        │     └─ Window (Pane leaf) ─ AppInstance
-│        │        ├─ 文件 / 文本编辑器 / 图片 / 只读文档 / 终端 / 浏览器
+│        │        ├─ 文件 / 文本编辑器 / 图片 / 只读文档 / 终端 / 浏览器（含本机 HTML 预览）
 │        │        ├─ Session → SessionProvider(自有 ref)
 │        │        │              → conversation.content(embedded)
 │        │        └─ 原生页面 → 捕获到的真实 DSH main 组件 + props
@@ -28,11 +28,24 @@ DSH Desktop / DSH Web Client
    ├─ /agent-work-studio/api：bootstrap / state/save / fs / pty（owner POST）
    ├─ /agent-work-studio/assets/pdfjs/...：PDF.js CMap/字体/WASM（owner GET）
    ├─ /agent-work-studio/assets/mermaid/mermaid.min.js：按需加载的本地 Mermaid UMD（owner GET）
-   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 9）
+   ├─ /agent-work-studio/api/html-preview/{open,open-external,resolve}：只读 HTML 预览 URL/默认浏览器映射
+   ├─ http://127.0.0.1:<随机端口>/html-preview/<随机 token>/<rootId>/...：仅 GET/HEAD 的目录作用域静态服务
+   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 10）
    └─ Python PTY bridge
 ```
 
 仍然是单个纯 DSH Host + Client 插件：没有自己的 Electron 壳、第二套认证或另一个 DSH 实例。0.10.0 的浏览器窗口也不自己创建 Electron webview 容器，而是请求 DSH Desktop 主进程已有的、按 lease 审核的隔离 guest。
+
+## 0.16.0 本地 HTML 预览与默认浏览器交接
+
+1. **状态模型（schema 10）**：`AppKind` 不新增窗口种类；HTML 预览仍是 `browser` app，带可选的 `htmlPath` 与 `directory`，且与 `browserUrl` 互斥。`NewWindowSpec` 的 browser 分支接受 `{htmlPath, directory}`，`appFromSpec` 建 `browser` app、不添加 `documents`；`appSpecIsWellFormed` 校验绝对路径、`.html/.htm`（`isHtmlPath` 大小写不敏感）、必须带目录且不能同时有 `url`。`validateState.isCurrentApp` 要求 preview app 的 `htmlPath` 是支持的绝对 HTML 路径、`directory` 绝对且 `browserUrl` 不存在。`setBrowserUrl` 对带 `htmlPath` 的 app 恒为 no-op；`appDirectory`/`windowPresentation` 返回 HTML 父目录与 `HTML 预览 · 文件名` 标题。`SCHEMA_VERSION=10`、`LEGACY_SCHEMA_VERSIONS=[1..9]`；schema 7/8/9 直接升版本后过当前 validator，6/4/5/1–3 沿原链补齐后升到 10。**不要**把 preview URL 写进 `browserUrl` 或 `documents`，否则重挂载恢复的是过期随机端口。
+2. **文件打开与源码入口**：`openFileSmart` 与 `openLinkedFile` 对 `isHtmlPath` 走 `openHtmlPreviewInPage`：在当前工作区找 `app.kind==='browser' && app.htmlPath===path` 的已有预览，找到就聚焦/展开/退出全屏，否则用来源 pane 分出新预览（`openFileSmart` 固定 row、`openLinkedFile` 按来源宽高比）。`FilesPane` 单击 HTML 默认预览；文件 **右键**（仅 HTML 行）显示「浏览器预览 / 编辑源码」，非 HTML/空白保持原「显示隐藏文件」菜单。`EditorPane.openLinkedPath`、`SidebarRightBridge.openFileResource` 在 HTML 分支先 `flushDirtyDocument` 再 `openLinkedFile`；`NewWindowDialog` 的文件选择把 `localFileKind==='html'` 映射为 preview spec 并在创建前 flush。显式编辑走新 action `openFileSource`/`openEditableSourceInPage`：已有 editor 则复用并切到该路径，否则用与链接相同的方向从来源 pane 新建 editor 并建文档缓冲；`openFileSource` 绝不创建或驱动浏览器。`htmlPreviewRefresh.ts` 是仅内存的按路径订阅/通知表。
+3. **预览服务（`HtmlPreviewServer`）**：每个 `WorkbenchHost` 一个实例，首次 `html-preview/open` 时懒启动 `createServer` 并 `listen(0,'127.0.0.1')`，退出在 `host.dispose()` 关闭连接/服务。每个实例有 24 字节随机的 base64url capability token；每个 HTML 所在目录 realpath 对应一个 12 字节随机 hex `rootId`，URL 为 `http://127.0.0.1:<port>/html-preview/<token>/<rootId>/<编码相对路径>`，不包含本机绝对路径。`register` 仅接受普通 HTML ≤64 MB 且 realpath 位于根内；`decodePath` 逐段解码并拒绝空段、`.`/`..`、以 `.` 开头、斜杠/反斜杠/NUL；`resolveTarget` 对 `realpath` 后目标做根内与隐藏路径复核，拒绝符号链接逃出目录；目录只服务其 `index.html/.htm`，无尾斜杠先 308。方法仅 GET/HEAD（其余 405）；支持单区间 Range（206/416）；响应 `cache-control:no-store`、`x-content-type-options:nosniff`、`referrer-policy:no-referrer`，避免 capability 随 Referer 外泄；所有文件 ≤64 MB。**不要**放宽成可列目录、写文件、跟随逃逸 symlink、暴露任意 Host 根或把 token 放进持久 URL。
+4. **预览的 Host/Client 接线**：`WorkbenchHost` 增 `html-preview/open`（校验 HTML 后 `register`，返回 URL）、`html-preview/resolve`（仅当 URL 属于本实例时映射回根内真实文件路径）、`html-preview/open-external`（映射当前预览 URL 为本地 HTML 或把外部 HTTP(S) URL 交默认浏览器；映射失败用调用方传的 HTML 路径）。`workbenchApi` 增三个方法；`BrowserPane` 以 `previewPath=app.htmlPath` 进入预览模式：挂载时向 Host 取 fresh URL，**不**派发 `setBrowserUrl`，不写入历史，地址栏/历史/密码按钮不渲染；URL 失效或文件被删除显示中文错误 overlay，重试/刷新会重新向 Host 取 URL。访问器 `onOpenRequested` 在预览模式下用 `html-preview/resolve`：本机 HTML 解析回路径后创建第二个工作台预览，外部 HTTP(S) URL 新建普通浏览器窗口；解析到非 HTML 本地文件时忽略，**不要**让不可信预览页面经 `openWithDefault` 启动任意本机应用；普通浏览器模式保留原 route。
+5. **工具栏、刷新与事件**：预览工具栏只保留后退/前进、刷新、文件名、`编辑源码`（`data-testid="html-preview-edit-source"`）、`用默认浏览器打开`（`data-testid="browser-open-default"`）。`subscribeHtmlPreviewRefresh(path)` 在每次保存/再次选择预览时让 `previewReloadTick` 加一并从 Host 取根 URL 重新载入（从 About 页回到根页）；普通刷新按钮在当前 URL 可复用时 `webview.reload()` 当前页，只有无 URL 或 `loadError` 时才重新取根 URL。预览不记历史；`onOpenRequested` 的 popup 路由见上。不要移除 `safeBrowserUrl` 校验或直接把 `<iframe>` 作为预览容器（需要 DSH guest 的进程内隔离与分区）。
+6. **保存后预览**：`WorkbenchController.flushDirtyDocument(path)` 只对 `status==='ready'` 且 `content!==savedContent` 的文档抓取当前快照，`writeFile` 成功后才派发 `docSaved(path,savedContent,savedAt)`；写入失败向上抛出并保持 dirty。写入期间的新编辑不会因旧快照的 `docSaved` 被错误标为已保存。`FilesPane.openFile`、`EditorPane.openLinkedPath`、`SidebarRightBridge.openFileResource`、`NewWindowDialog` 提交前调用它；`EditorPane.save` 改为返回 boolean，HTML 的 `openPreview` 在 dirty 时先 await 保存成功，再 `requestHtmlPreviewRefresh(path)` 并派发 `openFileSmart`。工具栏按钮文案动态为「保存并预览」或「浏览器预览」，按钮禁用态避免并发；保存失败保留 `editor-save-error`。HTML 编辑器不再渲染通用 `DefaultAppButton`；非 HTML 编辑器/图片/文档仍保留。
+7. **默认浏览器交接**：`BrowserPane` 中普通浏览器主按钮改为调用 `handOff('default')`（`browser/open-external`，Host 仍用 `openUrl`/`openBrowserUrl` 白名单与无 shell argv，保留 legacy `edge` target 供兼容但 UI 不再调用）。预览模式的 `handOff('default')` 调 `openHtmlPreviewExternal({path, url})`：Host 先 `resolveFileUrl(currentUrl)` 得到当前预览实际文件（同标签导航到 About 后打开 About）；若 URL 不属于本预览服务则把校验后的 HTTP(S) URL 经默认浏览器打开；仅当 URL 属于预览服务却无法解析时才回退传入的根 HTML 路径；系统打开由 `documents.openWithDefault` 完成，不读任何外部浏览器 profile/Cookie/密码。错误 banner 只显示错误与「重试」。`START_ERROR`、隔离提示与状态栏均改为默认浏览器/本地 HTML 预览措辞。
+8. **自动验证**：新增 `tests/htmlPreview.test.ts`（10 项：文件分类、静态资源/目录/HEAD/Range/no-store、路径/隐藏/symlink/写请求/随机 token/大小拒绝、Host 三路由及启动 hook、默认预览状态/reuse/collapse/source/spec/persisted 校验、刷新事件）；新增 `fileKinds` HTML 分类断言、`controller` flush dirty/失败保持 dirty、`sidebarBridge` HTML 资源走 `openLinkedFile`、`viewContracts` 的 preview/handoff/服务边界契约；schema 期望更新为 10。最终 **19 文件、200/200 通过**；typecheck、Client+Host strict `--noUnusedLocals --noUnusedParameters`、build、diff、audit(0) 通过。真实 DSH 0.3.0-rc.4 验收与边界见 STATUS 0.16.0；未在此轮真实 UI 点击外部浏览器启动按钮。
 
 ## 0.15.1 窗口交互修复
 

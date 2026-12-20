@@ -9,9 +9,10 @@
  * the original DSH action after the real Session surface exists.
  */
 import { normalizeAbsolutePath } from '../shared/paths'
-import { isImagePath, isReadonlyDocumentPath } from '../shared/fileKinds'
+import { isHtmlPath, isImagePath, isReadonlyDocumentPath } from '../shared/fileKinds'
 import { safeBrowserUrl } from '../shared/browserAddress'
 import { requestHeadingReveal } from './markdown/navigation'
+import { requestHtmlPreviewRefresh } from './ui/state/htmlPreviewRefresh'
 import { errorMessage, workbenchApi } from './api'
 import type { WorkbenchController } from './workbenchController'
 
@@ -404,6 +405,13 @@ class SidebarRightBridge {
           spec: { kind: 'files', fileRoot: info.path, showHidden: false },
           placement: { targetPaneId: anchor, zone: 'right' },
         })
+        return
+      }
+      if (isHtmlPath(info.path)) {
+        await this.controller.flushDirtyDocument(info.path)
+        requestHtmlPreviewRefresh(info.path)
+        this.controller.dispatch({ type: 'openLinkedFile', fromPaneId: anchor, path: info.path })
+        this.revealFileAddressFragment(info.path, address)
         return
       }
       if (isImagePath(info.path) || isReadonlyDocumentPath(info.path)) {

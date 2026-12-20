@@ -1,6 +1,6 @@
 # Agent Work Studio 项目目标
 
-> 2026-12-20，0.15.1：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ `5bb35ee`（0.8.0 按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）→ 0.9.0（Session 链接与 sidebarRight 窗口桥、持久终端窗口、多行引用修复、PDF 缩放双缓冲/预览渲染、schema 8）→ 0.10.0（DSH 隔离 WebView 浏览器窗口、Edge URL 交接、schema 9）→ 0.11.0（独立无头 Edge 画面方案，实测后退回）→ 0.11.1（恢复 DSH 隔离 WebView 浏览器）→ 0.12.0（工作台自有浏览历史、本地加密密码库、显式填入；不持久 Cookie）→ 0.13.0（窗口原位收起与垂直卷起动画；新窗口 Session 按工作区分组折叠，隐藏 subagent/side 及侧边栏不可见的归档/空白会话）→ 0.14.0（收起后同列窗口吃满剩余高度，真实空白尾区支持新建/移动；新建窗口弹窗固定尺寸、内部滚动或留白）→ 0.15.0（订阅隔离/精确选择器消除整树重渲染，隐藏内容跳过布局，rAF 合并拖动，即时关闭，轻量合成器动画替换整窗网格/FLIP 过渡）→ **当前 0.15.1（修复收起焦点框、全屏包含块、新建窗口说明换行/自适应位置与 Session 默认折叠）**。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
+> 2026-12-20，0.16.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ `5bb35ee`（0.8.0 按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）→ 0.9.0（Session 链接与 sidebarRight 窗口桥、持久终端窗口、多行引用修复、PDF 缩放双缓冲/预览渲染、schema 8）→ 0.10.0（DSH 隔离 WebView 浏览器窗口、Edge URL 交接、schema 9）→ 0.11.0（独立无头 Edge 画面方案，实测后退回）→ 0.11.1（恢复 DSH 隔离 WebView 浏览器）→ 0.12.0（工作台自有浏览历史、本地加密密码库、显式填入；不持久 Cookie）→ 0.13.0（窗口原位收起与垂直卷起动画；新窗口 Session 按工作区分组折叠，隐藏 subagent/side 及侧边栏不可见的归档/空白会话）→ 0.14.0（收起后同列窗口吃满剩余高度，真实空白尾区支持新建/移动；新建窗口弹窗固定尺寸、内部滚动或留白）→ 0.15.0（订阅隔离/精确选择器消除整树重渲染，隐藏内容跳过布局，rAF 合并拖动，即时关闭，轻量合成器动画替换整窗网格/FLIP 过渡）→ 0.15.1（修复收起焦点框、全屏包含块、新建窗口说明换行/自适应位置与 Session 默认折叠）→ **当前 0.16.0（本地 HTML 默认工作台浏览器预览、显式源码编辑/保存并预览、默认浏览器交接与 schema 10）**。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
 
 ## 一句话目标
 
@@ -37,7 +37,7 @@
 - DSH 是会话/插件/技能/模型/审批唯一数据源；插件只管理布局、SessionReference、文档缓冲与真实视图宿主。
 - SessionReference 生命周期：app 存在时 retain；窗口关闭/工作区删才 release；拖移或关模式不 release；dispose 全 release。
 - 文件树每窗口独立根、懒加载/刷新、隐藏项过滤；文本编辑器未保存与 Cmd/Ctrl+S 共享绝对路径 buffer；Ghostty 真实 PTY、每终端起始/运行时 cwd、卸载 UI 不杀进程、回放 buffer。
-- 状态持久化与无害迁移：当前 schema 9（工作区/窗口/文档设置/paneUi/browser）；schema1/2/3 合法状态保留旧数据并把旧相对路径转绝对，schema4–8 保留原布局/app/文档并补齐最新字段。临时 `expandedPaneId/focusedPaneId/terminalCwds` 不持久化；空 layout 合法；最后工作区不可删除。
+- 状态持久化与无害迁移：当前 schema 10（工作区/窗口/文档设置/paneUi/browser，含可选 `htmlPath` 本地预览）；schema1/2/3 合法状态保留旧数据并把旧相对路径转绝对，schema4–9 保留原布局/app/文档并补齐最新字段。临时 `expandedPaneId/focusedPaneId/terminalCwds` 不持久化；空 layout 合法；最后工作区不可删除。
 - Host 同源 owner API：POST/header/JSON/8MB、fs/stat；文件窗口允许任意本机用户可读目录（由 OS 权限边界约束），保留空路径/类型/5MB/二进制拒绝；不再把旧 home 边界当安全边界。
 - 文档缓冲是唯一原文：Markdown 模式切换/编辑/阅读不存 HTML、不改未保存内容；CSV 仍是可编辑文档；图片/只读文档不进入 `documents`；本地资源只做视图数据，不写回用户文件。
 - 兼容边界：native bridge、conversation factory、SessionProvider、theme tokens 是当前 DSH `0.3.0-rc.4` 的版本适配，升级需复验。
@@ -47,7 +47,7 @@
 - 独立 OS 窗口/多显示器/原生 desktop window；所有工作区和窗口都在 DSH 右侧主区域内（原生真正的窗口间“像 Windows”贴靠仅在插件工作区层实现）。
 - 第二套 DSH 客户端/auth、重复的会话/插件/技能列表、自绘聊天 UI、截图/iframe 冒充真实视图。
 - React 实例级保活承诺；拖动只保证持久数据与会话/PTY 保留。
-- Office 文档编辑、完整 IDE/Git、浏览器窗口、跨设备同步。当前文件树仍非完整文件管理器；只读查看之外用默认应用完成编辑。
+- Office 文档编辑、完整 IDE/Git、独立完整浏览器/扩展/多标签、跨设备同步。当前文件树仍非完整文件管理器；只读查看之外用默认应用完成编辑。
 
 ## 关键产品决定
 
@@ -106,6 +106,14 @@
 6. 自动测试 **12 文件 111/111**、typecheck、build、noUnused、diff 检查通过；真实结果、IME/大文档等未测边界写入 STATUS。
 
 未交付/未验证项以 STATUS 为准。
+
+## 0.16.0 验收基线（已交付/已验证部分）
+
+1. **HTML 默认预览**：文件树单击 `.html/.htm`、Markdown/行内预览/Session 的本地 HTML 链接与新建窗口的文件选择默认打开工作台内 `HTML 预览 · 文件名`，不占文本缓冲；已有同路径预览会聚焦并恢复/刷新。相对 CSS/JS/SVG 与脚本交互工作；同标签导航、后退/前进/刷新当前页可用；`target=_blank` 打开新的工作台预览（外部 HTTP 开普通浏览器）。
+2. **显式源码与保存并预览**：预览工具栏「编辑源码」和文件右键「编辑源码」打开/切换真实编辑器；HTML 编辑器显示专用「浏览器预览」，dirty 时显示「保存并预览」，点击必须先成功写盘再刷新预览；写失败不得显示过期成功或清除 dirty。非 HTML 编辑器/图片/文档的默认应用入口保留。
+3. **本机服务/安全边界**：只绑定回环随机端口、随机 capability、以 HTML 父目录为根的 rootId；只 GET/HEAD、拒绝隐藏/穿越/逃逸/超限，no-store/nosniff/no-referrer，不在状态/URL 写入本机绝对路径。页面脚本保真但只应预览可信 HTML；不支持 POST/服务端执行/根绝对资源/自动热更新。
+4. **默认浏览器交接**：普通浏览器窗口与预览工具栏都有「用默认浏览器打开」；普通交校验后的 HTTP(S) URL，预览经 Host 把当前预览地址映射到实际 HTML（或交外部 URL），无 shell、无 profile/Cookie/密码读取；旧 Edge UI 入口不再显示。
+5. **验证**：自动测试 **19 文件 200/200**、typecheck、Client+Host strict、build、audit(0)/diff 通过；真实 DSH 0.3.0-rc.4 验证预览、脚本、相对资源、链接/刷新/后退、target=_blank、源码→dirty「保存并预览」→即时刷新、右键菜单；未真实点击启动外部浏览器按钮，由 Host 测试覆盖。最终原 4 工作区/8 apps/2 documents 保留并回到 示例工作区 A，state schema 10；未验证 Win/Linux/DSH Web/完整重启。详见 STATUS。
 
 ## 0.15.1 修复验收基线（已交付/已验证部分）
 

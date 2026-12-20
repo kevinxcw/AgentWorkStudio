@@ -26,6 +26,7 @@ export function automaticAppTitle(app: AppInstance | undefined, sessions?: any):
   if (app.kind === 'dsh-page') return app.title ?? 'DSH 页面'
   if (app.kind === 'dsh-terminal') return app.title ?? 'DSH 终端'
   if (app.kind === 'browser') {
+    if (app.htmlPath) return `HTML 预览 · ${baseName(app.htmlPath)}`
     if (app.browserUrl) {
       try {
         return `浏览器 · ${new URL(app.browserUrl).hostname}`

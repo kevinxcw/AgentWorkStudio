@@ -57,6 +57,12 @@ export const workbenchApi = {
   readDocument: (path: string): Promise<DocumentReadResult> => call('fs/read-document', { path }),
   openWithDefault: (path: string): Promise<{ opened: boolean }> =>
     call('fs/open-external', { path }),
+  htmlPreviewUrl: (path: string): Promise<{ url: string }> =>
+    call('html-preview/open', { path }),
+  openHtmlPreviewExternal: (input: { path: string; url?: string }): Promise<{ opened: boolean }> =>
+    call('html-preview/open-external', input),
+  resolveHtmlPreviewUrl: (url: string): Promise<{ path: string | null }> =>
+    call('html-preview/resolve', { url }),
   openBrowserUrl: (url: string, target: 'default' | 'edge'): Promise<{ opened: boolean }> =>
     call('browser/open-external', { url, target }),
   browserHistory: (query = '', limit = 500): Promise<BrowserHistoryEntry[]> =>

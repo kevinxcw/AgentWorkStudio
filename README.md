@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.15.1`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.16.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -26,6 +26,15 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
+
+### 0.16.0：本地 HTML 预览与默认浏览器交接
+
+- **默认在浏览器窗格里看渲染结果**：在文件目录单击 `.html/.htm` 文件，或在 Markdown/行内预览/Session 的文件链接、新建窗口的文件选择中打开本地 HTML，默认新建或聚焦 `HTML 预览 · 文件名` 窗口（`browser` app 带 `htmlPath`，不进入文本缓冲区）。已有同文件预览会恢复并刷新；不同 HTML 文件可有各自预览窗口。相对图片、样式、脚本、目录 `index.html`、普通脚本交互和同标签链接按网页运行；需要改源码时，在预览工具栏点「编辑源码」，或在文件目录右键选「编辑源码」（编辑器按钮不显示 HTML 的「默认应用」）。
+- **只读本机预览服务**：Host 按需启动只绑定 `127.0.0.1` 随机端口的静态服务；URL 含每个 Host 实例的随机 capability 和每目录随机 root id，只接受 GET/HEAD，范围限 HTML 所在目录（含子目录）的非隐藏普通文件，拒绝 `..`、隐藏路径、符号链接逃出根、目录列表和超过 64 MB 的文件；响应 `no-store`、`nosniff`、`no-referrer`，支持字节范围。预览仍由 DSH Desktop 的隔离 `<webview>` guest 加载，只是来源换成本机随机端口；不写工作台 state 或额外文件，只在内存保存运行时映射。页面脚本和网络行为与普通浏览器相同，并可读取该 HTML 所在目录内的非隐藏文件；只预览愿意运行的 HTML。服务不做服务端执行/POST，不支持依赖站点根绝对路径 `/assets` 的页面，也不自动热更新；工具栏刷新重新读取磁盘上已保存的文件。
+- **保存并预览**：HTML 源码有未保存修改时，编辑器按钮显示「保存并预览」；点击先保存当前缓冲区，保存失败则阻止预览并显示错误，成功后再刷新已有预览或新开预览。已保存时按钮为「浏览器预览」。从文件目录、Markdown/Session 本地链接或新建窗口进入预览前，也会通过 `WorkbenchController.flushDirtyDocument` 写盘同一路径的 dirty 缓冲区。
+- **链接与默认浏览器**：预览窗有后退、前进、刷新；同标签相对链接在当前预览内导航，`target=_blank` 先在工作台打开新的 HTML 预览（本机 HTML 经 Host 映射回真实路径；外部 HTTP(S) 打开普通浏览器窗口；其他本机文件不自动启动外部应用）。普通浏览器窗与 HTML 预览窗工具栏都有「用默认浏览器打开」：预览窗把当前预览地址映射回对应磁盘 HTML（若已导航到外部网页则交该 URL），普通浏览器窗把校验后的 HTTP(S) URL 交给系统默认浏览器；旧专属「在 Edge 打开」UI 已移除。Host 仍保留 Edge target 的兼容路由/命令，不读取任何浏览器 profile、Cookie 或密码。
+- **状态与边界**：schema 升至 **10**，`browser` app 可带与 `browserUrl` 互斥的 `htmlPath`（加 `directory`）；schema 1–9 的合法旧状态迁移保留布局、窗口、文档与设置。预览 URL、guest、页面脚本状态和刷新信号不落盘；本地 HTML 预览不记录浏览历史/密码库，也不创建 `documents`。外部浏览器按钮仍只交接地址/本机文件；真实 UI 未点击真正启动外部浏览器，但 Host 校验、文件映射和启动命令有自动测试。
+- **验证**：自动测试 **19 文件、200/200 通过**；typecheck、Client+Host strict、build、diff、audit(0) 通过。真实 DSH Desktop `0.3.0-rc.4` 中，在临时空工作区以临时 fixture 验证：单击 `index.html` 默认得到工作台预览，相对 CSS/SVG/JS 生效，计数按钮 0→1，同标签 About、刷新当前页与后退正常，`target=_blank` 打开第二个预览；预览工具栏「编辑源码」分屏打开源码，修改标题产生未保存状态且按钮变为「保存并预览」，点击后预览立即显示新标题；文件右键菜单有「浏览器预览/编辑源码」。临时窗口、工作区和 fixture 均清理，回到原 示例工作区 A 工作区。
 
 ### 0.15.1：窗口交互细节修复
 
@@ -74,9 +83,9 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
 - **当时边界（0.12.0 已扩展）**：0.11.1 曾只持久化最后一个规范化 `browserUrl`，并移除 0.11.0 的历史/密码库/Cookie 管理与画面栈；Cookie 始终是 DSH 临时分区。0.12.0 已在原生 WebView 上重新实现历史、密码库和显式填充，见上；0.11.0 的远程画面实现未恢复，撤回原因和探针数据保留在 [browser-data-management.md](docs/proposals/browser-data-management.md)。
 - **本地数据**：0.11.0 写入 `~/.dsh/agent-work-studio/browser/` 的 `history.json` 与 0.12.0 历史格式相同，已重新显示；旧 `browser/profile` 仍保留但不读取，不是当前浏览器会话。它们不属于工作区，不代表当前 Cookie/登录状态。
 
-### 0.10.0：内嵌浏览器窗口与 Edge 交接
+### 0.10.0（历史）：内嵌浏览器窗口与 Edge 交接
 
-- **浏览器窗口**：新建窗口新增「浏览器」（网址可留空打开起始页）；窗口工具栏有后退、前进、刷新、网址栏和「在 Edge 打开」。从 DSH Session 侧栏触发的 `sidebarRight.openTab('browser', { params: { url } })` 同样进入工作台窗口；网页里获准的 `target=_blank` 会打开新的工作台浏览器窗口。
+- **浏览器窗口**：新建窗口新增「浏览器」（网址可留空打开起始页）；当时的窗口工具栏有后退、前进、刷新、网址栏和「在 Edge 打开」；0.16.0 起当前主入口为「用默认浏览器打开」，本地 HTML 预览见上。从 DSH Session 侧栏触发的 `sidebarRight.openTab('browser', { params: { url } })` 同样进入工作台窗口；网页里获准的 `target=_blank` 会打开新的工作台浏览器窗口。
 - **只允许 HTTP(S)**：地址栏裸域名默认补 `https://`；拒绝 `file:`、`data:`、`javascript:`、`chrome:`/`microsoft-edge:` 等协议、内嵌用户名/密码的 URL 和 DSH 自身 origin。Host 在交给外部浏览器前再次校验。
 - **复用 DSH 的隔离 WebView 桥**：工作台不自己创建 Electron 壳，也不启用 Node/额外 webview 权限。`BrowserPane` 调用 DSH Desktop preload 暴露的 `window.dshDesktop.browser.acquire('cwd:' + workspaceRoot)`；DSH 主进程 `DesktopBrowserGuests` 校验 lease/owner/partition，强制 `nodeIntegration:false`、`contextIsolation:true`、`sandbox:true`、`webSecurity:true`，拒绝权限、下载和非 HTTP(S) 导航，并禁止访问 DSH Host。Cookie 与 Web 存储位于 DSH 的进程内分区，按 cwd 复用，DSH 退出后清除。
 - **不接入 Edge 账号数据或密码**：插件不读取 Edge 的 profile、Cookies、History、Bookmarks 或 Login Data，也不读取或解密 Edge 的 Keychain 条目或同步数据。0.12.0 的本地密码库使用工作台专用的 Keychain 条目保护自己的随机主密钥，与 Edge 账号无关；只有工作台里显式保存并选择填入的登录才会进入同来源的当前页面，Edge 保存的网站密码不会自动填入内嵌浏览器。工具栏「在 Edge 打开」只把已校验的当前 URL 通过无 shell 的 `open -a "Microsoft Edge"` 交给 Edge，仍由 Edge 自己的密码管理器负责其登录。内嵌窗显示「DSH 隔离会话 · 不共享 Edge 登录」。
@@ -158,9 +167,10 @@ widthFit/heightFit 重罚低于 19% 宽 / 27% 高的候选
 - **图片**：由扩展名分流为独立只读图片窗口，不进入文本缓冲区；支持常见浏览器原生格式和 SVG 作为 `<img>` 显示，可缩放查看。HEIC/TIFF 不在首版范围。
 - **只读文档**：`.pdf`、`.docx`、`.pptx`、`.xlsx` 进入独立只读文档窗口，不进入文本缓冲区。文件窗口单击或新建弹窗按类型分流；同页复用已有的只读文档窗口。PDF 经 PDF.js 本地渲染；DOCX/PPTX 经本机 LibreOffice 临时转换为 PDF；XLSX 解析为可切工作表的只读网格。CSV/TSV 不在只读查看器内，保持可编辑文本。
 - **默认应用打开**：编辑器、图片和文档窗口的「默认应用」按钮调用 Host；Host 校验该路径是普通文件后通过系统默认应用打开，不通过 shell，不改变编辑器缓冲或磁盘内容。
+- **HTML 文件**：`.html/.htm` 不走「默认应用」；单击默认进入工作台内只读 HTML 预览窗口，预览工具栏的「用默认浏览器打开」再把当前 HTML 交给系统默认应用。预览只读取磁盘上已保存文件，编辑器里「保存并预览」先写盘；完整限制见 0.16.0 与 [STATUS.md](docs/STATUS.md)。
 - **终端**：Ghostty VT/WASM 渲染真实 Host PTY，支持输入输出、尺寸变化、重启和独立 DOM 滚动条；优先 Nerd Font Mono/CJK/emoji 字体回退。终端由插件 Host 管理，以窗口的稳定 pane id 识别；模式关/开、拖动/重排只卸载和重挂 UI，不杀终端进程；重新打开后接管同一 shell 并回放输出。每个终端的起始目录独立，`cd` 后实时 cwd 会更新标题与默认目录。关闭对应窗口或删除工作区才释放 PTY。
 - **状态保存**：工作区、窗口布局/比例、Session 目标、原生页面标识、文件路径、未保存文档缓冲以及每窗口视图状态（`paneUi`）持久化；临时展开仍不持久化。状态由插件 Host 原子写入文件。
-- **版本迁移**：状态 schema 为 9。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再统一升级；schema 4/5 补 `editorSettings`，schema 6 保留文档与设置并补 `paneUi`，schema 7/8 原样升到 9（新增可选窗口字段不丢旧窗口）。原布局/文档/窗口全部保留。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
+- **版本迁移**：状态 schema 为 10。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再统一升级；schema 4/5 补 `editorSettings`，schema 6 保留文档与设置并补 `paneUi`，schema 7–9 保留窗口/文档并升到 10（0.16.0 的 `htmlPath` 为可选字段，不丢旧窗口）。原布局/文档/窗口全部保留。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
 
 ### DSH 继续负责的部分
 
@@ -199,6 +209,7 @@ npm run build
 
 - **不是独立 App**：没有自己的 Electron 主进程、BrowserWindow 或第二个 DSH 连接。没有独立操作系统窗口；工作区和窗口全部位于 DSH 右侧主区域内。浏览器窗口复用 DSH Desktop 自己创建的 webview guest，插件不直接开启 webview/Node 权限。
 - **浏览器边界**：内嵌浏览器不是另一个浏览器内核或 Edge profile。它依赖 DSH Desktop `0.3.0-rc.4` 的 `window.dshDesktop.browser` guest lease/preload 契约与主进程导航策略（升级 DSH 需复验）；分区是 DSH 进程内按 cwd 共享的临时分区，不读取或导入 Edge 账号、Cookie、历史、收藏或密码。权限请求、下载、扩展、摄像头/麦克风/定位/通知和 DSH/Edge 的密码管理器不提供；0.12.0 只提供工作台自己的历史与密码库，以及顶层普通登录表单的显式填充（`<webview>.executeJavaScript` 的能力依赖 Electron/DSH 版本）。DSH Web 或没有兼容 bridge 时显示不可用。`browserUrl` 只恢复地址，不恢复 SPA 表单、标签页、后退/前进历史或登录态；「在 Edge 打开」只把 URL 交给 Edge。
+- **HTML 预览边界**：本地 HTML 预览只从 HTML 所在目录（含子目录）通过随机回环地址读取非隐藏文件，不支持 POST/服务端脚本、根绝对路径 `/assets` 或自动热更新；脚本与普通浏览器一样可运行、联网并读取同目录内非隐藏资源，所以只打开可信或愿意运行的本地 HTML。预览不持久 URL/页面状态；`target=_blank` 在本地预览中打开另一个工作台预览或普通浏览器窗口。默认浏览器按钮交本机 HTML 文件或校验过的 HTTP(S) URL，不读取外部浏览器 profile/Cookie/密码。
 - **主题一致不等于复制 DSH**：插件使用 DSH 的 token；DSH 原生插件页、会话页仍是原生组件。无权限时不读取/改写 DSH 的内部状态。
 - **视图复用依赖当前 DSH client slot 实现**：会话通过 DSH 自己的 `conversation.content` 工厂装入每个窗口的 `SessionProvider`；其它原生 `main` 页面通过按版本适配的 live slot bridge 复用真实组件与授权 props。升级 DSH 后需复验；不是稳定的跨版本公共 SDK。
 - **DSH 身份与权限是唯一边界**：Host route 需要当前 DSH 已认证 owner，不接受其他 peer。文件/终端操作由同用户 Node 进程执行，是产品路径校验而不是 OS 隔离沙箱。
@@ -221,20 +232,22 @@ src/host/workbenchHost.ts              无传输依赖的 bootstrap/state/fs/pty
 src/host/files.ts                      任意绝对/~/相对 fallback 路径的列目录、stat、读写
 src/host/terminals.ts                  PTY 管理、输出缓冲、生命周期
 src/host/stateStore.ts                 原子 JSON 状态存储 + 旧 schema 迁移
-src/shared/types.ts                    schema 9、工作区/窗口/应用、paneUi、Markdown 模式、文档/表格、设置、PTY 类型
+src/shared/types.ts                    schema 10、工作区/窗口/应用、paneUi、Markdown 模式、文档/表格、设置、PTY 类型
 src/shared/browserAddress.ts           浏览器 HTTP(S) 地址解析/校验，拒绝凭据与 DSH origin
 src/shared/browserData.ts               浏览历史/密码摘要类型与精确来源匹配
 src/shared/editorSettings.ts           全局编辑器设置的默认值、枚举、范围与校验
 src/shared/fileKinds.ts                扩展名 → Markdown / 图片 MIME / 只读文档 / 文本分流
 src/shared/paths.ts                    前后端共用的 POSIX 路径/~/显示辅助
-src/shared/validateState.ts            结构校验与 schema 1–8 → 9 迁移
+src/shared/validateState.ts            结构校验与 schema 1–9 → 10 迁移
 src/host/openUrl.ts                    校验 URL 后无 shell 地交给系统浏览器或 Edge
+src/host/htmlPreview.ts                只读本机 HTML 预览服务（随机 capability、目录作用域、隐藏/逃逸拒绝）
 src/host/browserStore.ts                本地浏览历史与加密密码库（AES-256-GCM）
 src/host/vaultKey.ts                    macOS Keychain 主密钥（仅工作台自己的密码库）
 src/client/index.tsx                   Client apply：controller、style、bridge、slot 注册
 src/client/workbenchController.ts      全局模式、Session 引用、保存、导航编排
 src/client/nativeBridge.ts             捕获真实 DSH main 页面并转成工作台窗口
 src/client/ui/panes/BrowserPane.tsx    DSH guest lease 浏览器窗口、导航、历史/密码入口与显式填入
+src/client/ui/state/htmlPreviewRefresh.ts      已保存 HTML 预览的瞬态刷新信号
 src/client/ui/components/BrowserDataDialog.tsx     工作台自己的浏览历史与密码管理面板
 src/client/ui/WorkbenchPanel.tsx       工作区标签与右键菜单、全局新建入口、rAF 合并拖动层、焦点管理
 src/client/ui/components/NewWindowDialog.tsx       统一新建窗口：类型/设置/四向位置/文件浏览器

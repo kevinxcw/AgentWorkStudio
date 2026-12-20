@@ -1,6 +1,20 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-20。版本 `0.15.1`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-20。版本 `0.16.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.16.0 结论
+
+`0.16.0` 在既有 `browser` 窗口上增加本地 HTML 预览模式；持久化 schema 升至 **10**，DSH Session/主题/原生视图与工作台布局算法未改。
+
+- **默认行为与源码入口**：文件目录单击 `.html/.htm`、Markdown/行内预览/Session 本地 HTML 链接、新建窗口的已有文件选择均先进入工作台内预览，不再默认占用文本编辑器。预览工具栏「编辑源码」和文件右键「浏览器预览 / 编辑源码」提供显式源码入口；`openFileSmart`/`openLinkedFile` 复用工作区内同路径预览，否则从来源分屏；`openFileSource` 复用或新建编辑器并建立文档缓冲。HTML 预览不进入 `documents`，`setBrowserUrl` 对 `htmlPath` 窗口为 no-op。
+- **Host 只读预览服务**：新增 `src/host/htmlPreview.ts` 的 `HtmlPreviewServer`；每个 `WorkbenchHost` 拥有随机 capability，按需绑定 `127.0.0.1` 随机端口；根按 HTML 真实父目录映射随机 `rootId`，生成的 URL 不含本机绝对路径。只接受 GET/HEAD，范围限该目录及子目录的非隐藏常规文件，拒绝 `..`、隐藏段、符号链接逃出根、目录列表和 >64 MB；目录只服务 `index.html/.htm`，无斜杠 308；支持单区间 Range 206/416。响应 `no-store`、`nosniff`、`no-referrer`。`WorkbenchHost` 增 `html-preview/open`、`html-preview/resolve`、`html-preview/open-external`，dispose 关闭连接并清空内存映射。预览仍由 DSH Desktop guest lease 的原生 `<webview>` 加载，随机端口 origin 与 DSH 不同。
+- **保存并预览**：`WorkbenchController.flushDirtyDocument(path)` 仅对 ready 且 dirty 的缓冲抓取快照、写盘成功后才派发 `docSaved`；写失败保持 dirty 并抛错。文件树、编辑器本地链接、Session 文件链接、新建窗口进入 HTML 预览前调用它。HTML 编辑器 `openPreview` 在 dirty 时先等待 `save()` 返回 true，再请求同路径预览刷新并聚焦/创建预览；工具栏显示「保存并预览」或「浏览器预览」，保存失败保留错误 banner。
+- **刷新与默认浏览器**：`htmlPreviewRefresh.ts` 提供按路径的瞬态订阅/通知；`BrowserPane` 在挂载/再次预览时向 Host 取 fresh URL，工具栏刷新对当前已加载页调用 `webview.reload()`，仅无 URL 或错误时重新取根 URL。预览工具栏隐藏地址栏/历史/密码，提供后退/前进/刷新、编辑源码与「用默认浏览器打开」；普通浏览器窗主按钮也改为默认浏览器（Host `browser/open-external` target `default`），旧 Edge UI 入口移除、Host 兼容 target 保留。预览的默认浏览器交接经 Host 把当前预览 URL 映射回真实 HTML（导航到 About 时打开 About），外部 HTTP(S) 交该 URL；`target=_blank`/guest open request 在预览中用 `html-preview/resolve` 打开第二个工作台预览，外部 URL 开普通浏览器窗，非 HTML 本地文件忽略（不让不可信页面自动启动外部应用）。
+- **自动验证**：新增 `tests/htmlPreview.test.ts` 10 项覆盖静态服务（相对资源、目录 index/308、HEAD/Range、磁盘更新立即反映、无缓存与安全响应头、隐藏/路径穿越/编码斜杠/逃逸 symlink/错误 token/POST/大小拒绝、dispose 关闭）、Host 三路由、本地/当前页/外部 URL 交接、状态默认预览/同路径复用/收起恢复/不同路径独立窗口/显式源码创建/非法 spec 与持久化拒绝/刷新事件。扩展 `fileKinds`、`controller`（flush 成功/干净 no-op/保存失败保持 dirty）、`sidebarBridge`（HTML 资源经 openLinkedFile）、`viewContracts`（预览 UI/Host/服务边界）并更新 schema 断言。最终 **19 文件、200/200 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；`npm audit --omit=dev --cache .npm-cache` 0 vulnerabilities。构建 Client 5,619.76 kB（gzip 1,778.96 kB）；`npm pack --dry-run --cache .npm-cache` 为 33 files（约 1.9 MB packed / 6.1 MB unpacked）。
+- **真实 DSH Desktop 0.3.0-rc.4（macOS）**：先把原 schema 9 状态备份到 `/tmp`，停用并重新启用工作台插件以加载新 Host/Client。在 `test-results/html-preview-fixture` 放临时 HTML/CSS/JS/SVG。新建临时「工作区 5」和以该目录为根的文件目录窗口；单击 `index.html` 默认在右侧打开 `HTML 预览 · index.html`，AX URL 为 `http://127.0.0.1:<随机端口>/html-preview/<随机 token>/<随机根>/index.html`。实际显示蓝底、卡片阴影、SVG 标志与脚本执行后的「脚本已运行」；点击页面按钮从「点击计数：0」变为「点击计数：1」。同标签链接进入 `about.html`；刷新按钮保持并重载 About，后退回到 index 且脚本/计数重置为 0。
+- **真实链接/窗口/源码操作**：从 index 点击 `target=_blank` 的「新窗口打开弹窗页」后，右侧列出现第二个 `HTML 预览 · popup.html` 窗口并显示弹窗内容；关闭该临时窗口后保留 index 预览。点击预览工具栏「编辑源码」在预览下方分屏打开 `index.html` 编辑器，工具栏为「浏览器预览」（无 HTML 默认应用按钮）。把源码改为新的有效 HTML 后显示「未保存更改」且按钮变为「保存并预览」；点击后状态恢复「已保存」，预览立即显示新标题 `Edited in source editor` 和新段落。文件树右键 `index.html` 显示「浏览器预览 / 编辑源码」菜单。全程未发送会话消息、未改写 示例工作区 A 文档。
+- **清理与状态**：未在真实 UI 点击会启动外部默认浏览器的「用默认浏览器打开」按钮；其本机路径映射、无 shell 默认应用命令和失败传播由 Host 测试覆盖。真实 UI 关闭临时编辑器、两个预览和文件目录窗口，删除临时「工作区 5」，切回原 `示例工作区 A` 活动工作区并删除 fixture。最终磁盘状态 schema 10，4 工作区（示例工作区 C、示例工作区 D、示例工作区 A、工作区 4）、8 apps、2 documents；除 schemaVersion 9→10 外，与备份的持久字段仅一个原有 示例文档的 `paneUi.documentScrollTop` 从 1815 变为 1806（活动页/布局/窗口/文档/路径均一致），无临时 fixture 条目/文件。
+- **边界与未重复验证**：预览页面运行脚本/联网与浏览器同权限，且可通过 GET 读取 HTML 所在目录内非隐藏文件；不提供服务端执行/POST、根绝对 `/assets`、自动热更新或沙箱内任意文件只读；不要用来运行不可信 HTML。未验证 Windows/Linux/DSH Web、DSH 完整退出重开后的跨重启预览、外部默认浏览器实际启动/其 profile 行为、屏幕阅读器逐项/性能基准；未做实际鼠标拖拽到分隔线等 0.16.0 未改功能回归。备份/临时 fixture 已清理，未保留测试账号或临时 URL。
 
 ## 0.15.1 结论
 

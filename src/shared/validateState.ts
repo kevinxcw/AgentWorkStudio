@@ -8,6 +8,7 @@ import {
 import { DEFAULT_EDITOR_SETTINGS, isValidEditorSettings } from './editorSettings.js'
 import { normalizeAbsolutePath, parentDirectory, resolveLegacyWorkbenchPath } from './paths.js'
 import { isSafeBrowserUrl } from './browserAddress.js'
+import { isHtmlPath } from './fileKinds.js'
 
 const APP_KINDS = new Set<AppKind>([
   'files',
@@ -122,6 +123,14 @@ function isCurrentApp(value: unknown): boolean {
     )
   }
   if (value.kind === 'browser') {
+    if (value.htmlPath !== undefined) {
+      return (
+        isAbsolutePath(value.htmlPath)
+        && isHtmlPath(value.htmlPath)
+        && isAbsolutePath(value.directory)
+        && value.browserUrl === undefined
+      )
+    }
     return value.browserUrl === undefined || isSafeBrowserUrl(value.browserUrl)
   }
   if (value.kind === 'image') {
@@ -238,12 +247,15 @@ function resolved(value: unknown, workspaceRoot: string): unknown {
  * window's own directory context with that former global root. Schema 4 only
  * needs a version bump because its shapes remain valid. Schema 5 stored the
  * image app and per-window Markdown mode; schema 6 adds the document app kind
- * and editorSettings defaults. No identity changes.
+ * and editorSettings defaults. Schema 7 adds pane view state, schema 8 adds
+ * DSH-native terminal/session routing fields, schema 9 adds browser windows,
+ * and schema 10 adds the optional local HTML preview fields on a browser app.
+ * No identity changes.
  */
 export function migratePersistedState(value: unknown): PersistedWorkbenchState | null {
   if (isValidPersistedState(value)) return value
   if (!isRecord(value)) return null
-  if (value.schemaVersion === 7 || value.schemaVersion === 8) {
+  if (value.schemaVersion === 7 || value.schemaVersion === 8 || value.schemaVersion === 9) {
     const upgraded = { ...value, schemaVersion: SCHEMA_VERSION }
     return isValidPersistedState(upgraded) ? upgraded : null
   }
