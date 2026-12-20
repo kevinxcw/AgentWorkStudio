@@ -1,6 +1,6 @@
 # Agent Work Studio 项目目标
 
-> 2026-12-20，0.11.1：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ `5bb35ee`（0.8.0 按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）→ 0.9.0（Session 链接与 sidebarRight 窗口桥、持久终端窗口、多行引用修复、PDF 缩放双缓冲/预览渲染、schema 8）→ 0.10.0（DSH 隔离 WebView 浏览器窗口、Edge URL 交接、schema 9）→ 0.11.0（独立无头 Edge 画面方案，实测后退回）→ **当前 0.11.1（恢复 DSH 隔离 WebView 浏览器）**。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
+> 2026-12-20，0.12.0：**工作台 = DSH 右侧主区域的平铺窗口管理器**。历史基线：`dab3564`（旧独立 Electron）→ `4dbbd0d`（0.2.0 DSH 插件）→ `f88d99f`/`0820ddc`（0.3.0 全局模式、真实 Session/native 窗口）→ `be92ada`（0.4.0 自动同区平铺、四向跨区拖放、显式新工作区、原生排版修复）→ `e7f92f6`（0.5.0 窗口目录上下文/统一新建）→ `25640c5`（0.6.0 按文件类型打开/只读图片/块级预览）→ `2392800`（0.7.0 行内 Live Preview、LaTeX、只读 PDF/Office、XLSX、全局设置、默认应用打开）→ `5bb35ee`（0.8.0 按钮修复、窗口视图持久化、公式高度守卫、双链/嵌入与 Mermaid、查看器 Ctrl+滚轮缩放、终端符号/DOM 滚动条）→ 0.9.0（Session 链接与 sidebarRight 窗口桥、持久终端窗口、多行引用修复、PDF 缩放双缓冲/预览渲染、schema 8）→ 0.10.0（DSH 隔离 WebView 浏览器窗口、Edge URL 交接、schema 9）→ 0.11.0（独立无头 Edge 画面方案，实测后退回）→ 0.11.1（恢复 DSH 隔离 WebView 浏览器）→ **当前 0.12.0（工作台自有浏览历史、本地加密密码库、显式填入；不持久 Cookie）**。实现/验证见 [ARCHITECTURE.md](ARCHITECTURE.md) / [STATUS.md](STATUS.md)。
 
 ## 一句话目标
 
@@ -107,6 +107,14 @@
 
 未交付/未验证项以 STATUS 为准。
 
+## 0.12.0 验收基线（已交付/已验证部分）
+
+1. 浏览器工具栏有「历史」「密码」。历史记录工作台浏览器窗口的顶层 HTTP(S) 访问 URL、标题、时间，支持搜索、单条删除、清空和重新打开；持久化到 Host 的 `browser/history.json`，不进工作区 state，不覆盖 DSH 侧栏/外部 Edge。
+2. 本地密码库用 Host 持有的 AES-256-GCM 密文与 macOS 登录 Keychain 中的工作台专用随机主密钥（`0600`）；摘要列表不返回密码，显示/编辑/删除需逐条操作，来源限定为精确 HTTPS origin 或明确允许的本机回环 HTTP。
+3. 密码面板的「填入」只对匹配当前顶层来源的记录启用；用户点击后先核对页面实际 `location.origin`，再用 `<webview>.executeJavaScript` 填普通顶层 DOM 用户名/密码输入框并派发输入事件，不自动提交、不后台填充。真实 DSH 0.3.0-rc.4 已验证页面收到输入事件且未提交；跨域 iframe、自绘/Shadow DOM 表单、验证码/2FA/Passkey 和复杂多步登录不在保证内，DSH 升级须复验。
+4. **不做持久 Cookie**：Cookie/站点存储仍由 DSH 进程内按工作区共享的临时分区持有，DSH 退出即清；没有 Cookie 管理或持久 profile。重启后需要重新认证，密码库不代替站点认证。
+5. 自动测试 17 文件 163/163、typecheck/strict/build/audit/diff 通过；真实 UI 验证与测试后已清理的 fixture 记录见 STATUS。未在真实 UI 重复验证完整编辑保存、完整退出重开 DSH 或 Windows/Linux/DSH Web。
+
 ## 0.10.0 验收基线（已交付/已验证部分）
 
 1. 新建窗口里可选择「浏览器」；真实工作台浏览器窗口可载入 HTTP(S) 页面，带后退/前进/刷新/网址栏，拒绝非 HTTP(S)、内嵌凭据和 DSH origin。地址只持久化最后的规范化 URL；整页 reload 后按该 URL 重建窗口。
@@ -134,4 +142,4 @@
 
 ## 后续方向
 
-在 0.11.1 上可优先补真实 IME/长文档性能回归与浏览器权限/错误路径，再评估 PDF 文本层/搜索、XLSX 样式/合并/列宽、按需拆 MathJax/PDF.js 包体。浏览器保持「DSH 隔离 WebView + URL 交接 Edge」的安全边界，不导入 Edge 密码；若未来要做工作台自己的历史、加密密码库或显式填充，必须先单独验证 DSH 原生 WebView 的可用通道并守住精确 origin/不自动提交的边界，不能把 0.11.0 的远程画面方案重新包装回来。Obsidian 扩展、Mermaid 交互和终端图形协议按需继续；任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。
+在 0.12.0 上可优先补真实 IME/长文档性能回归与浏览器下载/权限错误路径，再评估 PDF 文本层/搜索、XLSX 样式/合并/列宽、按需拆 MathJax/PDF.js 包体。浏览器保持「DSH 隔离 WebView + URL 交接 Edge」的安全边界，不导入 Edge 密码；不持久 Cookie 是当前明确边界。后续若扩展填表能力，继续守住精确 origin、用户显式操作、不自动提交，并单独复验 DSH/Electron 升级后的 `<webview>.executeJavaScript`；不能把 0.11.0 的远程画面方案重新包装回来。Obsidian 扩展、Mermaid 交互和终端图形协议按需继续；任何新增继续走 DSH 原生 slots，不复制 DSH 或退回独立客户端。

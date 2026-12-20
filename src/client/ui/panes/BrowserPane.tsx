@@ -6,6 +6,8 @@ import {
   CornerDownLeft,
   ExternalLink,
   Globe2,
+  History,
+  KeyRound,
   LoaderCircle,
   RefreshCw,
   RotateCcw,
@@ -16,8 +18,13 @@ import {
   parseBrowserAddress,
   safeBrowserUrl,
 } from '../../../shared/browserAddress'
+import {
+  browserCredentialOrigin,
+  type BrowserCredentialSummary,
+} from '../../../shared/browserData'
 import { errorMessage, workbenchApi } from '../../api'
 import { useWorkbench } from '../components/WorkbenchContext'
+import { BrowserDataDialog, type BrowserDataTab } from '../components/BrowserDataDialog'
 
 interface DesktopBrowserReservation {
   lease: string
@@ -40,6 +47,7 @@ interface BrowserWebview extends HTMLElement {
   goForward(): void
   reload(): void
   isLoading(): boolean
+  executeJavaScript?<T = unknown>(code: string, userGesture?: boolean): Promise<T>
 }
 
 interface BrowserGuestEvent extends Event {
@@ -140,6 +148,10 @@ function BrowserContent({
   const [loading, setLoading] = useState(Boolean(assignment.initialUrl))
   const [canGoBack, setCanGoBack] = useState(false)
   const [canGoForward, setCanGoForward] = useState(false)
+  const [dataTab, setDataTab] = useState<BrowserDataTab | null>(null)
+  const currentVisitIdRef = useRef<string | undefined>(undefined)
+  const currentVisitUrlRef = useRef('')
+  const visitSequenceRef = useRef(0)
 
   useEffect(() => {
     const bridge = desktopBrowserBridge()
@@ -187,6 +199,10 @@ function BrowserContent({
       try {
         const observed = typeof event?.title === 'string' && event.title ? event.title : webview.getTitle()
         setPageTitle(observed || '')
+        const id = currentVisitIdRef.current
+        if (id && observed && currentVisitUrlRef.current === safeBrowserUrl(webview.getURL())) {
+          void workbenchApi.browserHistoryTitle(id, observed).catch(() => undefined)
+        }
       } catch {
         // The guest may have been destroyed between the event and this handler.
       }
@@ -220,14 +236,54 @@ function BrowserContent({
     const onStartNavigation = (event: Event): void => {
       const navigation = event as BrowserGuestEvent
       if (navigation.isMainFrame === false) return
+      // A title event before the next committed navigation must not rename the
+      // previous page's history entry.
+      visitSequenceRef.current += 1
+      currentVisitIdRef.current = undefined
       setLoading(true)
       setLoadError(null)
+    }
+
+    const syncObservedPage = (): void => {
+      if (!webview || disposed) return
+      try {
+        observeUrl(webview.getURL())
+        updateTitle()
+        updateNavigation()
+      } catch {
+        // A guest can disappear while its final navigation event is dispatched.
+      }
+    }
+
+    const reportHistoryVisit = (): void => {
+      if (!webview || disposed) return
+      try {
+        const url = safeBrowserUrl(webview.getURL())
+        if (!url) return
+        const title = webview.getTitle() || ''
+        const sequence = ++visitSequenceRef.current
+        currentVisitIdRef.current = undefined
+        currentVisitUrlRef.current = url
+        void workbenchApi.browserHistoryVisit(url, title).then((entry) => {
+          if (disposed || visitSequenceRef.current !== sequence) return undefined
+          currentVisitIdRef.current = entry.id
+          const latest = webview?.getTitle() || ''
+          if (latest && latest !== title) {
+            return workbenchApi.browserHistoryTitle(entry.id, latest).catch(() => undefined)
+          }
+          return undefined
+        }).catch(() => undefined)
+      } catch {
+        // History is useful but must never keep a page from loading.
+      }
     }
 
     const onNavigate = (): void => {
       if (!webview || disposed) return
       try {
         observeUrl(webview.getURL())
+        currentVisitIdRef.current = undefined
+        reportHistoryVisit()
         updateTitle()
         updateNavigation()
       } catch {
@@ -243,7 +299,7 @@ function BrowserContent({
     const onStopLoading = (): void => {
       if (disposed) return
       setLoading(false)
-      onNavigate()
+      syncObservedPage()
     }
 
     const onFailLoad = (event: Event): void => {
@@ -409,6 +465,79 @@ function BrowserContent({
     })
   }
 
+  const fillCredential = async (entry: BrowserCredentialSummary): Promise<void> => {
+    if (!readyRef.current || !webviewRef.current) throw new Error('当前页面尚未准备好。')
+    if (browserCredentialOrigin(currentUrlRef.current) !== entry.origin) {
+      throw new Error('当前顶层页面的来源与这条密码记录不一致，已拒绝填充。')
+    }
+    const webview = webviewRef.current
+    if (typeof webview.executeJavaScript !== 'function') {
+      throw new Error('当前 DSH Desktop 版本不支持脚本填充；可以在密码面板显示密码后手动输入。')
+    }
+
+    let observedOrigin: unknown
+    try {
+      observedOrigin = await webview.executeJavaScript('location.origin', false)
+    } catch {
+      throw new Error('无法确认当前页面来源，已拒绝填充。')
+    }
+    if (observedOrigin !== entry.origin) {
+      throw new Error('当前顶层页面的来源已经变化，已拒绝填充。')
+    }
+
+    const secret = await workbenchApi.browserPasswordReveal(entry.id)
+    if (!secret) throw new Error('找不到这条密码记录。')
+    if (secret.origin !== entry.origin) throw new Error('密码记录的来源不一致，已拒绝填充。')
+    if (webviewRef.current !== webview || !readyRef.current) throw new Error('页面已经发生变化，请重试。')
+
+    // Only this trusted workbench component asks for the secret, after an
+    // explicit click and an origin match. The script fills a normal top-level
+    // form and never submits it; the page can still read values in its own
+    // inputs, exactly as it can when the user types them.
+    const script = `(() => {
+      if (location.origin !== ${JSON.stringify(entry.origin)}) return { ok: false, reason: 'origin' };
+      const inputs = [...document.querySelectorAll('input')];
+      const visible = (input) => {
+        const style = getComputedStyle(input);
+        const rect = input.getBoundingClientRect();
+        return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      };
+      const passwordInput = inputs.find((input) => input.type === 'password' && !input.disabled && !input.readOnly && visible(input));
+      if (!passwordInput) return { ok: false, reason: 'no-password' };
+      const before = inputs.slice(0, inputs.indexOf(passwordInput)).filter((input) =>
+        ['text', 'email', 'tel'].includes(input.type) && !input.disabled && !input.readOnly && visible(input));
+      let usernameInput = before.find((input) => input.autocomplete === 'username') || before[before.length - 1];
+      const username = ${JSON.stringify(secret.username)};
+      const setValue = (input, value) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      if (usernameInput && username) setValue(usernameInput, username);
+      setValue(passwordInput, ${JSON.stringify(secret.password)});
+      passwordInput.focus();
+      return { ok: true };
+    })()`
+
+    let result: unknown
+    try {
+      result = await webview.executeJavaScript(script, false)
+    } catch {
+      // Do not surface an evaluator error here: it can echo the script that
+      // contains the password. The user can reveal and type it manually.
+      throw new Error('当前页面不允许脚本填充；可以显示密码后手动输入。')
+    }
+    if (!result || typeof result !== 'object' || (result as { ok?: unknown }).ok !== true) {
+      const reason = result && typeof result === 'object' ? (result as { reason?: unknown }).reason : undefined
+      if (reason === 'origin') throw new Error('当前顶层页面的来源已经变化，已拒绝填充。')
+      if (reason === 'no-password') {
+        throw new Error('当前顶层页面没有找到普通的密码输入框；跨域 iframe 或自绘登录框暂不支持。')
+      }
+      throw new Error('没有找到可以填充的登录表单。')
+    }
+  }
+
   const bridgeUnavailable = phase === 'failed'
   const ready = phase === 'ready'
   const addressText = draft ?? currentUrl
@@ -484,6 +613,30 @@ function BrowserContent({
         </div>
         <button
           type="button"
+          className="browser-data-button"
+          aria-label="浏览历史"
+          title="浏览历史"
+          onClick={() => setDataTab('history')}
+          disabled={!ready}
+          data-testid="browser-history-button"
+        >
+          <History size={14} aria-hidden="true" />
+          <span>历史</span>
+        </button>
+        <button
+          type="button"
+          className="browser-data-button"
+          aria-label="本地密码"
+          title="本地密码与填充"
+          onClick={() => setDataTab('passwords')}
+          disabled={!ready}
+          data-testid="browser-passwords-button"
+        >
+          <KeyRound size={14} aria-hidden="true" />
+          <span>密码</span>
+        </button>
+        <button
+          type="button"
           className="browser-handoff"
           aria-label="在 Edge 打开当前网址"
           title="把网址交给 Edge；账号登录与密码由 Edge 自己处理"
@@ -557,10 +710,20 @@ function BrowserContent({
             <h3>浏览器</h3>
             <p>在上方输入 HTTP(S) 网址开始浏览。</p>
             <p className="browser-start-note">
-              网页运行在 DSH 的临时隔离分区，不使用 Edge 的账号登录或保存的密码。
-              需要 Edge 密码登录时，点「在 Edge 打开」，由 Edge 自己完成填充与验证。
+              网页运行在 DSH 的临时隔离分区；Cookie 不跨 DSH 重启保存，不使用 Edge 的账号或密码。
+              可在上方「历史」查看访问记录，在「密码」保存工作台自己的登录并显式填入当前页。
             </p>
           </div>
+        )}
+
+        {dataTab && (
+          <BrowserDataDialog
+            currentUrl={currentUrl}
+            initialTab={dataTab}
+            onClose={() => setDataTab(null)}
+            onNavigate={loadTarget}
+            onFillCredential={fillCredential}
+          />
         )}
       </div>
 

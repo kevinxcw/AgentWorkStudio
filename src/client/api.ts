@@ -10,6 +10,11 @@ import type {
   PtyStartResult,
   WorkbenchBootstrap,
 } from '../shared/types'
+import type {
+  BrowserCredentialSecret,
+  BrowserCredentialSummary,
+  BrowserHistoryEntry,
+} from '../shared/browserData'
 
 export class WorkbenchApiError extends Error {}
 
@@ -54,6 +59,27 @@ export const workbenchApi = {
     call('fs/open-external', { path }),
   openBrowserUrl: (url: string, target: 'default' | 'edge'): Promise<{ opened: boolean }> =>
     call('browser/open-external', { url, target }),
+  browserHistory: (query = '', limit = 500): Promise<BrowserHistoryEntry[]> =>
+    call('browser/history/list', { query, limit }),
+  browserHistoryVisit: (url: string, title = ''): Promise<BrowserHistoryEntry> =>
+    call('browser/history/visit', { url, title }),
+  browserHistoryTitle: (id: string, title: string): Promise<{ updated: boolean }> =>
+    call('browser/history/title', { id, title }),
+  browserHistoryDelete: (id: string): Promise<{ deleted: boolean }> =>
+    call('browser/history/delete', { id }),
+  browserHistoryClear: (): Promise<{ cleared: boolean }> => call('browser/history/clear'),
+  browserPasswords: (): Promise<BrowserCredentialSummary[]> => call('browser/passwords/list'),
+  browserPasswordSave: (input: {
+    id?: string
+    origin: string
+    username: string
+    password: string
+  }): Promise<BrowserCredentialSummary> => call('browser/passwords/save', input),
+  browserPasswordReveal: (id: string): Promise<BrowserCredentialSecret | null> =>
+    call('browser/passwords/reveal', { id }),
+  browserPasswordDelete: (id: string): Promise<{ deleted: boolean }> =>
+    call('browser/passwords/delete', { id }),
+  browserPasswordClear: (): Promise<{ cleared: boolean }> => call('browser/passwords/clear'),
   writeFile: (path: string, content: string): Promise<{ mtimeMs: number }> =>
     call('fs/write-file', { path, content }),
   ptyStart: (request: PtyStartRequest): Promise<PtyStartResult> => call('pty/start', request),

@@ -1,21 +1,31 @@
-# Handoff — DSH 平铺式工作台 0.11.1
+# Handoff — DSH 平铺式工作台 0.12.0
 
-更新：2026-12-20。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。0.11.1 将浏览器恢复为 0.10.0 的 DSH 原生 WebView；下面的 0.10.0 浏览器实现仍是当前实现。0.9.0 及更早的细节保留为历史段落。
+更新：2026-12-20。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。当前实现以 **0.12.0** 段落、0.11.1 的原生 WebView 恢复和 STATUS 为准；0.9.0 及更早的细节保留为历史段落。
 
 ## 当前状态
 
-- 包 `@local/agent-work-studio`，版本 **0.11.1**，纯 DSH Host + Client 插件；已用最终构建并链接进当前 Desktop profile。自动测试 **16 文件 153/153**。
-- **0.11.1 是回退版**：0.11.0 的独立无头 Edge/帧流/输入桥已经删除，恢复本文 0.10.0 的 DSH guest lease 浏览器。不要重新引入 `RemoteBrowserManager`/`BrowserSurface`/`BrowserDataDialog` 或远程 `browser/*` 路由。回退原因、探针数据和验证见 STATUS 的 0.11.1 结论。
-- 用户当前 state 保持 **schema 9**；本轮不得替换/重写用户工作区、窗口或文档。0.11.0 写入 `~/.dsh/agent-work-studio/browser/` 的 `history.json`/profile/密码库只保留、不删除、不代表当前功能；当前 0.11.1 不读取它。后续若做自有历史/密码库，另设迁移与清理方案。
+- 包 `@local/agent-work-studio`，版本 **0.12.0**，纯 DSH Host + Client 插件；已用最终构建并链接进当前 Desktop profile。自动测试 **17 文件 163/163**。
+- **浏览器路线不再回退到 0.11.0 远程画面**：`RemoteBrowserManager`、canvas `BrowserSurface`、远程帧流/CDP/输入桥和远程 `browser/*` 路由均已删除。0.11.1 恢复了 DSH guest lease/原生 WebView；0.12.0 只在该原生 WebView 上增加历史、密码库和显式填入。0.12.0 新建的 `BrowserDataDialog.tsx` 是历史/密码 UI，不是已删除的 0.11.0 canvas 组件。
+- 用户当前 state 保持 **schema 9**；本轮不替换/重写用户工作区、窗口或文档。`browser/history.json` 与 0.11.0 同格式，会复用其已有历史；`browser/profile` 是 0.11.0 遗留的独立 Edge profile，**当前不读取/不写**，不应当作 Cookie 或登录状态来使用。`browser/credentials.gcm.json` 为 0.12.0 自有密码库格式（空库也可能有该加密文件）。
+- 0.12.0 真实 DSH 验证：在空白「工作区 4」打开本地登录 fixture，历史新增/搜索/删除、密码新增/显示隐藏/填入/删除均走真实 UI；页面脚本确认输入事件后为 5/17 字符且未提交。测试后已清掉 fixture 记录并恢复用户工作区。详见 STATUS 的 0.12.0 验证；不要保留测试账号。
 - 原 0.10.0 真实验证（macOS 0.3.0-rc.4）：新窗口浏览器加载 example.com；本地页 JS 点击、同标签链接、后退/前进、非法 `file:` 拒绝；`target=_blank` 经 DSH bridge 新开第二个浏览器窗口；整页 reload 后两个窗口按保存 URL 恢复并重新加载。详见 STATUS。
-- **Edge 边界**：没有读取/解密 Edge 账号、Cookie 或密码。CUA 对 Edge 的窗口访问审批超时，未实机点击「在 Edge 打开」或启动 `open -a Microsoft Edge`；只覆盖了 Host 校验、无 shell 命令构造/spawn 失败的单测。不要为了「能用 Edge 密码」把 Edge profile/Login Data/Keychain 接入插件。
+- **Edge 边界**：没有读取/解密 Edge 账号、Cookie 或密码，也没有读取 Edge 的 Keychain 条目。`0.12.0` 的密码库主密钥是单独的工作台 Keychain 条目；别把 Edge profile/Login Data/Edge Keychain 接入插件。CUA 对 Edge 的窗口访问审批超时，未实机点击「在 Edge 打开」或启动 `open -a Microsoft Edge`；只覆盖 Host 校验、无 shell 命令构造/spawn 失败的单测。
 - 本机已安装 `/Applications/LibreOffice.app`（26.8.3.1，Homebrew cask）。DOCX/PPTX 只读预览依赖它；不是 npm 依赖。macOS Fontconfig 配置必须保留，否则 DOCX/PPTX 中文为空白。
+
+## 0.12.0 浏览器数据与填充
+
+1. **Host 存储**：`src/host/browserStore.ts` 的 `BrowserProfileStore` 管理 `browser/history.json` 和有界历史（最多 5000 条），以及 `browser/credentials.gcm.json` 的 AES-256-GCM 加密密码库（`0600`、随机 nonce、AAD、原子写）。`src/host/vaultKey.ts` 的 macOS 提供者只在 Keychain 存 32 字节随机的主密钥；其他平台无保护时 fail closed。`WorkbenchHost` 构造 `browserData`，路由覆盖历史 list/visit/title/delete/clear 与密码 list/save/reveal/delete/clear；`browserVaultKeys` 仅测试注入。
+2. **历史接入**：`BrowserPane` 只在 `did-navigate` / main-frame 的 `did-navigate-in-page` 上报提交的 URL/标题；`did-start-navigation` 会递增序号并丢掉旧页未完成的记录，避免标题串到上一页。标题变化通过 `browserHistoryTitle` 更新同一次 visit；`visitedAt` 由 Host 生成。`queryHistory` 搜索标题/URL，快速重复在同 URL 1.5 秒内合并。这里记录的是“访问过的页面”，不是 WebView 的后退/前进栈；完整 URL（查询参数）会保存，敏感网址需自行删除。
+3. **来源与密码显示**：`src/shared/browserData.ts` 的 `browserCredentialOrigin` 只接受无凭据 HTTPS 的 `URL.origin`，或 `localhost`/`127.0.0.1`/`::1` 的 HTTP 来源作为开发例外。`BrowserDataDialog` 列表只渲染摘要；reveal/edit/fill 都是用户点选后的单独 API。工具栏「历史」「密码」在窄窗仅隐藏文字、不隐藏按钮。
+4. **显式填入已实测可用**：`BrowserPane.fillCredential` 先用当前 URL 和保存的精确 origin 初筛，再 `webview.executeJavaScript('location.origin', false)` 向真实顶层页面复核；随后才请求单条 reveal，页面脚本再次核对 `location.origin`，用原生 `HTMLInputElement` value setter 写用户名/密码并派发 `input`/`change`，focus 密码框，不调用 submit/click。真实 DSH 0.3.0-rc.4/Electron 44.11.5 验证成功；失败时只出通用中文提示/可手动显示密码，避免捕获包含密码的 evaluator 错误。该能力不是 `dshDesktop.browser` 的公开 API，升级必须复验。
+5. **Cookie/自动提交不在范围**：未实现持久 Cookie、Cookie 查看/删除/导出/注入、持久 profile、后台自动填充、自动提交、Passkey/验证码/跨域 iframe 处理。DSH 临时分区照旧；「自动登录」只能指显式点击后填入，用户自己点网站登录。
+6. **测试**：`tests/browserData.test.ts` 8 项覆盖历史、加密落盘、权限、换密钥 fail-closed、Host 路由和 0.11 历史格式复用；`viewContracts.test.ts` 新增显式来源匹配/不自动提交/安全存储契约。当前 **17 文件 163/163**。
 
 ## 0.11.1 回退结论
 
 1. 撤回提交 `4931f56` 引入的整套独立 Edge 浏览器：`src/host/remoteBrowser.ts`、`browserStore.ts`、`vaultKey.ts`、`src/client/ui/panes/BrowserSurface.tsx`、`BrowserDataDialog.tsx`、`src/shared/browser.ts`、对应 API/样式/路由/状态和 `tests/remoteBrowser.test.ts` 均已删除。
-2. 重新启用 `BrowserPane.tsx` 的 DSH guest lease/原生 `<webview>` 实现，URL 策略、schema 9、`browserUrl` 和 Edge URL 交接不变。当前依旧没有历史库、密码库、Cookie 管理或自动填充；持久 Cookie 跨 DSH 重启不成立。
-3. `docs/proposals/browser-data-management.md` 仅保留为调研/撤回记录，不是已实现能力；后续数据功能评估见其 0.11.1 附录，不得当作 DSH 已提供的能力。
+2. 当时重新启用 `BrowserPane.tsx` 的 DSH guest lease/原生 `<webview>` 实现，URL 策略、schema 9、`browserUrl` 和 Edge URL 交接不变；当时没有历史库、密码库或填充。0.12.0 已在同一原生 WebView 上增加这些数据能力；持久 Cookie 仍不成立。
+3. `docs/proposals/browser-data-management.md` 保留为调研/撤回记录，其 0.11.1 附录的“尚未实现”后来由 0.12.0 部分落实；当前事实以 STATUS 的 0.12.0 为准。
 4. 构建前清掉旧 `out/`；如果本机插件通过目录 link 加载，重新装载前必须确认旧的 `out/host/remoteBrowser.js` 等已消失。保留浏览器本地数据，不执行删除或迁移。
 
 ## 0.10.0 关键实现
@@ -62,7 +72,7 @@
 - **设置**：全局 `editorSettings` 11–28px、1.25–2.4 行高、Tab 2–8、字体枚举；非法拒绝保存；改设置不写文档/dirty。Markdown 模式按窗口。本轮 zoom 不改 editorSettings。
 - **安全**：Markdown raw HTML 禁用、MathJax SafeHandler/URL none/排除 require-autoload-html；Mermaid strict/禁 htmlLabels/禁网络；Host owner gate、PDF/Mermaid 资产白名单（不接受用户路径）、wiki 搜索有限额；默认应用 argv 无 shell。不要引入外部 CDN。
 - **schema**：`SCHEMA_VERSION=9`；schema 1–8 迁移不丢 pages/apps/documents/editorSettings；新增状态必须同时在 Host validator 与 Client reducer/迁移验证；改 Host 必须重建并 reload Host。旧 `expandedPaneId/focusedPaneId/terminalCwds` 仅运行时。
-- **浏览器安全**：只通过 `window.dshDesktop.browser.acquire/release/onOpenRequested`（DSH Desktop 的版本适配 guest lease）创建浏览器 guest；不直接设置 `webviewTag`/Node/partition、不绕过主进程的导航/权限/下载策略，不读取或导入 Edge profile、Cookie、Login Data、Keychain 或密码。外链 handoff 仅校验后的 http(s) URL + 无 shell argv。`BrowserPane` 的 `webview` 不能访问 DSH DOM，组件重挂载会重建 guest；`browserUrl` 只恢复最后 URL，不保存历史/表单/Cookie。
+- **浏览器安全**：只通过 `window.dshDesktop.browser.acquire/release/onOpenRequested`（DSH Desktop 的版本适配 guest lease）创建浏览器 guest；不直接设置 `webviewTag`/Node/partition、不绕过主进程的导航/权限/下载策略，不读取或导入 Edge profile、Cookie、Login Data、Edge 的 Keychain 条目或密码。外链 handoff 仅校验后的 http(s) URL + 无 shell argv。0.12.0 的历史与密码库只由 Workbench Host 落盘；填充只能由可信 UI 中用户点击「填入」发起，当前来源精确匹配 HTTPS（或 localhost）后才 `webview.executeJavaScript`，脚本不 submit/click。`browserUrl` 只恢复最后 URL，不保存历史/表单/Cookie；历史和密码库另存 Host，不进工作区 state/模型上下文。
 - **DSH reload 流程**：`plugin_manager set_plugin target include:agent-work-studio enabled:false` 等 4–5 秒，再 enabled:true 等 5 秒。若页面仍用旧 client，可用 DevTools（Cmd+Opt+I）聚焦 console 后 Cmd+R 强制 reload 页面；reload 后 DSH 前端可能短暂报 405/404 然后恢复。验证后要在 plugin disable 期间恢复 state（此沙盒写 home 状态需要 `danger-full-access` 或经 DSH UI）。
 - **Mermaid/主题**：Mermaid 13 的 `initialize` 配置传 `theme:'dark'|'default'`（目前按 body data-ds-dark-theme 初始化；主题变更后不会重渲已有图）。图 SVG 需 `max-width:100%`；`.md-mermaid-source` 默认隐藏，`.is-error` 显示，错误消息用 textContent。
 - **终端生命周期**：Host 管理 PTY；切模式/面板卸载/拖动不杀；关闭最后一个终端窗口/删工作区/停插件/DSH 退出才释放；终端 effect 重跑必须清 interval/observer/subscription，host.replaceChildren()。字体栈依赖本机安装，非 macOS 未测，Kitty/Sixel 未实现。
@@ -90,6 +100,12 @@
 - `src/shared/types.ts`/`validateState.ts`：schema 9、browser app/browserUrl、迁移；`src/client/ui/state/workbench.ts`/`windowPresentation.ts`/`PaneView.tsx`/`NewWindowDialog.tsx`/`styles.css`：browser reducer/标题/图标/新建入口/样式；`sidebarRightBridge.ts`：browser kind；`src/host/workbenchHost.ts`/`src/client/api.ts`：`browser/open-external` route。
 - tests：新增 `tests/browser.test.ts`；`sidebarBridge.test.ts`、`viewContracts.test.ts` 及 schema 9 预期更新；当前 **16 文件 153/153**。
 
+### 0.12.0 新增/改动
+
+- `src/shared/browserData.ts`：历史/密码摘要与精确来源匹配契约；`src/host/browserStore.ts`：JSON 历史与 AES-256-GCM 密码库；`src/host/vaultKey.ts`：macOS Keychain 主密钥提供者。`WorkbenchHost`/`client/api.ts` 增历史与密码路由和客户端 API；状态仍 schema 9，不保存密码或历史条目。
+- `BrowserPane.tsx`：历史按钮、密码按钮、导航/标题上报、显式来源检查与 `executeJavaScript` 填充；`BrowserDataDialog.tsx`：历史/密码面板；`styles.css` 增加 `.browser-data-*`、历史/密码列表和窄宽度按钮规则。开始页文案说明 Cookie 仍临时、可用工作台自己的历史与密码。
+- tests：新增 `tests/browserData.test.ts` 8 项；`viewContracts.test.ts` 增 2 项；当前 **17 文件 163/163**。
+
 ## 验证 / 重现
 
 ```sh
@@ -107,8 +123,8 @@ npm pack --dry-run --cache .npm-cache
 
 ## 未闭环 / 下一步
 
-- **浏览器**：未真实点击「在 Edge 打开」或启动 Edge（CUA 对 Edge 的应用访问审批超时，未授权）；只覆盖了 host 校验/命令/spawn 失败单测。没有 Windows/Linux/DSH Web 验证，也没有系统权限/下载拒绝、扩展、多标签管理、历史 UI、文本搜索、打印、agent 浏览器自动化或密码管理器；Cookie 是 DSH 主进程内按 cwd 共享的分区，不跨 DSH 进程；重挂载/重启后始于保存的 `browserUrl`，历史/表单不恢复。若继续，优先做无需读取密码的安全跨应用方案（如官方授权/显式 URL 交接），不要解密 Keychain/profile。
-- **浏览器实测边界**：example.com、本地 127.0.0.1 页面、target=_blank、非法 `file:`、整页 reload 恢复已验证；页面崩溃/acquire 失败/权限下载拒绝等错误分支未逐一人为触发。
+- **浏览器**：未真实点击「在 Edge 打开」或启动 Edge（CUA 对 Edge 的应用访问审批超时，未授权）；只覆盖了 host 校验/命令/spawn 失败单测。没有 Windows/Linux/DSH Web 验证，也没有系统权限/下载拒绝、扩展、多标签管理、文本搜索、打印或 agent 浏览器自动化；没有持久 Cookie/Cookie 管理。0.12.0 的历史、密码库与显式填入已真实 UI 验证；不自动提交/不后台自动填充，跨域 iframe、Shadow DOM、自绘登录框、验证码/2FA/Passkey、复杂多步登录和 DSH 升级兼容仍未覆盖。完整退出并重开 DSH Desktop 后的人工复验未做（Host store 重开测试覆盖持久化）；不要解密 Edge Keychain/profile 来扩展登录。
+- **浏览器实测边界**：example.com、本地 127.0.0.1 页面、target=_blank、非法 `file:`、整页 reload 恢复已验证；页面崩溃/acquire 失败/权限下载拒绝等错误分支未逐一人为触发。0.12.0 本地 fixture 的临时登录/历史已清理，0.11.0 的旧历史保留。
 - 公式守卫仅单行高公式实机验证；多行/长公式/IME/选区/滚动锚定需继续测。双链是子集（图片+Markdown嵌套，PDF/Office 是卡片；无 `![[Note#Heading]]` 截段、块引用、Callout/frontmatter/库级索引）。Mermaid 仅围栏 strict 模式，无 click 交互/主题热切换。
 - Ctrl+滚轮无法用 CUA 原生注入带修饰键滚轮：XLSX 用 DevTools 合成 WheelEvent 验证，PDF/图片仅测工具栏、Ctrl+0、HUD、持久化和代码契约；需要真实触控板/物理鼠标复核。窗口 effect 每次渲染重装监听器可优化。
 - 终端字体/emoji 取决于安装字体；非 macOS/Ghostty 原生 GUI/图像协议不支持；无终端字体设置 UI。实时保存频率/大文档/长 wiki 搜索性能未量化；Mermaid 全局串行渲染可能阻塞。

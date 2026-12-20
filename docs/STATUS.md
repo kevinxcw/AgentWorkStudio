@@ -1,6 +1,21 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-20。版本 `0.11.1`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-20。版本 `0.12.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.12.0 结论
+
+`0.12.0` 在 0.11.1 的 DSH 原生 WebView 浏览器上增加了工作台自己的浏览历史、本地加密密码库和显式填充；**没有实现持久 Cookie、Cookie 管理或自动提交登录**。
+
+- **历史**：工具栏「历史」显示 Host `browser/history.json` 的顶层访问记录（URL、标题、时间），支持搜索、单条删除、清空和点击打开。真实使用中此前 0.11.0 的同格式历史条目与新的 fixture 条目同时出现；搜索可筛选，删掉 fixture 后原条目仍在。只记录工作台浏览器窗口，不含 DSH 官方侧栏或外部 Edge；完整 URL/查询串会落盘，不进入工作区 state、Session 或模型上下文。
+- **密码库**：工具栏「密码」支持新增、编辑、显示/隐藏和删除。Workbench Host 把记录写为 AES-256-GCM 密文（`browser/credentials.gcm.json`，`0600`）；随机主密钥由 macOS 登录 Keychain 中工作台专用条目保护，不读取 Edge 的 Login Data 或 Edge 的 Keychain 条目。列表响应只有来源、用户名和更新时间，密码只在显式查看或填入时取回。旧的 0.11.0 密码库文件/Keychain 条目沿用同一格式与目录，不并存第二份库。
+- **显式填充**：当前顶层来源与密码记录完全一致时才启用「填入」。点击后 `BrowserPane` 重新用 `<webview>.executeJavaScript` 读取 `location.origin`，再取回单条密码并用原生 value setter + `input`/`change` 事件写用户名、密码；脚本检查和填写时都核对来源，不调用 submit/click。真实 DSH 0.3.0-rc.4/Electron 44.11.5 上已确认可用：测试页面自己的监听器显示“输入事件已触发：用户名 5 字符 / 密码 17 字符 / 未提交”。仅支持普通顶层表单；跨域 iframe、Shadow DOM、自绘登录框、验证码、2FA/Passkey、复杂多步流程不保证。`executeJavaScript` 是 Electron webview 的标准能力，不是 DSH 的公开 browser bridge API，升级 DSH 后须复验。
+- **Cookie 边界**：仍采用 DSH 按工作区共享的进程内临时分区；DSH 退出即清除。没有导出/注入 Cookie、持久 profile 或登录态快照。
+
+## 0.12.0 自动与真实 DSH 验证
+
+- **自动验证**：新增 `tests/browserData.test.ts`（8 项，覆盖历史去重/搜索/删除、加密落盘/明文不落盘/文件权限、换密钥 fail-closed、Host 路由、0.11 历史文件复用），`viewContracts.test.ts` 增加 2 项显式来源匹配、不自动提交、Host/Keychain 路径的契约断言。**17 文件 163/163 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；`npm audit --omit=dev` 为 0 vulnerabilities；`npm pack --dry-run` 为 32 files（1.87 MB packed / 5.93 MB unpacked），包内包含新的 Host 数据模块且没有 `remoteBrowser`/`BrowserSurface` 产物。
+- **真实 DSH Desktop（macOS 0.3.0-rc.4，Electron 44.11.5）**：把最终 0.12.0 构建装入并重新启用插件后，在原本空白的「工作区 4」新建浏览器打开临时本地页 `http://127.0.0.1:47824/`。历史按钮列出「AWS 登录验证」及 0.11.0 留下的 B 站历史，按标题搜索只剩前者；通过真实 UI 删除 fixture 条目后旧条目保留。密码页用真实表单新增一条本地假登录，列表只显示来源和用户名；显示/隐藏、编辑入口、填入和确认删除均走真实 UI。点「填入」后页面的 input 监听文本变为「输入事件已触发：用户名 5 字符 / 密码 17 字符 / 未提交」，对话框提示填入成功；没有提交表单。测试后删除了假登录和 fixture 历史、关闭浏览器、停止临时 server，并切回验证前的活动工作区；没有改写用户其它窗口/文档，旧 0.11 历史保留。
+- **未在真实 UI 重复的**：编辑表单的完整提交保存由共用保存接口/存储更新测试覆盖，本轮真实 UI 只打开了编辑入口并取消；没有完整退出并重新启动 DSH Desktop 后人工读取，跨 Host 实例的持久性由 `BrowserProfileStore` 重新打开的测试与最终实际磁盘文件覆盖。未验证 Windows/Linux、DSH Web、旧 DSH 版本；未尝试不存在的持久 Cookie 能力。
 
 ## 0.11.1 结论
 
@@ -8,7 +23,7 @@
 
 - **回退原因（已复现）**：0.11.0 写死单倍截图/低质量 JPEG，并在窗口大于初始 1024×720 后继续用旧截图上限；同一次探针中 1400×900 视口只收到 1024×658 的位图再铺满画布。鼠标坐标按位图像素换算却作为 CSS 视口坐标发送：视觉上悬停 `(1100,150)` 页面实际收到 `(805,110)`，悬浮菜单不触发；点击 `(1075,730)` 实际点中 `(786,534)` 的另一个控件。关闭探针确认 `closeBrowser` 后页面数归零但 Edge 进程仍活，重新打开复用同一 PID；生产态也见到 0 个浏览器窗格时后台 Edge 仍有 B 站页面与音频服务子进程。只改参数无法消除浏览器原生浮层缺失，且重新设计帧/坐标/生命周期超出小修范围，因此整体撤回。
 - **恢复内容**：恢复 `BrowserPane` 的 DSH guest lease、工具栏/错误态/Edge URL 交接和 0.10.0 样式；删除 `RemoteBrowserManager`/`browserStore`/`vaultKey`、canvas `BrowserSurface`、`BrowserDataDialog`、`src/shared/browser.ts`、远程浏览器 Host 路由与帧流、数据管理入口和 0.11.0 专用测试。`scripts/` 不启动浏览器。工作台状态没有改写，仍为 schema 9。
-- **保留数据**：0.11.0 期间保存在 `~/.dsh/agent-work-studio/browser/` 的 `history.json`、profile 与可能存在的密码库未删除、未迁移，当前 0.11.1 不读取。浏览器回到「仅持久化最后 URL；Cookie 随 DSH 进程；无历史/密码管理/自动填充」的 0.10.0 行为。
+- **保留数据**：0.11.0 期间保存在 `~/.dsh/agent-work-studio/browser/` 的 `history.json`、profile 与可能存在的密码库未删除；0.11.1 当时不读取它们。0.12.0 已复用同格式历史/密码库并继续忽略旧 `profile`，见上文 0.12.0 结论。0.11.1 当时浏览器回到「仅持久化最后 URL；Cookie 随 DSH 进程；无历史/密码管理/自动填充」的 0.10.0 行为。
 - **0.11.1 自动验证**：恢复后的测试集 **16 文件 153/153 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；`npm audit --omit=dev` 为 0 vulnerabilities，`npm pack --dry-run` 为 29 files（1.85 MB packed / 5.87 MB unpacked，包含保留的调研文档，无远程浏览器实现文件）。构建前清理输出目录，确认旧的 `out/host/remoteBrowser.js`、`browserStore.js`、`vaultKey.js` 不再存在，避免链接目录带着旧 Host 产物。
 - **真实 DSH 验证**：见下文「0.11.1 真实 DSH 复验」；0.10.0 的原始验证细节保留作基线。
 

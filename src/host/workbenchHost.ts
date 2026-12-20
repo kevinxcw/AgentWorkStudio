@@ -5,7 +5,10 @@ import { WorkbenchFiles } from './files.js'
 import { WorkbenchDocuments, type WorkbenchDocumentsOptions } from './documents.js'
 import { TerminalManager, type TerminalManagerOptions } from './terminals.js'
 import { openBrowserHandoff, type BrowserHandoffTarget } from './openUrl.js'
-import { isSafeBrowserUrl } from '../shared/browserAddress.js'
+import { isSafeBrowserUrl, safeBrowserUrl } from '../shared/browserAddress.js'
+import { browserCredentialOrigin } from '../shared/browserData.js'
+import { BrowserProfileStore } from './browserStore.js'
+import { defaultBrowserVaultKeyProvider, type BrowserVaultKeyProvider } from './vaultKey.js'
 import type { WorkbenchBootstrap } from '../shared/types.js'
 
 export interface WorkbenchHostOptions {
@@ -16,6 +19,8 @@ export interface WorkbenchHostOptions {
   documents?: WorkbenchDocumentsOptions
   /** Test hook for handing a validated browser URL to the OS or Edge. */
   openUrl?: (url: string, target: BrowserHandoffTarget) => Promise<void>
+  /** Test hook for the OS-protected key that encrypts workbench-owned logins. */
+  browserVaultKeys?: BrowserVaultKeyProvider
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -45,6 +50,7 @@ export class WorkbenchHost {
   readonly documents: WorkbenchDocuments
   readonly store: StateStore
   readonly terminals: TerminalManager
+  readonly browserData: BrowserProfileStore
   private readonly openUrl: (url: string, target: BrowserHandoffTarget) => Promise<void>
 
   constructor(options: WorkbenchHostOptions) {
@@ -55,6 +61,11 @@ export class WorkbenchHost {
     this.documents = new WorkbenchDocuments(this.files, options.documents)
     this.store = new StateStore(this.stateDir)
     this.openUrl = options.openUrl ?? ((url, target) => openBrowserHandoff(url, target))
+    const browserDataDirectory = join(this.stateDir, 'browser')
+    this.browserData = new BrowserProfileStore(
+      browserDataDirectory,
+      options.browserVaultKeys ?? defaultBrowserVaultKeyProvider(browserDataDirectory),
+    )
     this.terminals = new TerminalManager({
       ...options.terminal,
       cwd: options.terminal?.cwd ?? this.root,
@@ -95,6 +106,53 @@ export class WorkbenchHost {
         await this.openUrl(body.url, body.target)
         return { opened: true }
       }
+      case 'browser/history/list': {
+        const query = typeof body.query === 'string' ? body.query.slice(0, 500) : ''
+        const limit = typeof body.limit === 'number' && Number.isFinite(body.limit) ? body.limit : 500
+        return this.browserData.queryHistory(query, limit)
+      }
+      case 'browser/history/visit': {
+        const url = typeof body.url === 'string' ? safeBrowserUrl(body.url) : undefined
+        if (!url) throw new Error('浏览历史只接受规范化后的 HTTP(S) 网址。')
+        const title = typeof body.title === 'string' ? body.title.slice(0, 500) : ''
+        const entry = await this.browserData.recordVisit(url, title)
+        if (!entry) throw new Error('无法保存这条浏览历史。')
+        return entry
+      }
+      case 'browser/history/title': {
+        const id = stringInput(body.id, '历史记录', 200)
+        const title = typeof body.title === 'string' ? body.title.slice(0, 500) : ''
+        await this.browserData.updateVisitTitle(id, title)
+        return { updated: true }
+      }
+      case 'browser/history/delete':
+        return { deleted: await this.browserData.deleteHistory(stringInput(body.id, '历史记录', 200)) }
+      case 'browser/history/clear':
+        await this.browserData.clearHistory()
+        return { cleared: true }
+      case 'browser/passwords/list':
+        return this.browserData.listCredentials()
+      case 'browser/passwords/save': {
+        const rawOrigin = stringInput(body.origin, '网站来源', 1_000)
+        const origin = browserCredentialOrigin(rawOrigin)
+        if (!origin) throw new Error('密码记录只接受 HTTPS 或本机回环 HTTP 的网站来源。')
+        if (body.username !== undefined && typeof body.username !== 'string') throw new Error('用户名无效。')
+        const password = stringInput(body.password, '密码', 16_384)
+        const id = body.id === undefined ? undefined : stringInput(body.id, '密码记录', 200)
+        return this.browserData.saveCredential({
+          ...(id ? { id } : {}),
+          origin,
+          username: typeof body.username === 'string' ? body.username : '',
+          password,
+        })
+      }
+      case 'browser/passwords/reveal':
+        return this.browserData.revealCredential(stringInput(body.id, '密码记录', 200))
+      case 'browser/passwords/delete':
+        return { deleted: await this.browserData.deleteCredential(stringInput(body.id, '密码记录', 200)) }
+      case 'browser/passwords/clear':
+        await this.browserData.clearCredentials()
+        return { cleared: true }
       case 'fs/write-file':
         return this.files.writeFile(body.path, body.content)
       case 'fs/stat':
@@ -121,5 +179,13 @@ export class WorkbenchHost {
 
   dispose(): void {
     this.terminals.dispose()
+    void this.browserData.flush().catch(() => undefined)
   }
+}
+
+function stringInput(value: unknown, name: string, max: number): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > max) {
+    throw new Error(`${name}无效。`)
+  }
+  return value
 }

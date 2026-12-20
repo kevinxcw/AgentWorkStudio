@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-20。版本 `0.11.1`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，当前浏览器重新采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史。
+更新：2026-12-20。版本 `0.12.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史。
 
 ## 总览
 
@@ -214,7 +214,7 @@ DSH Desktop / DSH Web Client
 
 ### 回到 Edge：只交接 URL，不接入账号/密码
 
-- Edge 的账号密码在本机由 Edge 自己的 profile/密码管理器管理；在 macOS 上其加密密钥受 Keychain 保护，密码同步数据在设备端加密。工作台没有读取 `~/Library/Application Support/Microsoft Edge`、Cookie/Login Data、Keychain 或调用 Edge 解密；不尝试导入 Cookie/历史/收藏来伪装登录。因而「直接用 Edge 账号数据/已保存密码」在内嵌窗口里不可用。把密码读到插件内存还会让一个第三方插件成为所有网站密码的读取者，超出这个窗口功能所需权限。
+- Edge 的账号密码在本机由 Edge 自己的 profile/密码管理器管理；在 macOS 上其加密密钥受 Keychain 保护，密码同步数据在设备端加密。工作台没有读取 `~/Library/Application Support/Microsoft Edge`、Cookie/Login Data、Edge 的 Keychain 条目或调用 Edge 解密；不尝试导入 Cookie/历史/收藏来伪装登录。因而「直接用 Edge 账号数据/已保存密码」在内嵌窗口里不可用。0.12.0 只用另一个工作台专用 Keychain 条目保护工作台自有密码库的随机密钥，不等于获得 Edge 密码的读取能力。
 - 安全替代是 `src/host/openUrl.ts` 的 handoff：按钮→`browser/open-external`（owner POST）→`isSafeBrowserUrl` 再校验→`browserHandoffCommand`（macOS `/usr/bin/open -a "Microsoft Edge" <url>`，无 shell，URL 只作为 argv）→Edge 自己加载该 URL，由 Edge 的密码管理器决定是否/如何填充。没有 Edge 时 spawn 失败提示可改用默认浏览器；该命令只在 macOS 实际支持，Windows/Linux 的命令只是未实机验证的分支。
 
 ### schema 9 与 sidebar 入口
@@ -225,6 +225,22 @@ DSH Desktop / DSH Web Client
 ### 自动测试
 
 `tests/browser.test.ts` 覆盖地址协议策略、凭据/self-origin 拒绝、窗口 spec/setBrowserUrl/持久化/标题、schema 8→9 迁移、Edge handoff 的命令/失败与 Host 校验；`tests/sidebarBridge.test.ts` 覆盖 browser tab→工作台窗口及非法 URL 丢弃；`viewContracts.test.ts` 锁定使用 DSH lease 而非 localStorage/直接 session，且 Edge handoff 无 shell；`workbench.test.ts`/`host.test.ts` 更新 schema 9 预期。**16 测试文件 153/153**。
+
+## 0.12.0 浏览器历史、本地密码库与显式填充
+
+### Host-owned data
+
+- `WorkbenchHost` 拥有 `readonly browserData: BrowserProfileStore`，目录是 `join(stateDir, 'browser')`。历史保存在 `history.json`（版本 1，`{id,url,title,visitedAt}` 的 entries，最多 5000；同 URL 1.5 秒内的相邻事件并到当前 visit）；密码库保存在 `credentials.gcm.json`（版本 1，AES-256-GCM + 12 字节随机 nonce + AAD；文件写 `0600`，使用临时文件 + rename，不写明文）。两者都不属于工作区 `workbench-state.json`，也不进入 Session 或模型工具结果；密码只通过用户显式保存/查看/填入时的 owner-only 同源 Host API 传递，不在摘要列表响应里。0.11.0 的同一路径 `history.json` 格式可继续读取；`browser/profile` 不读。
+- `vaultKey.ts` 的 macOS provider 在登录 Keychain 保存一个 32 字节随机主密钥（generic password，服务名 `Agent Work Studio Local Browser Vault`，account 由 state 路径的 SHA-256 前缀派生）；`security find-generic-password/add-generic-password` 均通过 stdin/固定 argv，不把密钥放进程参数。非 macOS 提供 `UnavailableVaultKeyProvider` 并报不可用，不降级明文。这个威胁模型仍是「已登录 OS 用户」：它不防同一用户的恶意软件，也不是自创主密码。
+- `WorkbenchHost.handle` 的 `browser/history/list|visit|title|delete|clear` 只接收规范化 HTTP(S) visit，`visitedAt` 由 Host 产生；`browser/passwords/list|save|reveal|delete|clear` 的返回列表中只有 `id/origin/username/updatedAt`，`reveal` 是单条显式请求。`save` 在 Host 边界把输入 URL 收敛为 exact origin（HTTPS 或无内嵌凭据的 loopback HTTP），不保存为任意 URL；`client/api.ts` 只增加这些窄调用。
+
+### Client history and explicit fill
+
+- `BrowserPane` 在 `did-navigate` 和 main-frame `did-navigate-in-page` 后上报 URL + 当前标题；`did-start-navigation` 会递增序号并丢弃上一页迟到的 promise，`page-title-updated` 只按 visit id 和当前 URL 更新标题。`syncObservedPage`（stop-loading）只同步 UI，**不重复记 visit**。工具栏「历史」打开 `BrowserDataDialog`：搜索、删除、清空、点击条目由现有 `loadTarget` 重新加载，`onClose` 收起；它不会恢复 Cookie/登录态。历史只覆盖工作台自己的浏览器窗口，不含 DSH 侧栏/外部 Edge；会保存完整 URL（含查询串）。
+- 工具栏「密码」加载摘要；新增/编辑表单在 Host 收敛精确 origin。显示密码是单独的 reveal 返回后放在局部 `revealed` 状态，编辑也只把 selected 记录放进表单。列表行「填入」按钮只有在 `browserCredentialOrigin(currentUrl) === entry.origin` 时可用；来源相等规则是 HTTPS 默认，localhost/127.0.0.1/::1 的 HTTP 是明确开发例外。
+- `BrowserPane.fillCredential` 是 fallback-safe 的：先比较 UI 当前 URL origin；再用 Electron `<webview>.executeJavaScript('location.origin', false)` 读当前顶层页面的真实 origin，两者一致才调用 `browserPasswordReveal` 取该条密码；随后脚本内再比较 `location.origin`，用 `HTMLInputElement.prototype` 的 value setter 写值并派发 `input`/`change`，聚焦密码框，**不调用 form.submit/requestSubmit/click**。无密码字段/跨域 iframe/自绘 UI 返回通用中文提示；不把带密码值的 evaluator 错误抛给 UI。DSH 的 bridge 本身只有 acquire/release/onOpenRequested；`executeJavaScript` 是 Electron webview 的标准能力，DSH 0.3.0-rc.4 主进程绑定没有禁用，**升级 DSH 后必须复验**。
+- 填充只在可信工作台 UI 中用户点击后发生；没有后台自动填充/自动提交、没有给 Agent 的工具，不向页面暴露 vault 的读取 API。密码仍然不可见地进入当前同来源网页的登录字段，页面本来就应能看到用户填的密码；脚本只支持 top-level 普通 DOM 表单，不访问跨域 iframe、Shadow DOM、Passkey/验证码/多步认证。
+- Cookie/站点存储仍完全由 DSH 的进程内临时分区管理，未增加持久 Cookie、Cookie API、导出、注入或自动登录。重启 DSH 后必须重新认证；`browserUrl`、历史和密码库的持久性彼此独立。
 
 ## 0.9.0 Session 链接、sidebarRight 窗口桥与 PDF 缩放
 
