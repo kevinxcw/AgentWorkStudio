@@ -5,9 +5,11 @@ import {
   chooseInsertionSlot,
   dockPaneNode,
   fullyCollapsedHeight,
+  insertPaneInBlankTail,
   largestPaneId,
   snapPreviewRect,
   snapZoneAtPoint,
+  splitGridTracks,
   type ViewportRect,
 } from '../src/client/ui/state/layout'
 import type { LayoutNode, SnapZone } from '../src/shared/types'
@@ -117,6 +119,96 @@ describe('rolled-up pane geometry', () => {
     expect(
       fullyCollapsedHeight(rowWithCollapsedColumn, new Set(['first', 'second', 'right'])),
     ).toBe(COLLAPSED_PANE_HEIGHT * 2 + SPLIT_HANDLE_SIZE)
+  })
+
+  it('gives the only flexible child 1fr so it absorbs every remaining pixel', () => {
+    expect(splitGridTracks(column, new Set(['top', 'bottom']))).toEqual({
+      columns: 'minmax(0,1fr)',
+      rows: '36px 9px 36px minmax(0,1fr)',
+    })
+    expect(splitGridTracks(column, new Set(['bottom']))).toEqual({
+      columns: 'minmax(0,1fr)',
+      rows: 'minmax(0,1fr) 9px 36px',
+    })
+    expect(splitGridTracks(column, new Set(['top']))).toEqual({
+      columns: 'minmax(0,1fr)',
+      rows: '36px 9px minmax(0,1fr)',
+    })
+    expect(splitGridTracks(column, new Set())).toEqual({
+      columns: 'minmax(0,1fr)',
+      rows: 'minmax(0, 0.5fr) 9px minmax(0, 0.5fr)',
+    })
+  })
+
+  it('keeps horizontal column shares and full height for a side-by-side row', () => {
+    const row: LayoutNode = {
+      type: 'split',
+      id: 'row',
+      direction: 'row',
+      ratio: 0.4,
+      first: leaf('left'),
+      second: leaf('right'),
+    }
+    expect(splitGridTracks(row, new Set(['left']))).toEqual({
+      columns: 'minmax(0, 0.4fr) 9px minmax(0, 0.6fr)',
+      rows: 'minmax(0,1fr)',
+    })
+  })
+
+  it('inserts below a collapsed leaf or an all-collapsed column, rejecting open targets', () => {
+    const root: LayoutNode = {
+      type: 'split',
+      id: 'root',
+      direction: 'row',
+      ratio: 0.5,
+      first: leaf('left'),
+      second: leaf('right'),
+    }
+    expect(
+      insertPaneInBlankTail(root, { kind: 'pane', id: 'right' }, 'fresh', 'new-split', new Set()),
+    ).toBeNull()
+    expect(
+      insertPaneInBlankTail(
+        root,
+        { kind: 'pane', id: 'right' },
+        'fresh',
+        'new-split',
+        new Set(['right']),
+      ),
+    ).toMatchObject({
+      type: 'split',
+      id: 'root',
+      first: { type: 'pane', paneId: 'left' },
+      second: {
+        type: 'split',
+        direction: 'column',
+        first: { type: 'pane', paneId: 'right' },
+        second: { type: 'pane', paneId: 'fresh' },
+      },
+    })
+    expect(
+      insertPaneInBlankTail(
+        column,
+        { kind: 'split', id: 'column' },
+        'fresh',
+        'new-split',
+        new Set(['top']),
+      ),
+    ).toBeNull()
+    const inserted = insertPaneInBlankTail(
+      column,
+      { kind: 'split', id: 'column' },
+      'fresh',
+      'new-split',
+      new Set(['top', 'bottom']),
+    )
+    expect(inserted).toMatchObject({
+      type: 'split',
+      id: 'new-split',
+      direction: 'column',
+      first: { type: 'split', id: 'column' },
+      second: { type: 'pane', paneId: 'fresh' },
+    })
   })
 })
 

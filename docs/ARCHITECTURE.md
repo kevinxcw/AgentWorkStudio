@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-20。版本 `0.13.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史。
+更新：2026-12-20。版本 `0.14.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；0.6.0 的块级预览标为历史。
 
 ## 总览
 
@@ -226,7 +226,34 @@ DSH Desktop / DSH Web Client
 
 `tests/browser.test.ts` 覆盖地址协议策略、凭据/self-origin 拒绝、窗口 spec/setBrowserUrl/持久化/标题、schema 8→9 迁移、Edge handoff 的命令/失败与 Host 校验；`tests/sidebarBridge.test.ts` 覆盖 browser tab→工作台窗口及非法 URL 丢弃；`viewContracts.test.ts` 锁定使用 DSH lease 而非 localStorage/直接 session，且 Edge handoff 无 shell；`workbench.test.ts`/`host.test.ts` 更新 schema 9 预期。**16 测试文件 153/153**。
 
+## 0.14.0 自适应网格、空白尾区与固定弹窗
+
+### 网格分割
+
+- 0.13.0 的嵌套 flex 在单个剩余展开窗口时把其 `flex-grow` 保留为原 ratio（如 0.5），导致只分配剩余高度的一半并留出空白。0.14.0 把 `.split-node` 改为 `display:grid`，每个节点由 `layout.ts` 的 `splitGridTracks(node, collapsed)` 直接生成 `grid-template-columns/rows`：
+  - `direction:'row'`：列轨始终为 `minmax(0, ratio fr) 9px minmax(0, 1-ratio fr)`，行轨 `minmax(0,1fr)`；水平列宽和行高位置保持。
+  - `direction:'column'`：子树的 `fullyCollapsedHeight` 非空则轨道固定为 `${px}px`；否则若只有一个子项还含展开窗口就用 `minmax(0,1fr)` 独占全部剩余高度；两个都展开时分别用 `ratio fr` 与 `(1-ratio)fr`。两个子项全收起时追加尾行 `minmax(0,1fr)`。
+- `.split-node { flex:1 1 0; align-self:stretch; width:100%; height:auto; min... }` 不再依赖百分比高度链；`.split-child` 等宽高由 Grid area 拉伸，内部为 flex 行以填满交叉轴。`.pane-frame` 包裹原 `.pane-slot` 和可选尾区：展开时 `.pane-slot flex:1 1 auto` 填满 frame；收起时 `flex:0 0 36px;height:36px`，尾区 `.pane-blank-tail flex:1 1 auto;min-height:0` 占余下高度。`.page-layout-root` 仅作占满工作区的 flex 容器，不再按全列收起调整根高度。FLIP 仍只测 `.pane-slot`。
+- 收起动画沿用 `PageSurface` 的 230ms `is-collapse-animating` 开关，但过渡对象改为 `.split-node` 的 `grid-template-rows/columns`、`.pane-frame > .pane-slot` 的 flex/height 与内容 opacity；正常拖动分隔线与 reduced-motion 不启用。reduced-motion 块同步改为新选择器。收起/展开后无持久 ratio 改写。
+
+### 空白尾区与创建/移动
+
+- `BlankTail.tsx` 接收 `BlankTailTarget {kind:'pane'|'split', id}`。仅在渲染结构真的可能留白处生成：根级/横向行里的叶子由 `LayoutNodeView` 传入 `allowLeafTail=true`，`PaneView` 收起时在 `.pane-frame` 后渲染叶级 `BlankTail`；纵向列的叶子收到 `false`，不渲染零高度聚焦点。`SplitView` 纵向两子项都完全收起且自身 `allowLeafTail` 为真时，在两条子 wrapper 后追加列级 `BlankTail`；横向行始终把 `allowLeafTail=true` 传给子项，纵向列传 `false`（嵌套 row 自己再向子项传 true）。渲染出 `data-blank-tail-kind/data-blank-tail-id`；`ResizeObserver` 测高度 ≥48px 后才显示/允许键盘聚焦「＋新建窗口到此处」按钮；零高度时只剩空尾容器。
+- `probeDropTarget` 在活动 page 内优先检查指针是否落在 `[data-blank-tail-id]` 且 rect.height>4 的尾区，返回 `blankTail` 目标与整块 rect；预览提示「填入下方空白区域」。`beginWindowDrag` 的 pointerup 在 `target.blankTail` 存在时派发 `movePaneToBlankTail`，否则保留原 `movePane`。尾区按钮单击/键盘/尾区空白单击调用 `openNewWindowDialog(anchorPaneId, tailTarget)`；顶层全局新建或右键新建若定位到已收起 pane，会调用 `visibleBlankTailForPane` 在活动页 DOM 中找与其水平对齐、高度≥48px 的可见尾区并自动带入。
+- `WindowPlacement` 新增可选 `blankTail?`（运行时）；`NewWindowDialog` 接收 `blankTail`，为 true 时 header/位置区/说明改文案「填入标题栏下方的空白区域」并隐藏四向按钮，提交 placement 为 `{targetPaneId:null, zone:'fill', blankTail}`；空工作区逻辑优先。`createAppInPage` 对 `placement.blankTail` 调用 `insertPaneInBlankTail(layout,target,newPaneId,newSplitId,collapsedSet)`：目标是已收起叶子则把该叶子替换为 `column(newSplit, first=oldLeaf, second=新叶子)`；目标是全收起 split 则以该 split 包成同样结构；否则递归查找；空/未全收起目标返回 null，不产生空改动。新窗口作为唯一展开子树独占余高；上下文目录取 anchor。
+- `movePaneToBlankTail` reducer：校验源/目标页与目标 subtree（目标 split 若包含被拖 pane 则 no-op），先 `removePaneNode` 源，再 `insertPaneInBlankTail` 于同页剩余或目标页树；返回更新两页 layout、activePageId=目标页、focused=拖动 pane、expanded=null，并从 `collapsedPaneIds` 移除被拖 pane（若它原本收起，会在尾区展开占满）。普通 `movePane`、拖到目标窗口半边、边缘关闭/重新打开 Session 等原路径不变。
+
+### 固定新建弹窗
+
+- `.aws-dialog` 保持通用；只在 `.new-window-dialog` 指定宽 `min(790px,100%)`、高 `min(680px,calc(100vh - 48px))`、max-height 720/viewport clamp（≤760px 使用 `min(680px,calc(100vh - 20px))`）。`.new-window-dialog-body` 横跨中部 `display:grid; flex:1; min-height:0; overflow:hidden`；左 `.new-window-categories` 与右 `.new-window-settings-scroll` 各自纵向滚动，`overscroll-behavior:contain; scrollbar-gutter:stable; scrollbar-width:thin`；`.new-window-settings` `overflow:hidden` 内放 flex:1 的可滚动正文、固定底部的 `.new-window-placement` 与错误提示。切换分类/长列表只改变内部滚动区，不改变外框，内容短时留白。`NewWindowDialog` 结构无需为分类设置额外高度；file chooser 独立弹窗保持自身尺寸。
+
+### 自动测试
+
+`tests/layout.test.ts` 增加 `splitGridTracks` 的单轨 `1fr`/固定轨/尾行与 `insertPaneInBlankTail` 的叶/列/非法目标；`tests/workbench.test.ts` 覆盖 from-tail create（叶与列）、move-reducer（展开被拖 p、拒绝无效/自身）及原收起清理；`tests/viewContracts.test.ts` 更新动画选择器并锁定 BlankTail/指针命中/`blankTail` placement/固定弹窗滚动 CSS。**18 文件 181/181**。
+
 ## 0.13.0 原位收起与 Session 选择器分组
+
+> 0.14.0 已把下节所述的 flex 高度分配与根固定高度替换为上面的 Grid 网格、frame 与尾区方案；0.13 的 reducer/按钮/会话分组语义保留。以下保留为首次实现记录。
 
 ### 原位收起
 

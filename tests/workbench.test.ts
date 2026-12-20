@@ -16,7 +16,7 @@ import {
   type LayoutRect,
 } from '../src/client/ui/state/layout'
 import { automaticPaneTitle } from '../src/client/ui/state/windowPresentation'
-import type { SnapZone } from '../src/shared/types'
+import type { LayoutNode, SnapZone } from '../src/shared/types'
 
 const HOME = '/tmp/home'
 const at = (name: string): string => `${HOME}/${name}`
@@ -165,6 +165,164 @@ describe('user-level Workbench canvas', () => {
     state = workbenchReducer(state, { type: 'deletePage', pageId })
     expect(state.pages).toHaveLength(1)
     expect(state.collapsedPaneIds).toEqual([])
+  })
+
+  it('creates a window beneath a standalone collapsed pane or an all-collapsed column', () => {
+    let state = createInitialState(HOME)
+    const home = homePage(state)
+    const files = findPane(state, 'files')
+    const editor = findPane(state, 'editor')
+    const terminal = findPane(state, 'terminal')
+    const rowLayout: LayoutNode = {
+      type: 'split',
+      id: 'root-row',
+      direction: 'row',
+      ratio: 0.5,
+      first: { type: 'pane', paneId: files },
+      second: { type: 'pane', paneId: terminal },
+    }
+    state = {
+      ...state,
+      pages: state.pages.map((page) => (page.id === home.id ? { ...page, layout: rowLayout } : page)),
+    }
+    state = workbenchReducer(state, { type: 'toggleCollapsed', paneId: terminal })
+    state = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: { kind: 'files', fileRoot: at('fresh-root'), showHidden: false },
+      placement: { targetPaneId: null, zone: 'fill', blankTail: { kind: 'pane', id: terminal } },
+    })
+    let layout = homePage(state).layout as any
+    const newPane = state.focusedPaneId!
+    expect(newPane).not.toBe(terminal)
+    expect(layout).toMatchObject({
+      type: 'split',
+      id: 'root-row',
+      first: { type: 'pane', paneId: files },
+      second: {
+        type: 'split',
+        direction: 'column',
+        first: { type: 'pane', paneId: terminal },
+        second: { type: 'pane', paneId: newPane },
+      },
+    })
+    expect(state.apps[state.panes[newPane].appId]).toMatchObject({
+      kind: 'files',
+      fileRoot: at('fresh-root'),
+    })
+    expect(state.collapsedPaneIds).toEqual([terminal])
+
+    const columnLayout: LayoutNode = {
+      type: 'split',
+      id: 'root-column',
+      direction: 'column',
+      ratio: 0.4,
+      first: { type: 'pane', paneId: editor },
+      second: { type: 'pane', paneId: terminal },
+    }
+    state = {
+      ...state,
+      pages: state.pages.map((page) =>
+        page.id === home.id ? { ...page, layout: columnLayout } : page,
+      ),
+      collapsedPaneIds: [editor, terminal],
+      focusedPaneId: null,
+    }
+    state = workbenchReducer(state, {
+      type: 'createWindow',
+      spec: { kind: 'browser' },
+      placement: {
+        targetPaneId: null,
+        zone: 'fill',
+        blankTail: { kind: 'split', id: 'root-column' },
+      },
+    })
+    layout = homePage(state).layout as any
+    const browserPane = state.focusedPaneId!
+    expect(Object.values(state.apps).filter((app) => app.kind === 'browser')).toHaveLength(1)
+    expect(layout).toMatchObject({
+      type: 'split',
+      direction: 'column',
+      first: { type: 'split', id: 'root-column' },
+      second: { type: 'pane', paneId: browserPane },
+    })
+    expect(state.collapsedPaneIds).toEqual([editor, terminal])
+  })
+
+  it('moves a window into a blank tail, expands it there, and rejects self/invalid targets', () => {
+    let state = createInitialState(HOME)
+    const home = homePage(state)
+    const files = findPane(state, 'files')
+    const terminal = findPane(state, 'terminal')
+    const layout: LayoutNode = {
+      type: 'split',
+      id: 'tail-row',
+      direction: 'row',
+      ratio: 0.6,
+      first: { type: 'pane', paneId: files },
+      second: { type: 'pane', paneId: terminal },
+    }
+    state = {
+      ...state,
+      pages: state.pages.map((page) => (page.id === home.id ? { ...page, layout } : page)),
+      collapsedPaneIds: [files, terminal],
+    }
+    const moved = workbenchReducer(state, {
+      type: 'movePaneToBlankTail',
+      paneId: files,
+      targetPageId: home.id,
+      target: { kind: 'pane', id: terminal },
+    })
+    expect((homePage(moved).layout as any)).toMatchObject({
+      type: 'split',
+      direction: 'column',
+      first: { type: 'pane', paneId: terminal },
+      second: { type: 'pane', paneId: files },
+    })
+    expect(moved.collapsedPaneIds).toEqual([terminal])
+    expect(moved.focusedPaneId).toBe(files)
+    expect(moved.panes[files]).toBeDefined()
+
+    // An all-collapsed split target is only valid while every window in it is collapsed.
+    const partiallyCollapsed = { ...state, collapsedPaneIds: [terminal] }
+    expect(
+      workbenchReducer(partiallyCollapsed, {
+        type: 'movePaneToBlankTail',
+        paneId: files,
+        targetPageId: home.id,
+        target: { kind: 'split', id: 'tail-row' },
+      }),
+    ).toBe(partiallyCollapsed)
+    expect(
+      workbenchReducer(state, {
+        type: 'movePaneToBlankTail',
+        paneId: terminal,
+        targetPageId: home.id,
+        target: { kind: 'pane', id: terminal },
+      }),
+    ).toBe(state)
+
+    // Moving a pane from inside an all-collapsed column into its own tail is a no-op.
+    const column: LayoutNode = {
+      type: 'split',
+      id: 'own-tail',
+      direction: 'column',
+      ratio: 0.5,
+      first: { type: 'pane', paneId: files },
+      second: { type: 'pane', paneId: terminal },
+    }
+    state = {
+      ...state,
+      pages: state.pages.map((page) => (page.id === home.id ? { ...page, layout: column } : page)),
+      collapsedPaneIds: [files, terminal],
+    }
+    expect(
+      workbenchReducer(state, {
+        type: 'movePaneToBlankTail',
+        paneId: files,
+        targetPageId: home.id,
+        target: { kind: 'split', id: 'own-tail' },
+      }),
+    ).toBe(state)
   })
 })
 

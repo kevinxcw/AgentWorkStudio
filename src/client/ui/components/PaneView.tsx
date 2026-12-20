@@ -33,6 +33,7 @@ import { BrowserPane } from '../panes/BrowserPane'
 import { SessionWindow } from './SessionWindow'
 import { NativePageWindow } from './NativePageWindow'
 import { PaneErrorBoundary } from './PaneErrorBoundary'
+import { BlankTail } from './BlankTail'
 
 const KIND_ICON: Record<AppKind, LucideIcon> = {
   files: FolderTree,
@@ -45,7 +46,15 @@ const KIND_ICON: Record<AppKind, LucideIcon> = {
   session: MessageSquareText,
   'dsh-page': PanelsTopLeft,
 }
-export function PaneView({ paneId, pageId }: { paneId: string; pageId: string }) {
+export function PaneView({
+  paneId,
+  pageId,
+  allowBlankTail = false,
+}: {
+  paneId: string
+  pageId: string
+  allowBlankTail?: boolean
+}) {
   const {
     state,
     home,
@@ -101,7 +110,11 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
   }
 
   return (
-    <section
+    <div
+      className={`pane-frame ${collapsed ? 'is-collapsed' : ''}`}
+      data-pane-frame={paneId}
+    >
+      <section
       className={`pane-slot ${expanded ? 'is-expanded' : ''} ${collapsed ? 'is-collapsed' : ''} ${
         focused ? 'is-focused' : ''
       } ${closing ? 'is-closing' : ''}`}
@@ -292,6 +305,14 @@ export function PaneView({ paneId, pageId }: { paneId: string; pageId: string })
           ]}
         />
       )}
-    </section>
+      </section>
+      {collapsed && allowBlankTail && (
+        <BlankTail
+          target={{ kind: 'pane', id: paneId }}
+          label={`在“${title}”下方的空白区域新建窗口`}
+          onOpen={() => openNewWindowDialog(paneId, { kind: 'pane', id: paneId })}
+        />
+      )}
+    </div>
   )
 }

@@ -1,4 +1,10 @@
-import type { LayoutNode, SnapZone, SplitDirection, SplitNode } from '../../../shared/types'
+import type {
+  BlankTailTarget,
+  LayoutNode,
+  SnapZone,
+  SplitDirection,
+  SplitNode,
+} from '../../../shared/types'
 
 export const MIN_RATIO = 0.08
 export const MAX_RATIO = 0.92
@@ -25,13 +31,13 @@ export function collectSplitIds(node: LayoutNode | null | undefined): string[] {
 }
 
 /**
- * The height a subtree still needs when every window below it is rolled up
- * to its title bar, or null when at least one window is still open.
+ * The height a subtree needs when every window below it is rolled up to its
+ * title bar, or null when at least one window is still open. Column stacks add
+ * their children and resizer; a row uses its tallest column.
  *
- * A column split stacks its children's title bars plus its own horizontal
- * resizer. A row split places its rolled-up children side by side, so its
- * height is the tallest one. This lets direct siblings reclaim all remaining
- * space while each rolled-up window stays at the top of its own position.
+ * Rendering uses this only to fix the track of a fully collapsed child inside
+ * a vertical stack. Flexible siblings and explicit tail rows absorb all other
+ * height, so a vertical column with any expanded window has no blank tail.
  */
 export function fullyCollapsedHeight(
   node: LayoutNode | null | undefined,
@@ -45,6 +51,100 @@ export function fullyCollapsedHeight(
   return node.direction === 'column'
     ? first + SPLIT_HANDLE_SIZE + second
     : Math.max(first, second)
+}
+
+export interface SplitGridTracks {
+  columns: string
+  rows: string
+}
+
+/**
+ * CSS Grid tracks for a split. A vertical stack removes collapsed children
+ * from the flexible pool; if exactly one child remains flexible it gets `1fr`
+ * (not its original sub-1 ratio) so it consumes every remaining pixel. Only
+ * when both children are fully collapsed is an explicit blank tail row added.
+ * Horizontal splits always keep both column shares and fill the height.
+ */
+export function splitGridTracks(
+  node: SplitNode,
+  collapsed: ReadonlySet<string>,
+): SplitGridTracks {
+  if (node.direction === 'row') {
+    return {
+      columns: `minmax(0, ${node.ratio}fr) ${SPLIT_HANDLE_SIZE}px minmax(0, ${1 - node.ratio}fr)`,
+      rows: 'minmax(0,1fr)',
+    }
+  }
+  const firstCollapsed = fullyCollapsedHeight(node.first, collapsed)
+  const secondCollapsed = fullyCollapsedHeight(node.second, collapsed)
+  const firstTrack =
+    firstCollapsed !== null
+      ? `${firstCollapsed}px`
+      : secondCollapsed !== null
+        ? 'minmax(0,1fr)'
+        : `minmax(0, ${node.ratio}fr)`
+  const secondTrack =
+    secondCollapsed !== null
+      ? `${secondCollapsed}px`
+      : firstCollapsed !== null
+        ? 'minmax(0,1fr)'
+        : `minmax(0, ${1 - node.ratio}fr)`
+  return {
+    columns: 'minmax(0,1fr)',
+    rows: `${firstTrack} ${SPLIT_HANDLE_SIZE}px ${secondTrack}${
+      firstCollapsed !== null && secondCollapsed !== null ? ' minmax(0,1fr)' : ''
+    }`,
+  }
+}
+
+/**
+ * Place a newly created / moved window into the unused height below a
+ * collapsed title bar stack. A target may be a collapsed leaf (a standalone
+ * column) or a whole split whose leaves are all collapsed. The old column
+ * stays above as a fixed title-bar stack and the new expanded pane fills the
+ * remaining height because it is the only flexible child.
+ */
+export function insertPaneInBlankTail(
+  node: LayoutNode,
+  target: BlankTailTarget,
+  incomingPaneId: string,
+  newSplitId: string,
+  collapsed: ReadonlySet<string>,
+): LayoutNode | null {
+  if (target.kind === 'pane') {
+    if (node.type === 'pane') {
+      if (node.paneId !== target.id || !collapsed.has(node.paneId)) return null
+      return {
+        type: 'split',
+        id: newSplitId,
+        direction: 'column',
+        ratio: 0.5,
+        first: { ...node },
+        second: { type: 'pane', paneId: incomingPaneId },
+      }
+    }
+    const first = insertPaneInBlankTail(node.first, target, incomingPaneId, newSplitId, collapsed)
+    if (first) return { ...node, first }
+    const second = insertPaneInBlankTail(node.second, target, incomingPaneId, newSplitId, collapsed)
+    return second ? { ...node, second } : null
+  }
+
+  if (node.type !== 'split') return null
+  if (node.id === target.id) {
+    if (fullyCollapsedHeight(node, collapsed) === null) return null
+    return {
+      type: 'split',
+      id: newSplitId,
+      direction: 'column',
+      ratio: 0.5,
+      first: node,
+      second: { type: 'pane', paneId: incomingPaneId },
+    }
+  }
+  const first = insertPaneInBlankTail(node.first, target, incomingPaneId, newSplitId, collapsed)
+  if (first) return { ...node, first }
+  const second = insertPaneInBlankTail(node.second, target, incomingPaneId, newSplitId, collapsed)
+  return second ? { ...node, second } : null
 }
 
 export function containsPane(node: LayoutNode, paneId: string): boolean {

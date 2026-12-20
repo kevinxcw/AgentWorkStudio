@@ -8,9 +8,16 @@ import {
 } from 'react'
 import { PanelsTopLeft } from 'lucide-react'
 import type { LayoutNode } from '../../../shared/types'
-import { clampRatio, collectPaneIds, fullyCollapsedHeight } from '../state/layout'
+import {
+  clampRatio,
+  collectPaneIds,
+  firstPaneId,
+  fullyCollapsedHeight,
+  splitGridTracks,
+} from '../state/layout'
 import { useWorkbench } from './WorkbenchContext'
 import { PaneView } from './PaneView'
+import { BlankTail } from './BlankTail'
 
 const COLLAPSE_ANIMATION_MS = 230
 
@@ -132,7 +139,6 @@ export function PageSurface({ pageId, active }: { pageId: string; active: boolea
   }, [active, pageId, state.expandedPaneId, page?.layout, takeLayoutOrigin])
 
   if (!page) return null
-  const rootCollapsedHeight = fullyCollapsedHeight(page.layout, collapsed)
   return (
     <section
       ref={surfaceRef}
@@ -144,15 +150,8 @@ export function PageSurface({ pageId, active }: { pageId: string; active: boolea
       inert={!active}
     >
       {page.layout ? (
-        <div
-          className={`page-layout-root ${rootCollapsedHeight !== null ? 'is-fully-collapsed' : ''}`}
-          style={
-            rootCollapsedHeight !== null
-              ? { height: rootCollapsedHeight, alignSelf: 'flex-start' }
-              : undefined
-          }
-        >
-          <LayoutNodeView node={page.layout} pageId={page.id} collapsed={collapsed} />
+        <div className="page-layout-root">
+          <LayoutNodeView node={page.layout} pageId={page.id} collapsed={collapsed} allowLeafTail />
         </div>
       ) : (
         <EmptyWorkspace />
@@ -185,42 +184,47 @@ function LayoutNodeView({
   node,
   pageId,
   collapsed,
+  allowLeafTail,
 }: {
   node: LayoutNode
   pageId: string
   collapsed: ReadonlySet<string>
+  allowLeafTail: boolean
 }) {
-  if (node.type === 'pane') return <PaneView paneId={node.paneId} pageId={pageId} />
-  return <SplitView node={node} pageId={pageId} collapsed={collapsed} />
+  if (node.type === 'pane') {
+    return <PaneView paneId={node.paneId} pageId={pageId} allowBlankTail={allowLeafTail} />
+  }
+  return (
+    <SplitView
+      node={node}
+      pageId={pageId}
+      collapsed={collapsed}
+      allowLeafTail={allowLeafTail}
+    />
+  )
 }
 
 function SplitView({
   node,
   pageId,
   collapsed,
+  allowLeafTail,
 }: {
   node: Extract<LayoutNode, { type: 'split' }>
   pageId: string
   collapsed: ReadonlySet<string>
+  allowLeafTail: boolean
 }) {
-  const { dispatch } = useWorkbench()
+  const { dispatch, openNewWindowDialog } = useWorkbench()
   const containerRef = useRef<HTMLDivElement>(null)
   const row = node.direction === 'row'
   const firstCollapsedHeight = fullyCollapsedHeight(node.first, collapsed)
   const secondCollapsedHeight = fullyCollapsedHeight(node.second, collapsed)
-
-  const childStyle = (
-    ratio: number,
-    fullyCollapsedHeight: number | null,
-  ): CSSProperties => {
-    if (row) {
-      return fullyCollapsedHeight !== null
-        ? { flexGrow: ratio, height: fullyCollapsedHeight, alignSelf: 'flex-start' }
-        : { flexGrow: ratio, height: '100%' }
-    }
-    return fullyCollapsedHeight !== null
-      ? { flexGrow: 0, flexShrink: 0, flexBasis: fullyCollapsedHeight }
-      : { flexGrow: ratio }
+  const bothCollapsed = firstCollapsedHeight !== null && secondCollapsedHeight !== null
+  const tracks = splitGridTracks(node, collapsed)
+  const gridStyle: CSSProperties = {
+    gridTemplateColumns: tracks.columns,
+    gridTemplateRows: tracks.rows,
   }
 
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -278,10 +282,16 @@ function SplitView({
       ref={containerRef}
       className="split-node"
       data-split-id={node.id}
-      style={{ flexDirection: row ? 'row' : 'column' }}
+      data-split-direction={row ? 'row' : 'column'}
+      style={gridStyle}
     >
-      <div className="split-child" style={childStyle(node.ratio, firstCollapsedHeight)}>
-        <LayoutNodeView node={node.first} pageId={pageId} collapsed={collapsed} />
+      <div className="split-child">
+        <LayoutNodeView
+          node={node.first}
+          pageId={pageId}
+          collapsed={collapsed}
+          allowLeafTail={row}
+        />
       </div>
       <div
         className={`split-handle ${row ? 'is-vertical' : 'is-horizontal'}`}
@@ -298,9 +308,21 @@ function SplitView({
       >
         <span className="split-handle-grip" aria-hidden="true" />
       </div>
-      <div className="split-child" style={childStyle(1 - node.ratio, secondCollapsedHeight)}>
-        <LayoutNodeView node={node.second} pageId={pageId} collapsed={collapsed} />
+      <div className="split-child">
+        <LayoutNodeView
+          node={node.second}
+          pageId={pageId}
+          collapsed={collapsed}
+          allowLeafTail={row}
+        />
       </div>
+      {!row && bothCollapsed && allowLeafTail && (
+        <BlankTail
+          target={{ kind: 'split', id: node.id }}
+          label="在已收起窗口下方的空白区域新建窗口"
+          onOpen={() => openNewWindowDialog(firstPaneId(node), { kind: 'split', id: node.id })}
+        />
+      )}
     </div>
   )
 }

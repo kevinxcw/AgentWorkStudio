@@ -1,6 +1,7 @@
 import {
   SCHEMA_VERSION,
   type AppInstance,
+  type BlankTailTarget,
   type DocumentState,
   type LayoutNode,
   type LocalAppKind,
@@ -29,9 +30,12 @@ import {
   chooseInsertionSlot,
   collectPaneRects,
   collectPaneIds,
+  containsPane,
   dockPaneNode,
   firstPaneId,
+  insertPaneInBlankTail,
   removePaneNode,
+  splitById,
   splitPaneNode,
   updateSplitRatioInTree,
 } from './layout'
@@ -208,6 +212,12 @@ export type WorkbenchAction =
       targetPageId: string
       targetPaneId: string | null
       zone: SnapZone
+    }
+  | {
+      type: 'movePaneToBlankTail'
+      paneId: string
+      targetPageId: string
+      target: BlankTailTarget
     }
   | { type: 'movePaneToNewWorkspace'; paneId: string; name?: string }
   | { type: 'renamePage'; pageId: string; name: string }
@@ -387,6 +397,16 @@ function createAppInPage(
     layout = leaf(paneId)
   } else if (!placement) {
     layout = layoutAcceptingNewPane(page.layout, paneId)
+  } else if (placement.blankTail) {
+    const inserted = insertPaneInBlankTail(
+      page.layout,
+      placement.blankTail,
+      paneId,
+      newId('split'),
+      new Set(state.collapsedPaneIds),
+    )
+    if (!inserted) return state
+    layout = inserted
   } else {
     if (placement.zone === 'fill' || !placement.targetPaneId) return state
     layout = dockPaneNode(
@@ -603,6 +623,49 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         activePageId: targetPage.id,
         focusedPaneId: action.paneId,
         expandedPaneId: null,
+      }
+    }
+
+    case 'movePaneToBlankTail': {
+      const sourcePage = pageContainingPane(state, action.paneId)
+      const targetPage = state.pages.find((candidate) => candidate.id === action.targetPageId)
+      if (!sourcePage || !targetPage || !sourcePage.layout || !targetPage.layout) return state
+      if (action.target.kind === 'pane') {
+        if (action.target.id === action.paneId) return state
+      } else {
+        const scopeLayout = sourcePage.id === targetPage.id ? sourcePage.layout : targetPage.layout
+        const targetNode = splitById(scopeLayout, action.target.id)
+        if (targetNode && containsPane(targetNode, action.paneId)) return state
+      }
+      const sourceLayout = removePaneNode(sourcePage.layout, action.paneId)
+      const workingTargetLayout =
+        sourcePage.id === targetPage.id ? sourceLayout : targetPage.layout
+      if (!workingTargetLayout) return state
+      const inserted = insertPaneInBlankTail(
+        workingTargetLayout,
+        action.target,
+        action.paneId,
+        newId('split'),
+        new Set(state.collapsedPaneIds),
+      )
+      if (!inserted) return state
+      const pages =
+        sourcePage.id === targetPage.id
+          ? state.pages.map((page) =>
+              page.id === targetPage.id ? { ...page, layout: inserted } : page,
+            )
+          : state.pages.map((page) => {
+              if (page.id === sourcePage.id) return { ...page, layout: sourceLayout }
+              if (page.id === targetPage.id) return { ...page, layout: inserted }
+              return page
+            })
+      return {
+        ...state,
+        pages,
+        activePageId: targetPage.id,
+        focusedPaneId: action.paneId,
+        expandedPaneId: null,
+        collapsedPaneIds: state.collapsedPaneIds.filter((paneId) => paneId !== action.paneId),
       }
     }
 

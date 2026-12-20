@@ -1,6 +1,27 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-20。版本 `0.13.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-20。版本 `0.14.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.14.0 结论
+
+`0.14.0` 修正原位收起的纵向空间分配，新增真正可用的空白尾区，并固定新建窗口弹窗外框。持久化 schema 仍为 **9**；临时收起、空白尾区与弹窗尺寸不落盘。
+
+- **不再留多余高度**：0.13.0 的嵌套 flex 布局在仅剩一个展开子项时保留旧 `flex-grow`，实际还会留下空档。0.14.0 把分割容器改为显式 CSS Grid；纵向网格把已完全收起的子树固定为标题栏像素高度，其余展开子项共享所有剩余高度。只剩一个展开子项时归一为 `minmax(0,1fr)`（旧 `0.5fr` 在单轨时只拿一半），两子项均展开时仍各用原 ratio；横向分割始终保留原列宽并拉伸到满高。视觉结果：收起底部窗口后上方窗口占满其上方全部高度，标题栏贴至列底；收起顶部/中间/全列同理。
+- **可用空白尾区**：仅当一个纵向区域没有任何展开窗口时，空白才保留为尾区。DOM 中只有真正可见的尾区才显示「新建窗口到此处」按钮（`ResizeObserver` 判断高度 ≥48px；零高度固定轨内不产生键盘焦点）。独立收起叶子的尾区位于该窗口标题栏下方；整列全部收起时，列级尾区位于所有固定标题栏之后。空白尾区是拖动投放目标（`data-blank-tail-kind/id`），拖动到此处显示整块预览与「填入下方空白区域」。
+- **在尾区新建/移动**：点击空白尾区或提示按钮打开既有新建窗口弹窗，带 `blankTail` 位置，不显示四向分割；提交时 reducer 把新窗口包在旧标题栏子树下方，旧子树固定标题栏高度、新窗口占满剩余高度。顶部全局新建若当前焦点是有可见尾区的已收起窗口，也会自动以该尾区为目标。拖动已有窗口至尾区派发 `movePaneToBlankTail`：从源位置移除（跨页可移动），包到目标标题栏栈下方并展开；若拖动的是一个已收起窗口，会从 `collapsedPaneIds` 移除使其在落点展开。目标未完全收起、目标是拖动源自身/包含拖动源的子树时拒绝，源结构与其它列不变。普通四向拖动/贴靠不变。
+- **固定新建弹窗**：`.new-window-dialog` 固定为宽 `min(790px, 100%)`、高 `min(680px, calc(100vh - 48px))`；≤760px 使用 `min(680px, calc(100vh - 20px))`。`.aws-dialog` 仍为通用样式，只影响 NewWindowDialog。Body 为 `grid` + `min-height:0`；左侧栏与右侧设置滚动区独立 `overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-gutter:stable`。短内容自然留白，长内容只滚动内部，标题栏/底栏/「新建位置」保持不动，弹窗不因切换类别或出现错误改变尺寸。
+- **实现文件**：`layout.ts` 的 `splitGridTracks` 与 `insertPaneInBlankTail`；`PageSurface.tsx` 的递归 `allowLeafTail`/列级 `BlankTail` 与网格模板；`PaneView.tsx` 的 `pane-frame` 及叶级 `BlankTail`；新增 `BlankTail.tsx`；`WorkbenchPanel.tsx` 的尾区命中、自动定位与新弹窗状态；`workbench.ts` 的 `createWindow` 尾区 placement 与 `movePaneToBlankTail`；`NewWindowDialog.tsx` 的 `blankTail` 位置文案；`styles.css` 网格、尾区和固定弹窗规则。schema/validateState 未改。
+
+## 0.14.0 自动与真实 DSH 验证
+
+- **自动验证**：新增/扩展测试共 **181 项、18 个文件，全部通过**。`layout.test.ts` 锁定单轨归一为 `1fr`、空尾行、横列不变、`insertPaneInBlankTail` 对叶子/整列插入及拒绝未收起目标；`workbench.test.ts` 覆盖在叶尾/列尾创建窗口、把已收起窗口移入其它尾区并展开、拒绝非整列收起/自身/包含源；`viewContracts.test.ts` 锁定尾区数据属性、指针命中、弹窗固定尺寸、滚动与留白 CSS。`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；`npm audit --omit=dev` 0 vulnerabilities；`npm pack --dry-run` 32 files（约 1.9 MB packed / 6.0 MB unpacked）。
+- **真实 DSH Desktop（macOS 0.3.0-rc.4）**：
+  - 收起「整体设计」后，同列上方 Session 自动占满至列底（实际测量容器 1332px：展开窗 1287px + 分隔 9px + 收起标题 36px，总和 1332px），不再留空；收起独立右列 README 后，标题栏高 36px，下面剩余 1287px 显示为尾区。
+  - 在 README 尾区点击真实「新建窗口到此处」，弹窗副标题与位置提示均为填入下方空白区；选择「编辑器 → 空白文档」创建后，README 标题栏保留顶部 36px、空白编辑器实际占满其下 1287px。关闭该临时编辑器后尾区与创建按钮重新出现，README 仍保持收起。
+  - 收起左列两个堆叠 Session 后，两条标题栏按原顺序保留在顶部、各 36px，列级尾区出现；从该尾区创建临时空白编辑器后，新窗口位于两条标题栏下方并占满剩余 1242px。关闭临时窗口后两个标题栏和尾区恢复；随后恢复两个原窗口。测试没有留下新建窗口或文档。
+  - 打开新建窗口弹窗，AX 外框边界在所有六类（文件目录/编辑器/终端/Session/浏览器/DSH 页面）切换前后均为 790×680；短内容页下方留白、底栏和位置区不动；Session 长列表在独立滚动区中。
+  - 验证中构建后的 DSH 运行时热加载了新客户端；调试期间临时诊断输出已移除并重新构建，最终页面无调试文本。验证末用户切换到其它工作区/会话，未覆盖用户操作。
+- **未在真实 UI 逐项重复**：物理指针拖拽到空白尾区的完整手势未人工完成，投放命中、预览与 reducer 迁移由代码契约和单测覆盖；跨工作区尾区移动、多层嵌套混合收起仅单测覆盖；Windows/Linux/DSH Web、完整退出重开 DSH 未人工复验。动画改为网格轨道/标题槽过渡，未做逐帧量化。
 
 ## 0.13.0 结论
 

@@ -1,11 +1,12 @@
-# Handoff — DSH 平铺式工作台 0.13.0
+# Handoff — DSH 平铺式工作台 0.14.0
 
-更新：2026-12-20。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。当前实现以 **0.13.0** 的原位收起与 Session 选择器、**0.12.0** 的浏览器数据/填充、0.11.1 的原生 WebView 恢复和 STATUS 为准；0.9.0 及更早的细节保留为历史段落。
+更新：2026-12-20。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。当前实现以 **0.14.0** 的自适应网格/空白尾区/固定弹窗、**0.13.0** 的原位收起与 Session 选择器、**0.12.0** 的浏览器数据/填充、0.11.1 的原生 WebView 恢复和 STATUS 为准；0.9.0 及更早的细节保留为历史段落。
 
 ## 当前状态
 
-- 包 `@local/agent-work-studio`，版本 **0.13.0**，纯 DSH Host + Client 插件；已用最终构建并链接进当前 Desktop profile。自动测试 **18 文件 174/174**。
-- 0.13.0 新增原位收起（`collapsedPaneIds` 仅运行时，schema 仍 9；不卸载内容、标题栏保留、同列兄弟吸收高度）与按 DSH 工作区分组的 Session 选择器（隐藏 subagent/side/已归档/空白，工作区可展开折叠）。真实 DSH 已验证收起/恢复与选择器组计数和折叠；详情见 STATUS 的 0.13.0。
+- 包 `@local/agent-work-studio`，版本 **0.14.0**，纯 DSH Host + Client 插件；已用最终构建并链接进当前 Desktop profile。自动测试 **18 文件 181/181**。
+- 0.14.0 把分割布局改成显式 Grid，修复单子项收起时 `flex-grow` 导致只填一半的留白；只有一列没有任何展开窗口时才产生真正空白尾区，可单击创建或拖动窗口填入。新建窗口弹窗外框固定 790×680（受视口夹取），内部滚动/留白。schema 仍 9。
+- 0.13.0 新增原位收起（`collapsedPaneIds` 仅运行时，schema 仍 9；不卸载内容、标题栏保留）与按 DSH 工作区分组的 Session 选择器（隐藏 subagent/side/已归档/空白，工作区可展开折叠）。真实 DSH 已验证收起/恢复与选择器组计数和折叠；详情见 STATUS 的 0.13.0。
 - **浏览器路线不再回退到 0.11.0 远程画面**：`RemoteBrowserManager`、canvas `BrowserSurface`、远程帧流/CDP/输入桥和远程 `browser/*` 路由均已删除。0.11.1 恢复了 DSH guest lease/原生 WebView；0.12.0 只在该原生 WebView 上增加历史、密码库和显式填入。0.12.0 新建的 `BrowserDataDialog.tsx` 是历史/密码 UI，不是已删除的 0.11.0 canvas 组件。
 - 用户当前 state 保持 **schema 9**；本轮不替换/重写用户工作区、窗口或文档。`browser/history.json` 与 0.11.0 同格式，会复用其已有历史；`browser/profile` 是 0.11.0 遗留的独立 Edge profile，**当前不读取/不写**，不应当作 Cookie 或登录状态来使用。`browser/credentials.gcm.json` 为 0.12.0 自有密码库格式（空库也可能有该加密文件）。
 - 0.12.0 真实 DSH 验证：在空白「工作区 4」打开本地登录 fixture，历史新增/搜索/删除、密码新增/显示隐藏/填入/删除均走真实 UI；页面脚本确认输入事件后为 5/17 字符且未提交。测试后已清掉 fixture 记录并恢复用户工作区。详见 STATUS 的 0.12.0 验证；不要保留测试账号。
@@ -13,7 +14,17 @@
 - **Edge 边界**：没有读取/解密 Edge 账号、Cookie 或密码，也没有读取 Edge 的 Keychain 条目。`0.12.0` 的密码库主密钥是单独的工作台 Keychain 条目；别把 Edge profile/Login Data/Edge Keychain 接入插件。CUA 对 Edge 的窗口访问审批超时，未实机点击「在 Edge 打开」或启动 `open -a Microsoft Edge`；只覆盖 Host 校验、无 shell 命令构造/spawn 失败的单测。
 - 本机已安装 `/Applications/LibreOffice.app`（26.8.3.1，Homebrew cask）。DOCX/PPTX 只读预览依赖它；不是 npm 依赖。macOS Fontconfig 配置必须保留，否则 DOCX/PPTX 中文为空白。
 
+## 0.14.0 自适应网格、空白尾区与固定弹窗
+
+1. **不要再把分割节点改回 flex 分配。** `SplitView` 用 `splitGridTracks(node,collapsed)` 生成 CSS Grid。纵向列若一子项展开、一子项完全收起：收起轨固定 `${fullyCollapsedHeight}px`，唯一展开轨必须是 `minmax(0,1fr)`，不能保留 `minmax(0,0.5fr)`——CSS `fr` 因子总和小于 1 时不会分完剩余空间，这正是 0.13 留半屏空白的根因。两者都展开时保留 `ratio fr`/`(1-ratio)fr`；两者都收起时追加 `minmax(0,1fr)` 尾轨。横向行永远两列按比例加 9px handle、行轨 `minmax(0,1fr)`。不要再用百分比 height 链；`.split-node` 的 `flex:1 1 0;align-self:stretch;height:auto`、`.split-child` 填 Grid area、`.pane-frame` 填满 wrapper。
+2. **`pane-frame`、叶子尾区与列尾区。** `PaneView` 结构为 `div.pane-frame > section.pane-slot + optional BlankTail`。`.pane-frame.is-collapsed > .pane-slot` 固定 36px 高，尾区 flex:1。`PageSurface` 的 `LayoutNodeView`/`SplitView` 传 `allowLeafTail`：根与横向行给子项 true，纵向列给直接子项 false；列本身两个子项都完全收起且 allowed 时渲染列级 `BlankTail` 在第二子项后。叶尾区只在独立列（根叶/row child）可见，固定 36px 列轨中的叶子尾区不渲染，避免零高度仍可聚焦。`BlankTail.tsx` 用 ResizeObserver，在高度≥48 才显示可聚焦按钮；整个容器仍带 `data-blank-tail-kind/id` 供拖放命中。
+3. **创建与移动。** `probeDropTarget` 对高度>4px 的 `[data-blank-tail-id]` 返回 `blankTail` 和整块预览；pointerup 派发 `movePaneToBlankTail`。Reducer 先 validate target（叶子收起或 split 全收起，且不由包含被拖 pane 的子树作为 split target），移除源，再用 `insertPaneInBlankTail`：目标叶→把该叶包入新 column split(first=旧叶,second=新 pane)；目标 split→包整个旧 split；后项唯一展开自动占满。新窗口 `placement.blankTail` 走同一 helper。移动结果清掉被拖 pane 的 collapsed 标记并 focus；新窗不加入 collapsed。`openNewWindowDialog` 在 focus 为收起窗口时用 `visibleBlankTailForPane` 找 DOM 中真正有高度的尾区并自动进入尾区模式；`NewWindowDialog` 对 `blankTail` 隐藏四向按钮、显示「填入标题栏下方空白」。
+4. **固定弹窗。** 仅 `.new-window-dialog` 定高 `min(680px, calc(100vh-48px))`、宽790 clamp；≤760px 定高 min(680,100vh-20)。`.new-window-dialog-body` 为 `grid; flex:1; min-height:0; overflow:hidden`；左右滚动区域各自 `overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable`，`.new-window-settings` overflow hidden；短内容保持空白。不要对整个 `.aws-dialog` 定高影响浏览器数据/文件选择器，也不要在分类切换时读内容高度改弹窗。
+5. **验证和边界。** 18 文件181/181、typecheck/strict/build/audit(0)/pack/diff 检查通过。真实 DSH 中验证：收起底部窗口 top frame1287+9+36=1332满高；README独立列收起出叶尾区并新建blank editor填满剩余1287；左列两窗口全收起出列尾区并新建editor位于两条36px标题栏下方占剩余1242；关闭临时editor后布局、标题栏、尾区都恢复；弹窗六类切换AX bounds恒790×680，Session/表单内部滚动、短内容留白；临时debug输出已从最终构建移除。物理指针拖入尾区的端到端手势未人工做，由 `probeDropTarget`/reducer 单测与契约覆盖；跨页尾区移动与嵌套混合收起由单测覆盖。用户期间切换了活动工作区，未回改用户活动；测试只创建并关闭了空白编辑器、没有留下窗口/文档，也没有改持久 schema。
+
 ## 0.13.0 原位收起与 Session 分组
+
+> 0.14.0 起，本节第2条的根固定高度/直接用 flex 收起方案已被上面的 Grid + 尾区替代；`collapsedPaneIds`、按钮、Session 分组与清理规则仍有效。
 
 1. **收起语义是纵向卷起，不是底部 dock，也不是全屏。** `PaneView` 新增「收起窗口/展开窗口」按钮与右键项；点击已收起标题栏、按钮或从侧边栏重新选择已打开对象都会展开。普通展开窗口点击标题栏仍是全屏切换；原全屏标签改为「全屏显示窗口/退出全屏」。不要把收起实现为 `closePane`、条件卸载或仅 `display:none` 整个 pane；`.pane-slot` 必须留在原 DOM/原布局叶子，`.pane-body` 保留挂载并加 `inert`/`aria-hidden`，只用高度裁切和禁用交互。
 2. **布局与动画。** `collapsedPaneIds` 是 `WorkbenchState` 运行时字段，排除持久化；`toggleCollapsed` 维护它并清理同窗格 expanded、设置 focused；close/deletePage/重新聚焦已有对象清理恢复。`layout.ts` 的 `fullyCollapsedHeight` 返回整棵子树完全收起时的高度（36px/叶，column 相加+9px handle，row 取 max，否则 null）。`PageSurface` 用 `.page-layout-root` 包住根布局并在完全收起时固定 height；`SplitView` 的 column 收起 child 设固定 flex-basis、row 收起 child 保留原 flex-grow 并设固定 height+align-self start。只有 `is-collapse-animating` 暂态启用 CSS 过渡（230ms class/200ms layout/150ms opacity），FLIP 跳过该暂态；`prefers-reduced-motion` 完全关闭。不要改持久化 ratio/layout 来实现收起。

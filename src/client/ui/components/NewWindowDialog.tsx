@@ -19,7 +19,12 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react'
-import type { InsertionZone, NewWindowSpec, WindowPlacement } from '../../../shared/types'
+import type {
+  BlankTailTarget,
+  InsertionZone,
+  NewWindowSpec,
+  WindowPlacement,
+} from '../../../shared/types'
 import { localFileKind } from '../../../shared/fileKinds'
 import { formatHomePath, parentDirectory, resolveUserPath } from '../../../shared/paths'
 import { browserAddressMessage, parseBrowserAddress } from '../../../shared/browserAddress'
@@ -98,6 +103,7 @@ function PathRow({
 export interface NewWindowDialogProps {
   pageId: string
   anchorPaneId: string | null
+  blankTail?: BlankTailTarget | null
   /** Directory context captured from the focus window at open time; home when no focus. */
   defaultDirectory: string
   onClose: () => void
@@ -111,12 +117,14 @@ export interface NewWindowDialogProps {
 export function NewWindowDialog({
   pageId,
   anchorPaneId,
+  blankTail = null,
   defaultDirectory,
   onClose,
 }: NewWindowDialogProps) {
   const { state, home, dispatch, controller, sessions, workspaces } = useWorkbench()
   const page = state.pages.find((candidate) => candidate.id === pageId)
   const emptyWorkspace = page?.layout === null
+  const fillingTail = !emptyWorkspace && blankTail !== null
   const target = anchorPaneId ? state.panes[anchorPaneId] : undefined
   const targetTitle = anchorPaneId ? automaticPaneTitle(state, anchorPaneId, sessions) : ''
   const pages = useMemo(() => controller.listNativePages(), [controller])
@@ -220,6 +228,8 @@ export function NewWindowDialog({
     let placement: WindowPlacement
     if (emptyWorkspace) {
       placement = { targetPaneId: null, zone: 'fill' }
+    } else if (blankTail) {
+      placement = { targetPaneId: null, zone: 'fill', blankTail }
     } else {
       if (!anchorPaneId || !target) {
         setError('没有可用的定位窗口。请先点击一个窗口，再打开新建窗口。')
@@ -335,9 +345,11 @@ export function NewWindowDialog({
               <p>
                 {emptyWorkspace
                   ? '当前工作区为空，新窗口会占满整个工作区。'
-                  : target
-                    ? `新窗口将占据“${targetTitle}”的${DIRECTIONS.find((item) => item.id === direction)?.label ?? ''}半边`
-                    : '请选择新窗口的设置。'}
+                  : fillingTail
+                    ? '新窗口将填入标题栏下方的空白区域。'
+                    : target
+                      ? `新窗口将占据“${targetTitle}”的${DIRECTIONS.find((item) => item.id === direction)?.label ?? ''}半边`
+                      : '请选择新窗口的设置。'}
               </p>
             </div>
             <button
@@ -687,6 +699,10 @@ export function NewWindowDialog({
                 <h3>新建位置</h3>
                 {emptyWorkspace ? (
                   <p className="aws-form-hint">占满当前空白工作区。</p>
+                ) : fillingTail ? (
+                  <p className="aws-form-hint">
+                    填入已收起窗口下方的空白区域，占满该列剩余高度。
+                  </p>
                 ) : (
                   <>
                     <p className="aws-form-hint">
@@ -719,7 +735,9 @@ export function NewWindowDialog({
                 <p className="aws-form-hint placement-note">
                   {emptyWorkspace
                     ? '创建后占满整个工作区并获得 focus。'
-                    : '新窗口占所选半边，原窗口缩到另一半；新建后新窗口获得 focus。'}
+                    : fillingTail
+                      ? '新窗口填入标题栏下方的空白区域并获得 focus。'
+                      : '新窗口占所选半边，原窗口缩到另一半；新建后新窗口获得 focus。'}
                 </p>
               </section>
 

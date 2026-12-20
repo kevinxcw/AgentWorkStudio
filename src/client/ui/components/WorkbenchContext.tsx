@@ -1,6 +1,6 @@
 import { createContext, useContext, type Dispatch, type PointerEvent as ReactPointerEvent } from 'react'
 import type { WorkbenchAction } from '../state/workbench'
-import type { WorkbenchState } from '../../../shared/types'
+import type { BlankTailTarget, WorkbenchState } from '../../../shared/types'
 import type { WorkbenchController } from '../../workbenchController'
 
 export interface WorkbenchContextValue {
@@ -23,8 +23,11 @@ export interface WorkbenchContextValue {
   beginWindowDrag: (paneId: string, event: ReactPointerEvent<HTMLElement>) => void
   /** Confirm dirty documents/terminals, animate, then close a window. */
   requestClosePane: (paneId: string) => void
-  /** Open the unified new-window dialog, optionally anchored to a right-clicked window. */
-  openNewWindowDialog: (anchorPaneId?: string | null) => void
+  /** Open the unified new-window dialog, optionally anchored to a pane or blank tail. */
+  openNewWindowDialog: (
+    anchorPaneId?: string | null,
+    blankTail?: BlankTailTarget | null,
+  ) => void
   /** Enter/leave inline window-title editing. */
   beginRenameWindow: (paneId: string) => void
   finishRenameWindow: (paneId: string, title: string | null) => void

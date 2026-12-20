@@ -20,7 +20,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import type { SnapZone, WorkPage } from '../../shared/types'
+import type { BlankTailTarget, SnapZone, WorkPage } from '../../shared/types'
 import { SESSION_SLOT } from '../constants'
 import type { WorkbenchController } from '../workbenchController'
 import { workbenchApi } from '../api'
@@ -49,6 +49,7 @@ interface DropTarget {
   /** Null only for a whole-workspace drop into an empty workspace. */
   paneId: string | null
   zone: SnapZone
+  blankTail?: BlankTailTarget
   preview: ViewportRect
 }
 
@@ -108,6 +109,30 @@ function probeDropTarget(
   if (!pageElement || !page) return noDrop()
   if (page.id !== state.activePageId) return noDrop()
 
+  const tailElement = element.closest<HTMLElement>('[data-blank-tail-id]')
+  if (tailElement && pageElement.contains(tailElement)) {
+    const kind = tailElement.dataset.blankTailKind
+    const id = tailElement.dataset.blankTailId
+    const rect = tailElement.getBoundingClientRect()
+    if ((kind === 'pane' || kind === 'split') && id && rect.height > 4) {
+      return {
+        drop: {
+          pageId: page.id,
+          paneId: null,
+          zone: 'fill',
+          blankTail: { kind, id },
+          preview: {
+            left: rect.left,
+            top: rect.top,
+            width: Math.max(0, rect.width),
+            height: Math.max(0, rect.height),
+          },
+        },
+        pendingPageId: null,
+      }
+    }
+  }
+
   const paneElement = element.closest<HTMLElement>('[data-snap-pane-id]')
   if (paneElement && pageElement.contains(paneElement)) {
     const targetPaneId = paneElement.dataset.snapPaneId
@@ -146,6 +171,27 @@ function probeDropTarget(
   return noDrop()
 }
 
+/** The visible roomy blank tail under a collapsed pane, when it has one. */
+function visibleBlankTailForPane(root: HTMLElement, paneId: string): BlankTailTarget | null {
+  const paneElement = [...root.querySelectorAll<HTMLElement>('.page-surface.is-active .pane-slot[data-pane-id]')]
+    .find((candidate) => candidate.dataset.paneId === paneId)
+  if (!paneElement || paneElement.dataset.collapsed !== 'true') return null
+  const paneRect = paneElement.getBoundingClientRect()
+  for (const element of root.querySelectorAll<HTMLElement>(
+    '.page-surface.is-active [data-blank-tail-id]',
+  )) {
+    const kind = element.dataset.blankTailKind
+    const id = element.dataset.blankTailId
+    if ((kind !== 'pane' && kind !== 'split') || !id) continue
+    const rect = element.getBoundingClientRect()
+    if (rect.height < 48) continue
+    if (rect.top < paneRect.bottom - 1) continue
+    if (rect.left > paneRect.left + 1 || rect.right < paneRect.right - 1) continue
+    return { kind, id }
+  }
+  return null
+}
+
 function terminalPaneIdsInPage(state: WorkbenchContextValue['state'], pageId: string): string[] {
   const page = state.pages.find((candidate) => candidate.id === pageId)
   if (!page) return []
@@ -176,6 +222,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     pageId: string
     anchorPaneId: string | null
     defaultDirectory: string
+    blankTail: BlankTailTarget | null
   } | null>(null)
   const [pageMenu, setPageMenu] = useState<{ pageId: string; x: number; y: number } | null>(null)
   const [renamingPageId, setRenamingPageId] = useState<string | null>(null)
@@ -319,13 +366,22 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
         cleanup()
         if (wasStarted && target) {
           layoutOriginsRef.current.set(paneId, target.preview)
-          controller.dispatch({
-            type: 'movePane',
-            paneId,
-            targetPageId: target.pageId,
-            targetPaneId: target.paneId,
-            zone: target.zone,
-          })
+          if (target.blankTail) {
+            controller.dispatch({
+              type: 'movePaneToBlankTail',
+              paneId,
+              targetPageId: target.pageId,
+              target: target.blankTail,
+            })
+          } else {
+            controller.dispatch({
+              type: 'movePane',
+              paneId,
+              targetPageId: target.pageId,
+              targetPaneId: target.paneId,
+              zone: target.zone,
+            })
+          }
           window.setTimeout(() => layoutOriginsRef.current.delete(paneId), 400)
         } else if (!wasStarted) {
           const live = controller.getSnapshot().state
@@ -363,7 +419,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   )
 
   const openNewWindowDialog = useCallback(
-    (explicitAnchor?: string | null) => {
+    (explicitAnchor?: string | null, explicitBlankTail?: BlankTailTarget | null) => {
       const live = controller.getSnapshot().state
       if (!live) return
       const active = live.pages.find((page) => page.id === live.activePageId) ?? live.pages[0]
@@ -382,12 +438,16 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       // is used as the visible placement target. A right-clicked window and a
       // real focused window supply their own directory context.
       const contextPaneId = validExplicit ?? validFocus
+      const blankTail = explicitBlankTail
+        ?? (contextPaneId && rootRef.current
+          ? visibleBlankTailForPane(rootRef.current, contextPaneId)
+          : null)
       const defaultDirectory =
         (contextPaneId ? paneDirectory(live, contextPaneId, sessions) : undefined)
         ?? controller.getSnapshot().home
         ?? '/'
       setPageMenu(null)
-      setNewWindow({ pageId: active.id, anchorPaneId, defaultDirectory })
+      setNewWindow({ pageId: active.id, anchorPaneId, defaultDirectory, blankTail })
     },
     [controller, sessions],
   )
@@ -713,7 +773,11 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
                 data-drop-pane-id={drag.drop.paneId ?? ''}
                 style={previewStyle}
               >
-                <span>{SNAP_LABEL[drag.drop.zone]}</span>
+                <span>
+                  {drag.drop.blankTail
+                    ? '填入下方空白区域'
+                    : SNAP_LABEL[drag.drop.zone]}
+                </span>
               </div>
             )}
             <div className="aws-drag-ghost" data-testid="window-drag-ghost" style={ghostStyle}>
@@ -773,6 +837,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
             pageId={newWindow.pageId}
             anchorPaneId={newWindow.anchorPaneId}
             defaultDirectory={newWindow.defaultDirectory}
+            blankTail={newWindow.blankTail}
             onClose={() => setNewWindow(null)}
           />
         )}

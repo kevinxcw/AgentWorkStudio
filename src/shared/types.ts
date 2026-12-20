@@ -105,6 +105,14 @@ export type NewWindowSpec =
 export interface WindowPlacement {
   targetPaneId: string | null
   zone: SnapZone
+  /** Fill the visible unused height below a stack of collapsed title bars. */
+  blankTail?: BlankTailTarget
+}
+
+/** A visible blank column below collapsed title bars that accepts a window. */
+export interface BlankTailTarget {
+  kind: 'pane' | 'split'
+  id: string
 }
 
 export type DocumentStatus = 'loading' | 'ready' | 'error'
