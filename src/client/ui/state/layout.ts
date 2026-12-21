@@ -24,6 +24,31 @@ export function collectPaneIds(node: LayoutNode | null | undefined): string[] {
   return [...collectPaneIds(node.first), ...collectPaneIds(node.second)]
 }
 
+/**
+ * Whether each leaf may render its own blank tail. Mirrors the rendering
+ * rule: a leaf gets a tail at the root or as a direct child of a row split;
+ * leaves inside a vertical stack do not, because their fixed 36px track has
+ * no room below the rolled-up title bar.
+ */
+export function paneLeafTailPermissions(
+  node: LayoutNode | null | undefined,
+  allowLeafTail = true,
+): Map<string, boolean> {
+  const permissions = new Map<string, boolean>()
+  const visit = (current: LayoutNode | null | undefined, allowed: boolean): void => {
+    if (!current) return
+    if (current.type === 'pane') {
+      permissions.set(current.paneId, allowed)
+      return
+    }
+    const childrenAllowed = current.direction === 'row'
+    visit(current.first, childrenAllowed)
+    visit(current.second, childrenAllowed)
+  }
+  visit(node, allowLeafTail)
+  return permissions
+}
+
 export function collectSplitIds(node: LayoutNode | null | undefined): string[] {
   if (!node) return []
   if (node.type === 'pane') return []

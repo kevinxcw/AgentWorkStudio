@@ -1,6 +1,21 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-21。版本 `0.17.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-21。版本 `0.18.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.18.0 结论
+
+`0.18.0` 修复工作台浏览器窗格在窗口移动、调整尺寸或重新排布后浏览位置回到顶部的问题。根因是布局树使用递归 React 子树，窗口重排/跨页移动会卸载并重建 `BrowserPane`，连带销毁原生 WebView guest。持久化 schema 仍 **10**，没有新增字段、迁移或 Host 路由。
+
+- **实现**：`PaneView` 不再由递归 `LayoutNodeView` 直接渲染；布局叶子只输出空的 `.pane-anchor`。`WorkbenchPanel` 用稳定 `paneId` key 和 `createPortal` 把每个窗口渲染到 `PaneHostRegistry` 的宿主机，宿主机从创建起一直作为同一个 `.pane-layer` 的直接子节点存在；registry 只根据锚点读取/更新宿主的 `left/top/width/height`，不再把宿主在父节点之间搬动。非活动工作区宿主 `visibility:hidden`、`pointer-events:none`、`inert` 和 `aria-hidden`；切回活动页时恢复。全屏宿主覆盖整个 `.pane-layer`。分隔线拖动由 `state.pages` 更新触发 `useLayoutEffect` 同步，DSH 原生窗口/侧栏尺寸变化由 layer/锚点共享 `ResizeObserver` 同步。`visibleBlankTailForPane` 和拖放命中查询改为 `.pane-layer`。
+- **自动验证**：新增 `tests/paneHosts.test.ts` 3 项（同一 host 在锚点变化间保持父节点不变并更新几何；全屏与非活动页的显示/inert 切换；清理只删除已关闭 pane 的 host）。`tests/layout.test.ts` 新增 `paneLeafTailPermissions` 权限测试；`tests/viewContracts.test.ts` 增加稳定 portal 层/几何同步/无移动宿主契约。最终 **22 文件、216/216 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；`npm audit --omit=dev --cache .npm-cache` 为 0 vulnerabilities；`npm pack --dry-run --cache .npm-cache` 为 **33 files（约 1.9 MB packed / 6.1 MB unpacked）**。最终 Client **5,633.35 kB（gzip 1,781.76 kB）**，仅既有 PDF.js `import.meta` 警告。
+- **真实 DSH Desktop（macOS 0.3.0-rc.4）**：临时用本机 HTTP 服务提供带 `load: #N`、`scrollY` 实时 HUD 和点击后状态标记的长页面；建临时工作区并新建浏览器窗，再用「新建窗口」加入文件目录窗。先点击页面内按钮确认交互，再滚到 `scrollY=2803`。当时页面是 `load #2`。执行以下操作后，每次重新读取 AX/截图均为 `load #2` 且 `scrollY=2803`，交互页面未被重载：
+  - 用窗口拖动把中间分隔线比例从 `50` 调到 `56`（浏览器宽度变化）；
+  - 点 `收起窗口` 把浏览器卷到 36px 标题栏，再点 `展开窗口`；
+  - 点 `全屏显示窗口` 让浏览器宿主覆盖整个工作台 pages 层，再 `退出全屏`；
+  - 点浏览器标题栏的「移到新工作区」，把它从含文件目录的工作区移到单独工作区；
+  - 切到仅含文件目录的工作区再切回浏览器工作区。
+- **验证边界**：试图用物理指针从标题栏把浏览器窗拖到文件目录窗的另一半时，CUA 返回 `USER_ACTIVE`（当时桌面有其他用户输入），未执行该物理拖动；同样的 `movePane` 目标/落点算法与 portal 宿主已在跨工作区移动按钮及单测覆盖。CUA window-directed 的简化拖拽能调整分隔线，但未触发标题栏的 window pointermove 监听，因此不把它记为成功的真实拖动。没有在真实 UI 重新制造新的 `target=_blank` 或长按贴靠时序；未验证 Windows/Linux/DSH Web。先前临时 server 与 fixture 工作区已清理；验证进入第二版实现时发现第一版“移动 host 到停车场”会让 Electron guest 退出，已废弃并改为固定 layer + 坐标同步，本轮没有把第一版行为留在代码中。
+- **恢复与清理**：验证使用的工作区 5（文件目录）、临时浏览器工作区以及 Node HTTP 测试服务均已关闭/停止。期间检测到另一个正在运行的 DSH 会话/用户操作同时切换活动工作区；反复重载/停启插件后，示例工作区 C 与 示例工作区 A 两个原始工作区曾从持久状态消失（文档缓冲/paneUi 同失）。最终在停用插件、清掉旧 renderer 客户端后，用验证前备份原子恢复状态并让新客户端重新启动：当前持久状态为 **4 工作区**（示例工作区 C、示例工作区 A、示例调研工作区、工作区 4）、**12 apps**、**2 documents**、schema 10、workbench 模式开启；除并发期间切换后的活动工作区（大模型调研）外，与验证前备份逐字段相同。核对通过后已删除 `.tmp/workbench-state-0.18.0-pre.json`；Skills 捕获窗仍显示原有等待原页面提示，未改写用户文档/窗口布局。
 
 ## 0.17.0 结论
 

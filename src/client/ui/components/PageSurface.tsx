@@ -1,5 +1,6 @@
 import {
   memo,
+  useCallback,
   useMemo,
   useRef,
   type CSSProperties,
@@ -16,15 +17,17 @@ import {
   splitGridTracks,
 } from '../state/layout'
 import { useWorkbench, useWorkbenchState } from './WorkbenchContext'
-import { PaneView } from './PaneView'
 import { BlankTail } from './BlankTail'
+import type { PaneHostRegistry } from '../paneHosts'
 
 export const PageSurface = memo(function PageSurface({
   pageId,
   active,
+  hostRegistry,
 }: {
   pageId: string
   active: boolean
+  hostRegistry: PaneHostRegistry
 }) {
   const page = useWorkbenchState((state) => state.pages.find((candidate) => candidate.id === pageId))
   const collapsedKey = useWorkbenchState((state) => {
@@ -50,7 +53,13 @@ export const PageSurface = memo(function PageSurface({
     >
       {page.layout ? (
         <div className="page-layout-root">
-          <LayoutNodeView node={page.layout} pageId={page.id} collapsed={collapsed} allowLeafTail />
+          <LayoutNodeView
+            node={page.layout}
+            pageId={page.id}
+            collapsed={collapsed}
+            allowLeafTail
+            hostRegistry={hostRegistry}
+          />
         </div>
       ) : (
         <EmptyWorkspace />
@@ -84,14 +93,16 @@ function LayoutNodeView({
   pageId,
   collapsed,
   allowLeafTail,
+  hostRegistry,
 }: {
   node: LayoutNode
   pageId: string
   collapsed: ReadonlySet<string>
   allowLeafTail: boolean
+  hostRegistry: PaneHostRegistry
 }) {
   if (node.type === 'pane') {
-    return <PaneView paneId={node.paneId} pageId={pageId} allowBlankTail={allowLeafTail} />
+    return <PaneAnchor paneId={node.paneId} hostRegistry={hostRegistry} />
   }
   return (
     <SplitView
@@ -99,20 +110,53 @@ function LayoutNodeView({
       pageId={pageId}
       collapsed={collapsed}
       allowLeafTail={allowLeafTail}
+      hostRegistry={hostRegistry}
     />
   )
 }
+
+/**
+ * An empty layout leaf. The real window lives in a stable portal host and is
+ * attached here by ref, so moving the leaf never remounts its contents.
+ */
+const PaneAnchor = memo(function PaneAnchor({
+  paneId,
+  hostRegistry,
+}: {
+  paneId: string
+  hostRegistry: PaneHostRegistry
+}) {
+  const anchorRef = useRef<HTMLDivElement | null>(null)
+  const bindAnchor = useCallback(
+    (node: HTMLDivElement | null) => {
+      const previous = anchorRef.current
+      if (previous && previous !== node) hostRegistry.detach(paneId, previous)
+      anchorRef.current = node
+      if (node) hostRegistry.attach(paneId, node)
+    },
+    [hostRegistry, paneId],
+  )
+  return (
+    <div
+      ref={bindAnchor}
+      className="pane-anchor"
+      data-pane-anchor={paneId}
+    />
+  )
+})
 
 function SplitView({
   node,
   pageId,
   collapsed,
   allowLeafTail,
+  hostRegistry,
 }: {
   node: Extract<LayoutNode, { type: 'split' }>
   pageId: string
   collapsed: ReadonlySet<string>
   allowLeafTail: boolean
+  hostRegistry: PaneHostRegistry
 }) {
   const { dispatch, openNewWindowDialog } = useWorkbench()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -195,6 +239,7 @@ function SplitView({
           pageId={pageId}
           collapsed={collapsed}
           allowLeafTail={row}
+          hostRegistry={hostRegistry}
         />
       </div>
       <div
@@ -218,6 +263,7 @@ function SplitView({
           pageId={pageId}
           collapsed={collapsed}
           allowLeafTail={row}
+          hostRegistry={hostRegistry}
         />
       </div>
       {!row && bothCollapsed && allowLeafTail && (

@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-21。版本 `0.17.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，**0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见本节下一节**。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
+更新：2026-12-21。版本 `0.18.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见下文，**0.18.0 的稳定窗格宿主与浏览位置保持见本节下一节**。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
 
 ## 总览
 
@@ -36,6 +36,15 @@ DSH Desktop / DSH Web Client
 
 仍然是单个纯 DSH Host + Client 插件：没有自己的 Electron 壳、第二套认证或另一个 DSH 实例。0.10.0 的浏览器窗口也不自己创建 Electron webview 容器，而是请求 DSH Desktop 主进程已有的、按 lease 审核的隔离 guest。
 
+## 0.18.0 稳定窗格宿主与浏览位置保持
+
+1. **布局树只画几何锚点，不再拥有窗口实例。** `PageSurface` 的 `LayoutNodeView`/`SplitView` 递归渲染分割线和网格轨道；叶子返回空的 `.pane-anchor[data-pane-anchor]`。窗口子树由 `WorkbenchPanel` 对 `state.pages` 中所有 `collectPaneIds(page.layout)` 通过 `createPortal(..., host, paneId)` 渲染；宿主按 `paneId` 由 `src/client/ui/paneHosts.ts` 的 `PaneHostRegistry` 创建并常驻 `.home-pages > .pane-layer`。React 的身份因此只跟 `paneId` 走，不随布局树深度、父节点类型、窗口顺序或所属页面变化。不要改回把 `<PaneView>` 直接放在递归 `LayoutNodeView`/`SplitView` 内，那会在移动或重排时卸载并重建浏览器 guest。
+2. **宿主绝不离开文档、绝不被重新挂到另一个父节点。** `PaneHostRegistry` 只在首次创建时把 host 追加到稳定的 `.pane-layer`；之后只在同一 host 上写 `left/top/width/height`，或设置 `visibility:hidden`、`pointer-events:none`、`inert`、`aria-hidden` 隐藏非活动页的窗口。不能移动 host、把它临时搬进“停车场”、设置 `display:none` 或换 portal 容器：只要 WebView 的祖先在文档中被移走/摘除，Electron guest 的文档和渲染进程就会丢（本轮曾复现 `网页进程意外退出`）。`.pane-layer` 自身 `pointer-events:none; overflow:hidden`，host 恢复 `auto`；不得给 host 加 `transform`、`contain` 或其他会建立 fixed 包含块/裁切右键菜单与弹窗的属性。
+3. **几何来源与刷新时机。** `PageSurface` 的锚点仍由 `splitGridTracks`/`fullyCollapsedHeight` 对应的 CSS Grid 决定宽度、高度、收起与空白尾区；`WorkbenchPanel` 用 `useLayoutEffect([renderedPanes, activePageId, expandedPaneId])` 把最新 pane→page 映射交给 registry 并立刻 `sync()`，读取当前页锚点与 `.pane-layer` 的 `getBoundingClientRect()` 复制坐标/尺寸。`expandedPaneId` 的宿主铺满整个 layer，`pane-frame` 内联 `position:absolute; inset:0; zIndex:30` 仍相对 host 填满，保留 0.15.1 的焦点环/全屏几何。分隔线拖动由 state.pages 更新触发同一同步；DSH 窗口/侧栏/网格尺寸变化不经过 state 时，由 layer/锚点上的单个共享 `ResizeObserver` 调 `sync()`。不要把每帧读取布局重新加回 `PageSurface`，也不要把滚动位置/选区/表单状态写进持久化 schema。
+4. **层叠、输入与无障碍。** `.pane-layer` 是 `.home-pages` 内的 `position:absolute; inset:0; z-index:4` 透明覆盖层，位于空页面锚点之上、`.aws-drag-layer`（200）与菜单/弹窗（900/1000）之下。活动页宿主 `visibility:visible; pointer-events:auto`，非活动页隐藏且 `inert`+`aria-hidden=true`；恢复时清掉这些状态。`PaneView` 内 `onPointerDownCapture`、标题拖动、`data-snap-pane-id`、`[data-blank-tail-id]`、焦点框都仍在其自身 DOM。`visibleBlankTailForPane` 和拖放命中的 DOM 查询必须指向 `.pane-layer` 下的真实 pane，不再是 `.page-surface`。DOM/可访问性顺序以宿主创建顺序为准，不能为了重排宿主做 `appendChild`/`insertBefore`。
+5. **生命周期边界。** 活动/非活动工作区切换、跨工作区移动、分隔线比例改变、收起/展开、全屏与 DSH 窗口尺寸变化都不卸载窗口：浏览器 WebView 保留同一 document、滚动位置、表单/焦点、SPA 状态与后退栈。真正关闭 pane/工作区、退出工作台模式或卸载插件会让 `retain(paneIds)` 清理不再存在的 host（其它 pane 不受影响），portal 清理会释放 WebView/lease；下一次打开同一个逻辑页面是新的 host 与 guest，从 `browserUrl` 正常重新加载。DSH 整页刷新/重启同样重建。`paneHosts.ts` 不持有持久状态，schema 仍 **10**。
+6. **自动验证。** `tests/paneHosts.test.ts` 3 项覆盖同一 host 在不同锚点之间几何迁移而非移动父节点、全屏/非活动页隐藏与恢复、关闭后清理可重开；`tests/layout.test.ts` 增加 `paneLeafTailPermissions` 的根/行/列/嵌套权限测试；`tests/viewContracts.test.ts` 契约锁定 `createPortal`、共享 `.pane-layer`、`useLayoutEffect` 更新与无停车场实现。总计 **22 文件、216/216 通过**；typecheck、双 strict、build、audit(0)、diff、pack 通过。真实 DSH Desktop `0.3.0-rc.4` 用带 load id/scrollY/交互标记的本机 HTTP fixture 验证：`load #2, scrollY=2803` 在分隔线 50→56、收起/展开、全屏/退出、移入新工作区、切走再切回后保持同一 load/偏移；没有重载或 guest 退出。真实系统鼠标拖动标题栏未复测（桌面当时有用户输入，CUA 拒绝 USER_ACTIVE）；跨工作区移动按钮经过相同 portal host/锚点重排，物理分隔线拖动用 window drag 成功。详见 STATUS 0.18.0。
+
 ## 0.17.0 Session 焦点同步与工作区状态提示
 
 1. **工作区标题是 DSH 状态表的只读投影。** `src/client/ui/state/sessionStatus.ts` 从 `WorkPage.layout` 的全部 pane 找 `kind==='session'` 的 app，按 `sessionId` 去重；`dsh-terminal` 只是借 Session id 路由的终端窗口，和各本地窗口一样不计入。`sessionIdsForPage` 的结果供 `WorkspaceSessionStatusIndicator` 逐工作区使用；后者通过 `dsh.useSessionStatus` 与 `dsh.useSessions` 直接订阅 DSH 根级实时快照（对应 Client `ctx.uiSession.sessionStatus` / `ctx.sessions.list`），没有轮询、Host 路由、持久字段或插件私有状态表。`WorkbenchPanel` 只把 hook 引用传给小组件，隔离状态变化，不重渲染 Session 正文。
@@ -59,7 +68,7 @@ DSH Desktop / DSH Web Client
 ## 0.15.1 窗口交互修复
 
 1. **焦点框与收起高度**：`.pane-focus-ring` 是 `.pane-frame` 的绝对定位兄弟。`collapsed` 时给 ring 内联 `inset: '0 0 auto 0'; height: 36`，只包围 36px 标题栏，不覆盖 `BlankTail` 下方的空白。非收起/全屏状态仍 `inset:0` 覆盖完整窗格。这个局部判断不能改回对整列/尾区的祖先类切换。
-2. **全屏包含块**：0.15.0 为焦点环给 `.pane-frame` 加了 `position: relative`，而全屏几何仍把 `position:absolute; inset:0; zIndex:30` 放在 `.pane-slot` 上，导致全屏被限制在所在网格单元。0.15.1 将全屏定位移到 `PaneView` 的 `frameStyle`（`.pane-frame` 内联 `position:absolute; inset:0; zIndex:30; width:auto; height:auto`），由已定位的 `.page-surface` 作为包含块；slot 不再分得全屏样式。不要删除 `.pane-frame { position: relative }`，否则焦点环会相对整页定位；若调整焦点方案，必须同时保留全屏包含块测试。
+2. **全屏包含块**：0.15.0 为焦点环给 `.pane-frame` 加了 `position: relative`，而全屏几何仍把 `position:absolute; inset:0; zIndex:30` 放在 `.pane-slot` 上，导致全屏被限制在所在网格单元。0.15.1 将全屏定位移到 `PaneView` 的 `frameStyle`（`.pane-frame` 内联 `position:absolute; inset:0; zIndex:30; width:auto; height:auto`）；当时包含块是已定位的 `.page-surface`，0.18.0 起是铺满 layer 的绝对定位 `.pane-host`，视觉效果仍是覆盖整个工作区；slot 不再分得全屏样式。不要删除 `.pane-frame { position: relative }`，否则焦点环会相对整页定位；若调整焦点方案，必须同时保留全屏包含块测试。
 3. **新建弹窗布局**：左侧每个类型按钮新增 `.new-window-category-text`（`flex:1; min-width:0`）；标题保持单行省略，下方 `.new-window-category small` 改为 `overflow-wrap:anywhere; white-space:normal`，可随文字内容自然换行且不撑破 182px 栏。位置网格中心不再是 `aria-hidden` 的标题文字，而是正式 `role=radio` 的「自适应」按钮（`data-testid="new-window-placement-auto"`）；`PlacementDirection = InsertionZone | 'auto'`。选择 `auto` 时普通工作区的提交 `placement` 为 `undefined`，`createWindow` 省略该字段，`openNativePageWindow` 传 `undefined`，reducer 走既有的 `layoutAcceptingNewPane` → `chooseInsertionSlot` 非 focus 自动分配；空工作区和空白尾区仍优先强制 `fill`/`blankTail`。副标题、位置说明与按钮选中态同步更新，不能把中心格恢复成占位文字或强制以 `largestPaneId` 为显式目标。
 4. **Session 分组折叠**：`NewWindowDialog` 的局部状态从 `collapsedGroups` 改为 `expandedGroups`，初始空 `Set`，因此所有工作区分组默认折叠；点击组头只切换该组，`aria-expanded` 与是否渲染 `role=listbox` 子项同步。搜索输入非空时把当前全部组 key 放入 `expandedGroups`，便于直接看到匹配结果；清空后保留当前展开集合。此状态仅存在于弹窗实例，不持久化、不改变会话或工作区。
 5. **回归测试**：`viewContracts` 锁定 36px 收起焦点框、category 文本换行、自适应控件与无 placement 分派、默认折叠集合和全屏定位在 frame 上；`workbench.test` 新增无 placement 的 `createWindow` 与显式自动 `chooseInsertionSlot` 结果等价的几何断言。总计 **18 文件、187/187**。
@@ -118,7 +127,7 @@ DSH Desktop / DSH Web Client
 5. **预览**：`.aws-drag-layer` 是 `.aws-root` 内的绝对定位、`pointer-events:none` 覆盖层；`.aws-snap-preview` 显示目标窗口将被让出的那半矩形和「放入右半区」等文案；`.aws-drag-ghost` 跟随鼠标显示窗口题名和操作提示。两者都在 reducer 提交之前出现。
 6. **提交**：pointerup 只有在存在落点才派发 `movePane {paneId,targetPageId,targetPaneId,zone}`。`Escape` / pointercancel / blur 只清理预览，不改布局。
 7. **reducer**：先在源树 `removePaneNode`，再把同一个 `paneId` 通过 `dockPaneNode` 插到目标叶子的指定边；目标旧叶子保留在原位并占另一半，同页移动也是先移除再插入，所以不会重复。目标为空时只接受 `zone:'fill'` 并直接用该 `paneId` 作为唯一叶子；落在自身上、未知目标、非空工作区的 fill 都是 no-op。成功时 activePageId 切到目标并清掉临时展开。
-8. **移动不会销毁持久状态**：same `paneId` / `appId`，文档缓冲、SessionReference、Host PTY、captured native props 都在 controller/state 层。React 树位置变了，DOM 子树可能 remount：Ghostty 会从 Host buffer 回放，CodeMirror undo/cursor 这类组件瞬态可能重置，未保存文档内容不会丢。
+8. **移动不会销毁持久状态，0.18.0 起也不再移走窗口 DOM**：same `paneId` / `appId`，文档缓冲、SessionReference、Host PTY、captured native props 都在 controller/state 层；0.18.0 把每个窗口的 React portal 固定到稳定 pane host，同一工作区内移动/调整或跨工作区移动只更新宿主的坐标/尺寸，不重建子树，因此浏览器 document/滚动、React 局部状态和输入法组合态也可保留。真正关闭窗口再打开仍会卸载重建，未保存文档由 controller 缓冲负责保留。
 
 同工作区也可把一个窗口拖到另一个窗口的任意一半重排；源工作区失去最后一个窗口后保留为空白，不会自动删除。
 
@@ -250,7 +259,7 @@ DSH Desktop / DSH Web Client
 
 - `src/client/ui/panes/BrowserPane.tsx`：每次 mount/retry（`epoch`）异步 `acquire`，创建并监听 webview（`dom-ready`、`did-navigate/in-page`、`did-start/stop-loading`、`page-title-updated`、`did-fail-load`、`render-process-gone`、`destroyed`），卸载时删除 guest 并 `release` lease；异步 acquire 若在卸载后返回也会立刻 release。`onOpenRequested` 只接受规范化 http/https，再派发 `createWindow` browser 窗口（`target=_blank` 就是这样成为同工作区的另一个工作台窗口）。
 - 地址栏只把 HTTP(S) 交回 `webview.loadURL`，裸域名补 `https://`；`src/shared/browserAddress.ts` 的 `parseBrowserAddress`/`safeBrowserUrl`/`isSafeBrowserUrl` 复用 DSH 的解析规则并拒绝用户名密码、非 HTTP(S)、DSH `window.location.origin`。Host `browser/open-external` 对 URL 再校验，因此路由不是通用 launcher。`workbenchApi.openBrowserUrl` 只传当前 URL，不传任何 cookies/password/token。
-- DSH 的 `did-navigate`/`did-navigate-in-page` 事件确认真实导航后，`BrowserPane` 才 dispatch `setBrowserUrl` 更新 `AppInstance.browserUrl` 并持久化；它在空白开始页可以为 undefined。刷新/reload 恢复窗口后重新加载这个最后 URL；后退/前进由 guest 原生历史负责，历史栈/表单草稿/SPA 状态不是工作台 schema；窗口 remount 时 webview 被重建，所以从保存 URL 起新历史。`BrowserPane` 的界面状态只在组件内，不进全局状态，也不通过逐事件提交拖慢输入。
+- DSH 的 `did-navigate`/`did-navigate-in-page` 事件确认真实导航后，`BrowserPane` 才 dispatch `setBrowserUrl` 更新 `AppInstance.browserUrl` 并持久化；它在空白开始页可以为 undefined。刷新/reload 恢复窗口后重新加载这个最后 URL；后退/前进由 guest 原生历史负责，历史栈/表单草稿/SPA 状态不是工作台 schema。0.18.0 起移动/调整/收起/全屏/跨工作区拖动不再重建 webview，滚动位置与当前页面状态保留；只有真正的窗口关闭重开、退出/卸载工作台或整页重载才会从保存 URL 起新历史。
 - 错误态：没有 `window.dshDesktop.browser` 或 `acquire` 失败显示不可用说明（含用系统浏览器打开）；加载失败显示 DSH errorDescription 与重试/在 Edge 打开；地址解析失败显示中文原因且不导航。状态栏固定显示「DSH 隔离会话 · 不共享 Edge 登录」。
 
 ### 回到 Edge：只交接 URL，不接入账号/密码

@@ -1,12 +1,14 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
+import { createPortal } from 'react-dom'
 import {
   GripVertical,
   LoaderCircle,
@@ -27,6 +29,7 @@ import { workbenchApi } from '../api'
 import {
   collectPaneIds,
   largestPaneId,
+  paneLeafTailPermissions,
   snapPreviewRect,
   snapZoneAtPoint,
   type ViewportRect,
@@ -40,8 +43,10 @@ import {
   type WorkbenchUiContextValue,
 } from './components/WorkbenchContext'
 import { PageSurface } from './components/PageSurface'
+import { PaneView } from './components/PaneView'
 import { ContextMenu } from './components/ContextMenu'
 import { NewWindowDialog } from './components/NewWindowDialog'
+import { PaneHostRegistry } from './paneHosts'
 import {
   WorkspaceSessionStatusIndicator,
   workspaceSessionStatusLabelId,
@@ -182,12 +187,12 @@ function probeDropTarget(
 
 /** The visible roomy blank tail under a collapsed pane, when it has one. */
 function visibleBlankTailForPane(root: HTMLElement, paneId: string): BlankTailTarget | null {
-  const paneElement = [...root.querySelectorAll<HTMLElement>('.page-surface.is-active .pane-slot[data-pane-id]')]
+  const paneElement = [...root.querySelectorAll<HTMLElement>('.pane-layer .pane-slot[data-pane-id]')]
     .find((candidate) => candidate.dataset.paneId === paneId)
   if (!paneElement || paneElement.dataset.collapsed !== 'true') return null
   const paneRect = paneElement.getBoundingClientRect()
   for (const element of root.querySelectorAll<HTMLElement>(
-    '.page-surface.is-active [data-blank-tail-id]',
+    '.pane-layer [data-blank-tail-id]',
   )) {
     const kind = element.dataset.blankTailKind
     const id = element.dataset.blankTailId
@@ -226,6 +231,11 @@ function dirtyDocumentNamesInPage(state: WorkbenchState, pageId: string): string
 export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
   const rootRef = useRef<HTMLDivElement>(null)
+  const [paneHosts] = useState(() => new PaneHostRegistry())
+  const bindPaneLayer = useCallback(
+    (node: HTMLDivElement | null) => paneHosts.setLayer(node),
+    [paneHosts],
+  )
   const [drag, setDrag] = useState<WorkspaceDragState | null>(null)
   const [newWindow, setNewWindow] = useState<{
     pageId: string
@@ -246,6 +256,36 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const useTheme = typeof dsh?.useTheme === 'function' ? dsh.useTheme : undefined
   const state = snapshot.state
   const home = snapshot.home ?? '/'
+  const paneIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const page of state?.pages ?? []) {
+      for (const paneId of collectPaneIds(page.layout)) ids.add(paneId)
+    }
+    return ids
+  }, [state?.pages])
+  const renderedPanes = useMemo(
+    () => (state?.pages ?? []).flatMap((page) => {
+      const tailPermissions = paneLeafTailPermissions(page.layout)
+      return collectPaneIds(page.layout).map((paneId) => ({
+        paneId,
+        pageId: page.id,
+        allowBlankTail: tailPermissions.get(paneId) ?? false,
+      }))
+    }),
+    [state?.pages],
+  )
+
+  useEffect(() => {
+    paneHosts.retain(paneIds)
+  }, [paneHosts, paneIds])
+
+  useLayoutEffect(() => {
+    paneHosts.updateLayout(
+      renderedPanes,
+      state?.activePageId ?? null,
+      state?.expandedPaneId ?? null,
+    )
+  }, [paneHosts, renderedPanes, state?.activePageId, state?.expandedPaneId])
 
   useEffect(
     () => () => {
@@ -771,10 +811,30 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
           </header>
           <div className="home-pages">
             {state.pages.map((page) => (
-              <PageSurface key={page.id} pageId={page.id} active={page.id === activePage.id} />
+              <PageSurface
+                key={page.id}
+                pageId={page.id}
+                active={page.id === activePage.id}
+                hostRegistry={paneHosts}
+              />
             ))}
+            <div
+              ref={bindPaneLayer}
+              className="pane-layer"
+              data-pane-layer
+            />
           </div>
         </div>
+
+        {renderedPanes.map(({ paneId, pageId, allowBlankTail }) => createPortal(
+          <PaneView
+            paneId={paneId}
+            pageId={pageId}
+            allowBlankTail={allowBlankTail}
+          />,
+          paneHosts.hostFor(paneId),
+          paneId,
+        ))}
 
         {drag && rootRect && ghostStyle && (
           <div className="aws-drag-layer" aria-hidden="true">

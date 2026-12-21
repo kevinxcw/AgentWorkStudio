@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.17.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.18.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -26,6 +26,12 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
+
+### 0.18.0：窗口移动/调整不重置浏览位置
+
+- **窗口身份不再跟随布局树位置重建**：布局叶子现在只是记录几何的空锚点；每个窗口的 React 子树常驻在按 `paneId` 分配的稳定宿主机中，由工作台独立窗格层统一承载。拖动窗口重新排列、移入另一个工作区、拖动分隔线调整宽度/高度、收起/展开、全屏/退出全屏，以及切换工作区时，只更新宿主机的坐标和尺寸（或暂时隐藏并设为 `inert`），**不会移动、卸载或重建包含 WebView 的 DOM 子树**。
+- **浏览位置和页面内状态保持**：同一已打开网页在窗口移动、调整大小、收起或切换工作区后仍保留原文档、滚动位置、表单/JS/SPA 状态及后退前进历史。只有真正关闭再打开窗口、退出工作台模式/卸载插件，或刷新/重启 DSH 时才会重新创建 guest 并从保存的地址从头加载。
+- **验证与边界**：自动测试 **22 文件、216/216 通过**；真实 DSH Desktop 中用一个带递增加载编号、交互标记和实时 `scrollY` 的本机 HTTP 页面验证：首次加载 `#1`，整页重载后 `#2` 从顶部开始；滚到 `2803` 后，分隔线比例 50→56、收起/展开、全屏/退出、移入新工作区、切走再切回，始终是本次 `#2` 文档和同一个 `2803` 偏移，没有重载。未运行物理指针把窗口从一个格拖到另一半（当时桌面有其他输入）；跨工作区移动按钮、调整分隔线、收起/展开和全屏/退出已验证同一套重排路径。状态 schema 仍 **10**，没有新增字段或迁移；详见 [STATUS.md](docs/STATUS.md)。
 
 ### 0.17.0：Session 焦点同步与工作区状态提示
 
@@ -258,6 +264,7 @@ src/client/ui/state/sessionStatus.ts           每工作区 Session 集合与 DS
 src/client/ui/components/WorkspaceSessionStatus.tsx  标题点/转圈，读取 useSessionStatus/useSessions
 src/client/ui/components/BrowserDataDialog.tsx     工作台自己的浏览历史与密码管理面板
 src/client/ui/WorkbenchPanel.tsx       工作区标签与右键菜单、全局新建入口、rAF 合并拖动层、焦点管理
+src/client/ui/paneHosts.ts             按 paneId 常驻的窗口宿主、从布局锚点同步几何、隐藏/清理
 src/client/ui/components/NewWindowDialog.tsx       统一新建窗口：类型/设置/四向位置/文件浏览器
 src/client/ui/components/ContextMenu.tsx           通用可访问右键菜单
 src/client/ui/components/PageSurface.tsx            空工作区、布局树、rAF 合并分隔线拖动

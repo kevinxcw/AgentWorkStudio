@@ -19,7 +19,7 @@ export default defineConfig({
       fileName: () => 'client.cjs',
     },
     rollupOptions: {
-      external: ['react', 'react/jsx-runtime'],
+      external: ['react', 'react-dom', 'react/jsx-runtime'],
       output: {
         exports: 'named',
         codeSplitting: false,

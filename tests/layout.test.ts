@@ -7,6 +7,7 @@ import {
   fullyCollapsedHeight,
   insertPaneInBlankTail,
   largestPaneId,
+  paneLeafTailPermissions,
   snapPreviewRect,
   snapZoneAtPoint,
   splitGridTracks,
@@ -209,6 +210,43 @@ describe('rolled-up pane geometry', () => {
       first: { type: 'split', id: 'column' },
       second: { type: 'pane', paneId: 'fresh' },
     })
+  })
+})
+
+describe('leaf blank-tail permissions', () => {
+  const leaf = (paneId: string): LayoutNode => ({ type: 'pane', paneId })
+
+  it('allows a root leaf and direct row children, but not leaves in a vertical stack', () => {
+    expect(paneLeafTailPermissions(leaf('only'))).toEqual(new Map([['only', true]]))
+    const mixed: LayoutNode = {
+      type: 'split',
+      id: 'root-row',
+      direction: 'row',
+      ratio: 0.4,
+      first: leaf('files'),
+      second: {
+        type: 'split',
+        id: 'right-column',
+        direction: 'column',
+        ratio: 0.5,
+        first: leaf('top'),
+        second: {
+          type: 'split',
+          id: 'nested-row',
+          direction: 'row',
+          ratio: 0.5,
+          first: leaf('nested-left'),
+          second: leaf('nested-right'),
+        },
+      },
+    }
+    expect(paneLeafTailPermissions(mixed)).toEqual(new Map([
+      ['files', true],
+      ['top', false],
+      ['nested-left', true],
+      ['nested-right', true],
+    ]))
+    expect(paneLeafTailPermissions(null)).toEqual(new Map())
   })
 })
 
