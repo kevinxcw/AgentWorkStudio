@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-20。版本 `0.16.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，**0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见上一节**。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
+更新：2026-12-21。版本 `0.17.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，**0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见本节下一节**。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
 
 ## 总览
 
@@ -35,6 +35,15 @@ DSH Desktop / DSH Web Client
 ```
 
 仍然是单个纯 DSH Host + Client 插件：没有自己的 Electron 壳、第二套认证或另一个 DSH 实例。0.10.0 的浏览器窗口也不自己创建 Electron webview 容器，而是请求 DSH Desktop 主进程已有的、按 lease 审核的隔离 guest。
+
+## 0.17.0 Session 焦点同步与工作区状态提示
+
+1. **工作区标题是 DSH 状态表的只读投影。** `src/client/ui/state/sessionStatus.ts` 从 `WorkPage.layout` 的全部 pane 找 `kind==='session'` 的 app，按 `sessionId` 去重；`dsh-terminal` 只是借 Session id 路由的终端窗口，和各本地窗口一样不计入。`sessionIdsForPage` 的结果供 `WorkspaceSessionStatusIndicator` 逐工作区使用；后者通过 `dsh.useSessionStatus` 与 `dsh.useSessions` 直接订阅 DSH 根级实时快照（对应 Client `ctx.uiSession.sessionStatus` / `ctx.sessions.list`），没有轮询、Host 路由、持久字段或插件私有状态表。`WorkbenchPanel` 只把 hook 引用传给小组件，隔离状态变化，不重渲染 Session 正文。
+2. **优先级与展示必须与 DSH 行一致。** `deriveWorkspaceSessionStatus` 对每个打开的 Session 依次判断：`pendingInteraction.kind` 属于 `approval`、`plan-review`、`question`（DSH 行展示的三种用户注意态）→ warning；`running`（状态表值优先，缺失时回落列表 summary）或该 Session 的 `subagentCatalog` 中有运行中的子代理 → ongoing；`completionUnread===true` 时，`completionFailed===true` 为 error，否则 done。聚合时 warning > ongoing；未读里 error 优先于 done，避免把失败完成报成绿色；空闲不显示。`WorkspaceSessionStatus.tsx` 输出 `data-status` 与中文数量标签，并用 `aria-describedby` 关联到标题按钮。点的核心 6px/外框 10px、转圈 14px 与 1.5s 旋转/呼吸弧线、forced-colors 与 reduced-motion 均对齐 DSH `StateDot`；颜色只用 `--dsw-alias-state-{success,warn,error,idle}-primary` 与 `--dsw-alias-label-tertiary`，不要写死主题色。
+3. **DSH 原生已读确认的唯一支点是 `retainedBy.mainView`。** DSH `ui-session-status` 只给可见且聚焦的主视图所保留、且 `openState==='open'` 的 Session 隐藏/确认未读。工作台原先把焦点只记在 `WorkbenchState.focusedPaneId`，DSH 主槽又被 native bridge 隐藏，因此其 `mainView` 与用户实际聚焦的工作台窗口可以脱节。`WorkbenchController.focusedSessionTarget` 只在 `modeEnabled`、活动页存在包含该 pane 的 layout、该 pane 等于 `focusedPaneId`、不在 `collapsedPaneIds` 且没有被另一 `expandedPaneId` 挡住时，返回 Session app 的目标（普通子代理 `childSessionId` 与 `{parentSessionId,childSessionId,mode}` 路由）。编辑、浏览、终端、空工作区、其他页面、收起和被遮挡窗口都返回 null。不要退回“任何最近聚焦过的 Session 都算查看”。
+4. **焦点镜像与失焦释放。** 每次提交与 Session 列表变化后，用微任务合并 `scheduleViewedSessionSync`；`syncViewedSession` 比较当前 `mainView` 行与 `focusedSessionTarget`。需要切换时调用公开 `ctx.uiWorkspace.openSession(target)`；没有可查看的 Session 时调用 DSH `uiWorkspace.clearMain()` 释放隐藏主引用，并立即 `ctx.layout.selectPanel(PANEL_KEY)` 保持工作台可见，避免原生 Conversation 短暂接管。`openSession/clearMain` 自身也会切到 Conversation，两者之后都必须恢复 `PANEL_KEY`。`clearMain` 在 `0.3.0-rc.4` 是 `uiWorkspace` 的内部方法而非公开类型成员，已 `typeof` 能力检测并只警告一次；升级 DSH 时必须重新查看 `dsh-client-ui-workspace` 与 `dsh-client-ui-session-status`，不能把它当作稳定 SDK，更不要改为手调 `sessionStatus.mark()` 或自写阅读状态表。
+5. **退出、卸载与竞态。** `lastViewedSession` 记住最近的合法目标（含子代理路由），让 `setModeEnabled(false)` 在失焦已清空 DSH main 时重建原生视图，并在 `dispose()` 时恢复；当前仍有 main 时不重复 `openSession`，避免刷新/重排。镜像只改变 DSH 的“正在查看”选择，不创建/关闭 Session、不抢 DOM 焦点、不移动窗口、不重置会话绑定或文档；原生桥接若因列表变化再次回调 `openSessionFromMain`，reducer 只聚焦已有 app。快速多次焦点变化由单一微任务使用最新 state 合并。DSH 自身仍按整页 visibility/focus、binding openState 与已加载事件执行确认，所以窗口失焦期间不会确认。
+6. **自动验证与真实边界。** 新增 `tests/sessionStatus.test.ts`（5 项纯派生：归属/去重和排除终端、优先级、待交互种类、失败优先、子代理运行与状态回落）、`tests/sessionStatusContracts.test.ts`（3 项 hook/token/几何/焦点-释放契约），`tests/controller.test.ts` 新增 3 项并扩展动态模拟 DSH 列表（焦点/失焦/切页/收起/退出恢复/子代理路由）。总计 **21 文件、211/211 通过**；typecheck、Client+Host strict `--noUnusedLocals --noUnusedParameters`、build、diff、audit(0)、pack 通过。真实 DSH 0.3.0-rc.4 重载最终构建后，标题点/转圈与侧边栏同源状态一致；未在真实 UI 人工诱发一次新的完成轮次来观察自动确认，该时序由 DSH 原生实现与控制器测试覆盖。状态 schema 仍 **10**，无迁移。
 
 ## 0.16.0 本地 HTML 预览与默认浏览器交接
 

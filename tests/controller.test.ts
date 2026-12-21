@@ -11,17 +11,39 @@ function makeHarness(
   let active = activePanelId
   const selected: (string | null)[] = []
   const releases: Array<() => void> = []
+  let mainId: string | null = 'session-a'
+  const rows = new Map<string, any>([
+    ['session-a', { displayTitle: 'Session A', running: false }],
+  ])
+  const listListeners = new Set<() => void>()
+  const snapshot = () => {
+    const ids = [...rows.keys()]
+    return {
+      ids,
+      byId: Object.fromEntries(ids.map((id) => [
+        id,
+        {
+          ...rows.get(id),
+          retainedBy: mainId === id ? { mainView: 1 } : {},
+        },
+      ])),
+    }
+  }
+  const publish = () => {
+    for (const listener of [...listListeners]) listener()
+  }
+  const setMain = (id: string | null) => {
+    if (id && !rows.has(id)) rows.set(id, { displayTitle: `Session ${id}`, running: false })
+    mainId = id
+    publish()
+  }
   const sessions = {
     list: {
-      getSnapshot: () => ({
-        ids: ['session-a'],
-        byId: {
-          'session-a': {
-            displayTitle: 'Session A',
-            retainedBy: { mainView: 1 },
-          },
-        },
-      }),
+      getSnapshot: snapshot,
+      subscribe: (listener: () => void) => {
+        listListeners.add(listener)
+        return () => listListeners.delete(listener)
+      },
     },
     retain: vi.fn(() => {
       const release = vi.fn()
@@ -38,6 +60,17 @@ function makeHarness(
     })),
   }
   const uiWorkspace = {
+    openSession: vi.fn((target: any) => {
+      const id = typeof target === 'string' ? target : target?.childSessionId
+      active = null
+      selected.push(null)
+      setMain(id)
+    }),
+    clearMain: vi.fn(() => {
+      active = null
+      selected.push(null)
+      setMain(null)
+    }),
     connectWorkspace: vi.fn(async () => 'session-new'),
     pickDirectory: vi.fn(async () => '/tmp/data'),
   }
@@ -58,7 +91,16 @@ function makeHarness(
     workspaces,
     uiWorkspace,
   }
-  return { ctx, sessions, workspaces, uiWorkspace, selected, releases, active: () => active }
+  return {
+    ctx,
+    sessions,
+    workspaces,
+    uiWorkspace,
+    selected,
+    releases,
+    active: () => active,
+    main: () => mainId,
+  }
 }
 
 async function bootedController(
@@ -247,6 +289,90 @@ describe('WorkbenchController', () => {
     expect(save).not.toHaveBeenCalled()
     booted.controller.dispatch({ type: 'renamePage', pageId: state.pages[0].id, name: '重命名工作区' })
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 1000 })
+    booted.controller.dispose()
+  })
+
+  it('mirrors focused Session windows into DSH mainView and releases it when focus leaves', async () => {
+    const booted = await bootedController(null, true)
+    // Restored workbench mode starts without a focused window: the hidden
+    // native main reference must not keep acknowledging its old Session.
+    await vi.waitFor(() => expect(booted.main()).toBeNull())
+    expect(booted.uiWorkspace.clearMain).toHaveBeenCalledTimes(1)
+    expect(booted.active()).toBe(PANEL_KEY)
+
+    booted.controller.openSessionFromMain('session-a')
+    await vi.waitFor(() => expect(booted.main()).toBe('session-a'))
+    expect(booted.uiWorkspace.openSession).toHaveBeenLastCalledWith('session-a')
+    expect(booted.active()).toBe(PANEL_KEY)
+
+    const before = booted.controller.getSnapshot().state!
+    const editorPane = Object.values(before.panes).find(
+      (pane) => before.apps[pane.appId].kind === 'editor',
+    )!
+    booted.controller.dispatch({ type: 'focusPane', paneId: editorPane.id })
+    await vi.waitFor(() => expect(booted.main()).toBeNull())
+    expect(booted.uiWorkspace.clearMain).toHaveBeenCalledTimes(2)
+    expect(booted.active()).toBe(PANEL_KEY)
+
+    booted.controller.dispatch({ type: 'openSessionWindow', sessionId: 'session-b', title: 'Session B' })
+    await vi.waitFor(() => expect(booted.main()).toBe('session-b'))
+    expect(booted.uiWorkspace.openSession).toHaveBeenLastCalledWith('session-b')
+    expect(booted.active()).toBe(PANEL_KEY)
+
+    const withSessions = booted.controller.getSnapshot().state!
+    const sessionA = Object.values(withSessions.apps).find(
+      (app) => app.kind === 'session' && app.sessionId === 'session-a',
+    )!
+    const paneA = Object.values(withSessions.panes).find((pane) => pane.appId === sessionA.id)!
+    booted.controller.dispatch({ type: 'focusPane', paneId: paneA.id })
+    await vi.waitFor(() => expect(booted.main()).toBe('session-a'))
+    expect(booted.uiWorkspace.openSession).toHaveBeenLastCalledWith('session-a')
+
+    booted.controller.dispatch({ type: 'toggleCollapsed', paneId: paneA.id })
+    await vi.waitFor(() => expect(booted.main()).toBeNull())
+    expect(booted.active()).toBe(PANEL_KEY)
+    booted.controller.dispatch({ type: 'toggleCollapsed', paneId: paneA.id })
+    await vi.waitFor(() => expect(booted.main()).toBe('session-a'))
+    booted.controller.dispose()
+  })
+
+  it('stops viewing a Session on page switch and restores native DSH main when leaving workbench', async () => {
+    const booted = await bootedController(null, true)
+    await vi.waitFor(() => expect(booted.main()).toBeNull())
+    booted.controller.openSessionFromMain('session-a')
+    await vi.waitFor(() => expect(booted.main()).toBe('session-a'))
+    const originalPageId = booted.controller.getSnapshot().state!.activePageId
+
+    booted.controller.dispatch({ type: 'addPage' })
+    await vi.waitFor(() => expect(booted.main()).toBeNull())
+    expect(booted.controller.getSnapshot().state!.focusedPaneId).toBeNull()
+    expect(booted.active()).toBe(PANEL_KEY)
+
+    booted.controller.dispatch({ type: 'setActivePage', pageId: originalPageId })
+    booted.controller.setModeEnabled(false)
+    expect(booted.main()).toBe('session-a')
+    expect(booted.uiWorkspace.openSession).toHaveBeenLastCalledWith('session-a')
+    expect(booted.active()).toBeNull()
+    booted.controller.dispose()
+  })
+
+  it('uses the exact parent-and-mode route when mirroring a focused subagent window', async () => {
+    const booted = await bootedController(null, true)
+    await vi.waitFor(() => expect(booted.main()).toBeNull())
+    booted.controller.dispatch({
+      type: 'openSessionWindow',
+      sessionId: 'child-session',
+      title: 'Child',
+      parentSessionId: 'parent-session',
+      mode: 'continuable',
+    })
+    await vi.waitFor(() => expect(booted.main()).toBe('child-session'))
+    expect(booted.uiWorkspace.openSession).toHaveBeenLastCalledWith({
+      parentSessionId: 'parent-session',
+      childSessionId: 'child-session',
+      mode: 'continuable',
+    })
+    expect(booted.active()).toBe(PANEL_KEY)
     booted.controller.dispose()
   })
 

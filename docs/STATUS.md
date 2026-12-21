@@ -1,6 +1,16 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-20。版本 `0.16.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-21。版本 `0.17.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.17.0 结论
+
+`0.17.0` 让工作台 Session 焦点与 DSH 原生 Session 状态/已读同步，并在每个工作台标题显示本工作区打开的 Session 的最强状态。持久化 schema 仍 **10**，未改 Host 路由、DSH 会话存储或用户文档。
+
+- **实现**：`WorkbenchController` 的活动页焦点 Session 窗格（未收起、未被其他全屏窗格遮挡）经 `uiWorkspace.openSession` 镜像为 DSH `mainView`；焦点切到编辑器、文件、终端、浏览器或其他工作区时，用 DSH 当前版本内部 `uiWorkspace.clearMain()` 释放隐藏主引用并保持 `PANEL_KEY` 可见。退出工作台和卸载时恢复最近一次合法原生选择。`WorkspaceSessionStatusIndicator` 读取 DSH `useSessionStatus`/`useSessions`，按打开的 Session 窗格汇总：待批准/计划确认/提问 → warning（琥珀色 token），运行中/子代理运行 → 转圈，未读失败 → error 红，未读成功 → done 绿，均无 → 不显示。标题提示不持久化、不新增事件流，也不手调已读 `mark()`。
+- **自动验证**：新增 `tests/sessionStatus.test.ts` 5 项、`tests/sessionStatusContracts.test.ts` 3 项；`tests/controller.test.ts` 新增 3 项并扩展为动态模拟 DSH 列表/mainView（启动清空隐藏主视图、聚焦镜像、失焦释放、切换 Session、收起/展开、切工作区、退出恢复、子代理父/模式路由）。最终 **21 文件、211/211 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；`npm audit --omit=dev --cache .npm-cache` 为 0 vulnerabilities。最终构建 Client **5,629.26 kB（gzip 1,780.52 kB）**，仅既有 PDF.js `import.meta` 警告；`npm pack --dry-run --cache .npm-cache` 为 **33 files，约 1.9 MB packed / 6.1 MB unpacked**。
+- **真实 DSH Desktop（macOS 0.3.0-rc.4）**：停用再启用 `include:agent-work-studio` 载入最终 0.17.0 Host/Client，工作台保持正常可操作。放大的真实窗口截图确认顶部每个工作台标题的提示与 DSH 原生侧栏一致：`示例工作区 A` 标题的未读成功点与侧栏「未读 · 示例会话标题」对应（成功 token 在当前 camel/cognac 主题下呈深橄榄色，并非固定深色）；当前活动调研标题的 1.5s 转圈对应其运行中 Session／子代理（侧栏同时显示进行中/子智能体运行）；`工作区 4` 的 Session 空闲时无点，示例工作区 C 无 Session 窗口无提示。对运行中的 Session 窗格做了一次真实指针聚焦，界面保持正常、窗格焦点/标题提示无异常。
+- **验证边界**：真实 UI 观察到的是上述运行中/未读完成/空闲的渲染与状态对应；没有在真实 UI 人为产生新的完成轮次或批准请求来逐帧观察自动确认、warning/error 状态；这些优先级、失败红点、子代理与焦点→确认/失焦停止的时序由状态派生测试和控制器模拟 DSH 列表覆盖。`clearMain` 是 DSH `0.3.0-rc.4` 的内部方法（源码/构建内名称已核对并做能力检测），不是公开类型成员；升级 DSH 后必须重新验证。DSH 内存阅读记录仍会在其宿主重启/状态插件重载时清空；宿主整页失焦仍由 DSH 自己抑制确认，工作台只镜像窗格焦点。
+- **状态与清理**：本次只读取用户现有工作区和运行中的 Session，没有发送消息、审批、手动标未读或改写文档；重载后没有遗留错误界面或临时工作台。重载前把磁盘 `workbench-state.json` 备份到工作区 `.tmp`，验证后逐字段比较 **0 处差异**（4 工作区、10 apps、2 documents、活动页保持当前调研工作区）。验证用缩放截图、备份和其他临时文件已删除；未执行跨重启/Windows/Linux/DSH Web。
 
 ## 0.16.0 结论
 

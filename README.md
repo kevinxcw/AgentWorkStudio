@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.16.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.17.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -26,6 +26,12 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
+
+### 0.17.0：Session 焦点同步与工作区状态提示
+
+- **聚焦工作台 Session 与 DSH 原生状态同步**：在工作台活动工作区里，真实可见、未收起且被聚焦的 Session 窗口会通过 `uiWorkspace.openSession` 成为 DSH 的 `mainView`；从它切到编辑器、文件、终端、浏览器、其他工作区，或把该窗口收起时，会释放隐藏的 `mainView`，让 DSH 停止已读确认。再次聚焦 Session 继续同步；切换子代理会话保留精确的父/模式路由。侧边栏的转圈、待交互和完成未读仍由 DSH 自己的状态表与宿主阅读记录驱动，工作台不轮询、不维护第二份未读状态，也不调用 `mark()` 冒充已读。退出工作台模式或卸载插件时，会恢复原生 DSH 的真实 Session 选择。
+- **工作区标题的聚合提示**：每个工作台工作区标题只统计该工作区已打开的 Session 窗口（编辑器、文件、终端、浏览器、`dsh-terminal` 标签和不在此工作区的 Session 不计入），直接读取 DSH 根级 `useSessionStatus` 与 `useSessions`。显示一个最高优先级状态：待批准／待确认计划／待回答 → `warning` 点（`--dsw-alias-state-warn-primary`，琥珀色系）；有会话或子代理运行中 → 与 DSH `StateDot` 同几何和动画的转圈（`--dsw-alias-label-tertiary`）；未读完成失败 → `error` 红点（`--dsw-alias-state-error-primary`）；未读成功完成 → `done` 绿点（`--dsw-alias-state-success-primary`）；都没有则不显示。提示带可访问标签和数量，是瞬时派生值，不写入 schema、文档或持久状态；焦点查看中的完成仍按 DSH 原规则确认，宿主重载会按 DSH 自身限制清空内存未读记录。
+- **验证与边界**：自动测试 **21 文件、211/211 通过**，覆盖每工作区归属、重复 Session 去重、优先级、失败红点、子代理运行、焦点→主视图/失焦释放/收起/切工作区/退出恢复，以及真实构建验收。真实 DSH Desktop `0.3.0-rc.4` 重新载入后看到工作台标题与原生侧栏同源：示例工作区 A 的未读成功点、活动调研工作区的运行中转圈、空闲工作区无标记；点击运行中的 Session 窗格后界面与状态正常。未在真实 UI 人为制造一次新的完成事件来逐帧观察自动确认，该时序由 DSH 原生阅读机制与控制器自动测试覆盖。`clearMain` 是当前 DSH 的内部方法（已做能力检测），升级 DSH 后必须复验；详见 [STATUS.md](docs/STATUS.md)。
 
 ### 0.16.0：本地 HTML 预览与默认浏览器交接
 
@@ -248,6 +254,8 @@ src/client/workbenchController.ts      全局模式、Session 引用、保存、
 src/client/nativeBridge.ts             捕获真实 DSH main 页面并转成工作台窗口
 src/client/ui/panes/BrowserPane.tsx    DSH guest lease 浏览器窗口、导航、历史/密码入口与显式填入
 src/client/ui/state/htmlPreviewRefresh.ts      已保存 HTML 预览的瞬态刷新信号
+src/client/ui/state/sessionStatus.ts           每工作区 Session 集合与 DSH 状态优先级纯派生
+src/client/ui/components/WorkspaceSessionStatus.tsx  标题点/转圈，读取 useSessionStatus/useSessions
 src/client/ui/components/BrowserDataDialog.tsx     工作台自己的浏览历史与密码管理面板
 src/client/ui/WorkbenchPanel.tsx       工作区标签与右键菜单、全局新建入口、rAF 合并拖动层、焦点管理
 src/client/ui/components/NewWindowDialog.tsx       统一新建窗口：类型/设置/四向位置/文件浏览器

@@ -1,0 +1,67 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+const read = (relative: string): string =>
+  readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
+
+describe('workspace Session status contracts', () => {
+  it('derives the title indicator from DSH useSessionStatus instead of another state channel', () => {
+    const panel = read('src/client/ui/WorkbenchPanel.tsx')
+    const component = read('src/client/ui/components/WorkspaceSessionStatus.tsx')
+    const projection = read('src/client/ui/state/sessionStatus.ts')
+    expect(panel).toContain("typeof dsh?.useSessionStatus === 'function' ? dsh.useSessionStatus")
+    expect(panel).toContain('<WorkspaceSessionStatusIndicator')
+    expect(panel).toContain('aria-describedby={workspaceSessionStatusLabelId(page.id)}')
+    expect(component).toContain('useSessionStatus')
+    expect(component).toContain('deriveWorkspaceSessionStatus')
+    expect(component).toContain('data-testid={`workspace-session-status-${pageId}`}')
+    expect(component).toContain('session-state-spinner')
+    expect(component).toContain('session-state-dot')
+    expect(component).not.toContain('setInterval')
+    expect(component).not.toContain('sessionStatus.mark')
+    expect(projection).toContain("if (app?.kind !== 'session'")
+    expect(projection).toContain("if (app?.kind !== 'session' || !app.sessionId || seen.has(app.sessionId))")
+
+    const controller = read('src/client/workbenchController.ts')
+    expect(component).not.toContain('fetch(')
+    expect(projection).not.toContain('fetch(')
+    expect(controller).not.toContain("sessionStatus.mark")
+    expect(controller).not.toContain('setInterval')
+    expect(controller).toContain('private readonly sessionRetainWarnings')
+  })
+
+  it('uses DSH StateDot geometry and semantic tokens for every title indicator state', () => {
+    const css = read('src/client/ui/styles.css')
+    expect(css).toContain('.aws-root .workspace-session-status {')
+    expect(css).toContain("color: var(--dsw-alias-state-success-primary);")
+    expect(css).toContain("color: var(--dsw-alias-state-warn-primary);")
+    expect(css).toContain("color: var(--dsw-alias-state-error-primary);")
+    expect(css).toContain("color: var(--dsw-alias-state-idle-primary);")
+    expect(css).toContain('color: var(--dsw-alias-label-tertiary);')
+    expect(css).toContain('animation: aws-state-dot-rotate 1.5s linear infinite;')
+    expect(css).toContain('animation: aws-state-dot-breathe-left 1.5s ease-in-out infinite;')
+    expect(css).toContain('animation: aws-state-dot-breathe-right 1.5s ease-in-out infinite;')
+    expect(css).toContain('@media (forced-colors: active)')
+    expect(css).toContain('@media (prefers-reduced-motion: reduce)')
+    expect(css).toContain('width: 10px;')
+    expect(css).toContain('width: 14px;')
+  })
+
+  it('mirrors focused Session windows into DSH native mainView and releases it on blur', () => {
+    const controller = read('src/client/workbenchController.ts')
+    expect(controller).toContain('private focusedSessionTarget')
+    expect(controller).toContain('if (!state.modeEnabled || !state.focusedPaneId) return null')
+    expect(controller).toContain('collectPaneIds(page.layout).includes(state.focusedPaneId)')
+    expect(controller).toContain("if (app?.kind !== 'session' || !app.sessionId) return null")
+    expect(controller).toContain('uiWorkspace.openSession(desired.target)')
+    expect(controller).toContain('private releaseViewedSession')
+    expect(controller).toContain("const clearMain = uiWorkspace?.clearMain")
+    expect(controller).toContain('clearMain.call(uiWorkspace)')
+    expect(controller).toContain('this.ctx.layout.selectPanel(PANEL_KEY)')
+    expect(controller).toContain('if (current !== null) this.releaseViewedSession()')
+    expect(controller).toContain('this.restoreNativeMainView(target)')
+    expect(controller).toContain('childSessionId: app.sessionId')
+    expect(controller).toContain('this.scheduleViewedSessionSync()')
+    expect(controller).not.toContain('uiSession.sessionStatus.mark')
+  })
+})

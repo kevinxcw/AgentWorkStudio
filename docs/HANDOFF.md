@@ -1,10 +1,11 @@
-# Handoff — DSH 平铺式工作台 0.16.0
+# Handoff — DSH 平铺式工作台 0.17.0
 
-更新：2026-12-20。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。当前实现以 **0.16.0** 的本地 HTML 预览/默认浏览器交接、**0.15.1** 的窗口交互修复、**0.15.0** 的订阅隔离/帧合并/轻量动画、**0.14.0** 的自适应网格/空白尾区/固定弹窗、**0.13.0** 的原位收起与 Session 选择器、0.12.0 的浏览器数据/填充、0.11.1 的原生 WebView 恢复和 STATUS 为准；0.9.0 及更早细节保留为历史。
+更新：2026-12-21。先读 [STATUS.md](STATUS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)，目标和边界见 [PROJECT_GOAL.md](PROJECT_GOAL.md)、[README.md](../README.md)。当前实现以 **0.17.0** 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合、**0.16.0** 的本地 HTML 预览/默认浏览器交接、**0.15.1** 的窗口交互修复、**0.15.0** 的订阅隔离/帧合并/轻量动画、**0.14.0** 的自适应网格/空白尾区/固定弹窗、**0.13.0** 的原位收起与 Session 选择器、0.12.0 的浏览器数据/填充、0.11.1 的原生 WebView 恢复和 STATUS 为准；0.9.0 及更早细节保留为历史。
 
 ## 当前状态
 
-- 包 `@local/agent-work-studio`，版本 **0.16.0**，纯 DSH Host + Client 插件；最终构建已重新载入运行中的 DSH。自动测试 **19 文件 200/200**。
+- 包 `@local/agent-work-studio`，版本 **0.17.0**，纯 DSH Host + Client 插件；最终构建已重新载入运行中的 DSH。自动测试 **21 文件 211/211**。
+- 0.17.0 新增工作台焦点同步与工作区状态提示：仅活动页中可见、未收起、未被全屏窗格遮挡的聚焦 Session 窗口镜像到 DSH `mainView`（`uiWorkspace.openSession`）；焦点移到非 Session 窗格/切页/收起时释放（feature-detected `uiWorkspace.clearMain`，之后恢复 `PANEL_KEY`）；退出/卸载恢复最近合法原生选择。每工作区标题用 DSH `useSessionStatus`/`useSessions` 聚合打开的 Session 窗口：warning 待处理 > ongoing 运行（含子代理）> error 未读失败 > done 未读成功；颜色/几何/动画与 DSH `StateDot` 对齐。schema 仍 **10**，无新持久字段。
 - 0.16.0 新增本机 HTML 只读预览：文件树单击 `.html/.htm` 默认进入工作台 `browser` 预览窗（`app.htmlPath`+`directory`，不建 document）；预览工具栏/文件右键可显式「编辑源码」；编辑器 dirty 时「保存并预览」先写盘、失败不预览。Host `HtmlPreviewServer` 随机 loopback 端口/capability/目录 rootId，只 GET/HEAD、仅 HTML 所在目录非隐藏常规文件、拒绝隐藏/逃逸/穿越/大文件，no-store/nosniff/no-referrer；预览仍走 DSH guest。工具栏「用默认浏览器打开」普通浏览器交校验 URL，预览经 `html-preview/open-external` 映射当前预览 URL 到真实 HTML/外部 URL；旧 Edge 专属 UI 移除。schema **10**；旧 1–9 兼容。
 - 0.15.1 修复：收起窗口的焦点环仅覆盖 36px 标题栏；全屏定位从 `.pane-slot` 移到 `.pane-frame`，恢复相对 `.page-surface` 覆盖整个工作区；新建窗口左侧说明文字正常换行，中心格改为「自适应」单选并按非 focus `chooseInsertionSlot` 分配；Session 工作区分组默认折叠、点击展开，搜索时自动展开。真实验证见 STATUS 0.15.1；界面操作均已恢复，未改用户布局/文档。
 - 0.15.0 把工作台 context 改为稳定动作 + `useWorkbenchState(selector)`；所有重叶子窗格 memo，DSH sessions/workspace/theme 只在具体消费者处窄订阅。面板不再因流式 token 用量/更新时间或无关焦点/保存字段重渲染整个会话树。收起/全屏几何与焦点 chrome 改内联样式/独立焦点环，隐藏内容立即跳过布局/绘制；BlankTail 改 CSS 容器查询无强制布局；拖动 rAF 合并，关闭立即提交，仅持久字段更改才保存。补回焦点/尾区/内容/标题栏位移轻量动画，不恢复整窗网格/FLIP 过渡。
@@ -12,11 +13,19 @@
 - 0.14.0 把分割布局改成显式 Grid，修复单子项收起时 `flex-grow` 导致只填一半的留白；只有一列没有任何展开窗口时才产生真正空白尾区，可单击创建或拖动窗口填入。新建窗口弹窗外框固定 790×680（受视口夹取），内部滚动/留白。schema 仍 9。
 - 0.13.0 新增原位收起（`collapsedPaneIds` 仅运行时，schema 仍 9；不卸载内容、标题栏保留）与按 DSH 工作区分组的 Session 选择器（隐藏 subagent/side/已归档/空白，工作区可展开折叠）。真实 DSH 已验证收起/恢复与选择器组计数和折叠；详情见 STATUS 的 0.13.0。
 - **浏览器路线不再回退到 0.11.0 远程画面**：`RemoteBrowserManager`、canvas `BrowserSurface`、远程帧流/CDP/输入桥和远程 `browser/*` 路由均已删除。0.11.1 恢复了 DSH guest lease/原生 WebView；0.12.0 只在该原生 WebView 上增加历史、密码库和显式填入。0.12.0 新建的 `BrowserDataDialog.tsx` 是历史/密码 UI，不是已删除的 0.11.0 canvas 组件。
-- 用户当前 state 已由 Host 从 **schema 9 迁到 10**；0.16.0 验证后恢复原 4 工作区、8 apps、2 documents 与原活动工作区，除 schema 字段外仅一个既有 示例文档的持久滚动偏移差 9px（1815→1806），未保留临时工作区/窗口/fixture 或改写用户文档。不要用旧 schema 9 备份回写。`browser/history.json` 与 0.11.0 同格式，会复用其已有历史；`browser/profile` 是 0.11.0 遗留的独立 Edge profile，**当前不读取/不写**，不应当作 Cookie 或登录状态来使用。`browser/credentials.gcm.json` 为 0.12.0 自有密码库格式（空库也可能有该加密文件）。
+- 用户磁盘 state 已是 **schema 10**（0.16.0 由 Host 从 schema 9 迁来）；0.17.0 验证时保持 4 工作区、10 apps、2 documents 和当前调研活动页，逐字段与重载前备份一致，未保留临时工作区/窗口/fixture 或改写用户文档。不要用旧 schema 9 备份回写。`browser/history.json` 与 0.11.0 同格式，会复用其已有历史；`browser/profile` 是 0.11.0 遗留的独立 Edge profile，**当前不读取/不写**，不应当作 Cookie 或登录状态来使用。`browser/credentials.gcm.json` 为 0.12.0 自有密码库格式（空库也可能有该加密文件）。
 - 0.12.0 真实 DSH 验证：在空白「工作区 4」打开本地登录 fixture，历史新增/搜索/删除、密码新增/显示隐藏/填入/删除均走真实 UI；页面脚本确认输入事件后为 5/17 字符且未提交。测试后已清掉 fixture 记录并恢复用户工作区。详见 STATUS 的 0.12.0 验证；不要保留测试账号。
 - 原 0.10.0 真实验证（macOS 0.3.0-rc.4）：新窗口浏览器加载 example.com；本地页 JS 点击、同标签链接、后退/前进、非法 `file:` 拒绝；`target=_blank` 经 DSH bridge 新开第二个浏览器窗口；整页 reload 后两个窗口按保存 URL 恢复并重新加载。详见 STATUS。
 - **Edge 边界**：没有读取/解密 Edge 账号、Cookie 或密码，也没有读取 Edge 的 Keychain 条目。`0.12.0` 的密码库主密钥是单独的工作台 Keychain 条目；别把 Edge profile/Login Data/Edge Keychain 接入插件。CUA 对 Edge 的窗口访问审批超时，未实机点击「在 Edge 打开」或启动 `open -a Microsoft Edge`；只覆盖 Host 校验、无 shell 命令构造/spawn 失败的单测。
 - 本机已安装 `/Applications/LibreOffice.app`（26.8.3.1，Homebrew cask）。DOCX/PPTX 只读预览依赖它；不是 npm 依赖。macOS Fontconfig 配置必须保留，否则 DOCX/PPTX 中文为空白。
+
+## 0.17.0 Session 焦点同步与工作区状态提示
+
+1. **不要另造状态源。** 标题提示的归属、优先级、子代理计数全部在 `src/client/ui/state/sessionStatus.ts`；`WorkspaceSessionStatusIndicator` 以 `dsh.useSessionStatus` / `dsh.useSessions` 订阅 DSH 根级状态（`WorkbenchPanel` 只传 hook 引用）。不要轮询、加 Host 路由、写 `WorkbenchState`、schema 或 `mark()`。`sessionIdsForPage` 只看真实 `kind==='session'` app，排除 `dsh-terminal`；状态优先级必须保留 warning > ongoing > unread(error 优先于 done) 与空闲不显示。
+2. **视觉跟 DSH tokens。** warning=`--dsw-alias-state-warn-primary`（待批准/计划确认/提问），done=`--dsw-alias-state-success-primary`（未读成功），error=`--dsw-alias-state-error-primary`（未读失败），ongoing 转圈=`--dsw-alias-label-tertiary`。`SessionStateDot`/`.session-state-*` CSS 镜像 DSH `StateDot`：实心点 10px 槽/6px 核心，转圈 14px、1.5s 旋转+呼吸弧，保留 forced-colors 与 reduced-motion。不要把警告改成自定义深色或写死 hex；Camel/cognac 主题下 success token 可能看起来较深/橄榄，不代表可换成 idle 色。
+3. **DSH 已读机制与镜像。** DSH `ui-session-status` 只确认“可见且聚焦的主视图”所保留的 `mainView` Session；工作台自带 `focusedPaneId` 不会自动改变它。`WorkbenchController.focusedSessionTarget` 只接受 `modeEnabled`、活动页 layout 中、当前 `focusedPaneId`、未在 `collapsedPaneIds`、未被另一 `expandedPaneId` 遮住的 Session app；子代理用精确 `{parentSessionId,childSessionId,mode}`。`syncViewedSession` 通过 `scheduleViewedSessionSync` 微任务合并：有目标时 `uiWorkspace.openSession(target)`，无目标且当前有 mainView 时 `uiWorkspace.clearMain()`，两次都要 `ctx.layout.selectPanel(PANEL_KEY)` 留在工作台。不要用 `sessionStatus.mark()`、自写已读/未读、让后台页/非 Session 窗格继续视为查看，或把 `focusedPaneId` 改成持久字段。
+4. **关键实现依赖与边界。** `uiWorkspace.openSession` 是公开 Client 服务方法；`clearMain` 在 DSH `0.3.0-rc.4` 的 `dsh-client-ui-workspace/lib/client.js` 保留名称、存在于实例但不在公开类型声明中，所以用 `typeof uiWorkspace?.clearMain === 'function'` 检测并只警告一次，不要将未检测的直接调用当长期稳定 SDK。升级 DSH 后重读 `dsh-client-ui-workspace`、`ui-session-status` 的 `acknowledge.ts/status.ts` 并实机复验。`lastViewedSession` 只在退出模式（若 main 已清）或 dispose 恢复原生真实选择，已存在 main 时不要重复 `openSession`。DSH 仍按整页 visibility/focus、binding openState 和已加载完成轮次确认；我们只纠正窗格焦点归属。状态表在宿主内存，DSH Host/状态插件重启会按原规则重置未读。
+5. **测试与真实验证。** `tests/sessionStatus.test.ts` 5 项纯派生；`tests/sessionStatusContracts.test.ts` 3 项 source/tokens/hook/mirror 契约；`tests/controller.test.ts` 真实类 + 动态模拟 DSH 列表新增 3 项并扩展现有 fixture（`openSession/clearMain` 会改 `retainedBy.mainView`）。**21 文件 211/211**，typecheck、双 strict、build（Client 5,629.26 kB/gzip 1,780.52 kB，仅既有 PDF.js warning）、audit(0)、diff、pack(33 files/约1.9MB) 通过。真实 DSH 重载最终构建后放大截图核对：示例工作区 A 未读成功点、活动调研运行中转圈、工作区4空闲无点，与 DSH 侧栏 AX/视觉一致；点击运行中 Session 窗格聚焦后界面正常。没有在真实 UI 人为制造新完成/待批准事件，也没清除用户未读提醒；新增焦点确认/失焦停止/错误/warning 的时序由自动测试覆盖。验证用截图/备份已清理，磁盘工作台 state 与验证前备份逐字段相同。
 
 ## 0.16.0 本地 HTML 预览
 

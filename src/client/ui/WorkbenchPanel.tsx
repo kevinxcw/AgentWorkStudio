@@ -42,6 +42,10 @@ import {
 import { PageSurface } from './components/PageSurface'
 import { ContextMenu } from './components/ContextMenu'
 import { NewWindowDialog } from './components/NewWindowDialog'
+import {
+  WorkspaceSessionStatusIndicator,
+  workspaceSessionStatusLabelId,
+} from './components/WorkspaceSessionStatus'
 
 export interface WorkbenchPanelProps {
   controller: WorkbenchController
@@ -237,6 +241,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const renderSlot = dsh?.renderSlot
   const SessionProvider = dsh?.SessionProvider
   const useSessions = typeof dsh?.useSessions === 'function' ? dsh.useSessions : undefined
+  const useSessionStatus = typeof dsh?.useSessionStatus === 'function' ? dsh.useSessionStatus : undefined
   const useWorkspaces = typeof dsh?.useWorkspaces === 'function' ? dsh.useWorkspaces : undefined
   const useTheme = typeof dsh?.useTheme === 'function' ? dsh.useTheme : undefined
   const state = snapshot.state
@@ -694,12 +699,17 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
                         type="button"
                         aria-current={selected ? 'page' : undefined}
                         aria-label={`${label}${selected ? '，当前工作区' : ''}${dropPending ? '，停留后切换' : ''}`}
+                        aria-describedby={workspaceSessionStatusLabelId(page.id)}
                         title="单击切换工作区，双击或右键重命名"
                         data-testid={`page-tab-${page.id}`}
                         onClick={() => controller.dispatch({ type: 'setActivePage', pageId: page.id })}
                         onDoubleClick={() => beginPageRename(page.id, page.name)}
                       >
-                        {label}
+                        <span className="page-tab-label">{label}</span>
+                        <WorkspaceSessionStatusIndicator
+                          pageId={page.id}
+                          useSessionStatus={useSessionStatus}
+                        />
                       </button>
                     )}
                     <button

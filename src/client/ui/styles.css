@@ -292,6 +292,8 @@
 }
 
 .aws-root .page-tab {
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
   max-width: 182px;
   overflow: hidden;
@@ -305,6 +307,185 @@
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.aws-root .page-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * Workspace-title Session status is a projection of DSH's own Session status
+ * table. Geometry and animation mirror DSH StateDot; every color comes from
+ * its live semantic tokens so light/dark themes stay in sync with the sidebar.
+ */
+.aws-root .workspace-session-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 5px;
+  vertical-align: -2px;
+}
+
+.aws-root .session-state-dot {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+}
+
+.aws-root .session-state-dot::after {
+  content: '';
+  position: absolute;
+  inset: 20%;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.aws-root .session-state-dot[data-state='done'] {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.aws-root .session-state-dot[data-state='warning'] {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.aws-root .session-state-dot[data-state='error'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.aws-root .session-state-dot[data-state='idle'] {
+  color: var(--dsw-alias-state-idle-primary);
+}
+
+.aws-root .session-state-spinner {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.aws-root .session-state-spinner-track,
+.aws-root .session-state-spinner-arc {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.16667px solid currentColor;
+  border-radius: 50%;
+}
+
+.aws-root .session-state-spinner-track {
+  inset: 0.875px;
+  opacity: 0.25;
+}
+
+.aws-root .session-state-spinner-rotor {
+  position: absolute;
+  inset: 0;
+  animation: aws-state-dot-rotate 1.5s linear infinite;
+  will-change: transform;
+}
+
+.aws-root .session-state-spinner-clip {
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.aws-root .session-state-spinner-clip[data-side='left'] {
+  left: 0;
+}
+
+.aws-root .session-state-spinner-clip[data-side='right'] {
+  right: 0;
+}
+
+.aws-root .session-state-spinner-arc {
+  top: 0.875px;
+  width: calc(200% - 1.75px);
+  height: calc(100% - 1.75px);
+  forced-color-adjust: none;
+  will-change: transform;
+}
+
+.aws-root .session-state-spinner-clip[data-side='left'] .session-state-spinner-arc {
+  left: 0.875px;
+  border-color: currentColor transparent transparent currentColor;
+  transform: rotate(81deg);
+  animation: aws-state-dot-breathe-left 1.5s ease-in-out infinite;
+}
+
+.aws-root .session-state-spinner-clip[data-side='right'] .session-state-spinner-arc {
+  right: 0.875px;
+  border-color: currentColor currentColor transparent transparent;
+  transform: rotate(-81deg);
+  animation: aws-state-dot-breathe-right 1.5s ease-in-out infinite;
+}
+
+@keyframes aws-state-dot-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes aws-state-dot-breathe-left {
+  0%,
+  100% {
+    transform: rotate(99deg);
+  }
+  50% {
+    transform: rotate(62.5deg);
+  }
+}
+
+@keyframes aws-state-dot-breathe-right {
+  0%,
+  100% {
+    transform: rotate(-99deg);
+  }
+  50% {
+    transform: rotate(-62.5deg);
+  }
+}
+
+@media (forced-colors: active) {
+  .aws-root .session-state-spinner-clip[data-side='left'] .session-state-spinner-arc {
+    border-color: CanvasText transparent transparent CanvasText;
+  }
+
+  .aws-root .session-state-spinner-clip[data-side='right'] .session-state-spinner-arc {
+    border-color: CanvasText CanvasText transparent transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aws-root .session-state-spinner-rotor,
+  .aws-root .session-state-spinner-clip[data-side='left'] .session-state-spinner-arc,
+  .aws-root .session-state-spinner-clip[data-side='right'] .session-state-spinner-arc {
+    animation: none;
+    will-change: auto;
+  }
+}
+
+.aws-root .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .aws-root .page-tab-close {

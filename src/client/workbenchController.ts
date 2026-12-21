@@ -39,6 +39,13 @@ interface HeldSession {
   reference: any
 }
 
+interface ViewedSessionTarget {
+  /** Stable Session identity used to compare with DSH's mainView row. */
+  sessionId: string
+  /** Public `uiWorkspace.openSession` target, including subagent routes. */
+  target: any
+}
+
 /** Capabilities the sidebar bridge lends to the controller-owned workbench. */
 export interface WorkbenchSidebarBridge {
   viewForDshTerminal(app: any, paneId: string): any
@@ -88,6 +95,9 @@ export class WorkbenchController {
   private unsubscribeSessionList: (() => void) | undefined
   private readonly sessionRetainWarnings = new Set<string>()
   private sessionSyncScheduled = false
+  private viewedSessionSyncScheduled = false
+  private lastViewedSession: ViewedSessionTarget | undefined
+  private readonly viewedSessionWarnings = new Set<string>()
 
   constructor(private readonly ctx: any) {}
 
@@ -109,7 +119,11 @@ export class WorkbenchController {
   start(): void {
     if (this.started || this.disposed) return
     this.started = true
-    this.unsubscribeSessionList = this.ctx.sessions?.list?.subscribe?.(() => this.scheduleSessionSync())
+    this.unsubscribeSessionList = this.ctx.sessions?.list?.subscribe?.(() => {
+      this.rememberCurrentViewedSession()
+      this.scheduleSessionSync()
+      this.scheduleViewedSessionSync()
+    })
     void this.boot()
   }
 
@@ -136,6 +150,131 @@ export class WorkbenchController {
 
   getSessionReference(appId: string): any | undefined {
     return this.sessionReferences.get(appId)?.reference
+  }
+
+  /**
+   * Mirror workbench focus into DSH's own mainView selection. Only a visible
+   * Session window in the active workspace counts as viewed; other panes
+   * release the hidden mainView so DSH stops read acknowledgements.
+   */
+  private scheduleViewedSessionSync(): void {
+    if (this.viewedSessionSyncScheduled || this.disposed) return
+    this.viewedSessionSyncScheduled = true
+    queueMicrotask(() => {
+      this.viewedSessionSyncScheduled = false
+      this.syncViewedSession()
+    })
+  }
+
+  private rememberCurrentViewedSession(): void {
+    const current = this.currentSessionId()
+    if (!current || this.lastViewedSession?.sessionId === current) return
+    this.lastViewedSession = { sessionId: current, target: current }
+  }
+
+  private focusedSessionTarget(state: WorkbenchState): ViewedSessionTarget | null {
+    if (!state.modeEnabled || !state.focusedPaneId) return null
+    if (state.collapsedPaneIds.includes(state.focusedPaneId)) return null
+    if (state.expandedPaneId !== null && state.expandedPaneId !== state.focusedPaneId) return null
+    const page = state.pages.find((candidate) => candidate.id === state.activePageId)
+    if (!page?.layout || !collectPaneIds(page.layout).includes(state.focusedPaneId)) return null
+    const pane = state.panes[state.focusedPaneId]
+    const app = pane ? state.apps[pane.appId] : undefined
+    if (app?.kind !== 'session' || !app.sessionId) return null
+    const target = app.sessionParentId && app.sessionMode
+      ? {
+          parentSessionId: app.sessionParentId,
+          childSessionId: app.sessionId,
+          mode: app.sessionMode,
+        }
+      : app.sessionId
+    return { sessionId: app.sessionId, target }
+  }
+
+  private syncViewedSession(): void {
+    if (this.disposed) return
+    const state = this.snapshot.state
+    if (!state) return
+    this.rememberCurrentViewedSession()
+    if (!state.modeEnabled) return
+    const current = this.currentSessionId()
+    const desired = this.focusedSessionTarget(state)
+    if (desired) {
+      if (current === desired.sessionId) {
+        // Preserve the exact route (including a subagent address) for restore.
+        this.lastViewedSession = desired
+        return
+      }
+      this.selectViewedSession(desired)
+      return
+    }
+    if (current !== null) this.releaseViewedSession()
+  }
+
+  private selectViewedSession(desired: ViewedSessionTarget): void {
+    const uiWorkspace = this.ctx.uiWorkspace
+    if (typeof uiWorkspace?.openSession !== 'function') return
+    try {
+      uiWorkspace.openSession(desired.target)
+      this.lastViewedSession = desired
+      // Native reveal selects Conversation; workbench remains the visible main.
+      this.ctx.layout.selectPanel(PANEL_KEY)
+    } catch (error) {
+      this.warnViewedSessionOnce('select', 'could not mirror the focused Session', error)
+      this.ctx.layout.selectPanel(PANEL_KEY)
+    }
+  }
+
+  /**
+   * DSH rc.4 has no public clear operation: `clearMain` is the native
+   * uiWorkspace operation used by its own clear/draft paths. Feature-detect it
+   * and never guess another release path if a future DSH renames/removes it.
+   */
+  private releaseViewedSession(): void {
+    const uiWorkspace = this.ctx.uiWorkspace
+    const clearMain = uiWorkspace?.clearMain
+    if (typeof clearMain !== 'function') {
+      this.warnViewedSessionOnce(
+        'clear',
+        'DSH uiWorkspace.clearMain is unavailable; the focused window cannot stop read acknowledgement',
+      )
+      return
+    }
+    try {
+      clearMain.call(uiWorkspace)
+      // clearMain selects Conversation too; keep the workbench main visible.
+      this.ctx.layout.selectPanel(PANEL_KEY)
+    } catch (error) {
+      this.warnViewedSessionOnce('clear', 'could not release the hidden mainView', error)
+    }
+  }
+
+  /** Return native UI to a real selected Session when workbench hands control back. */
+  private restoreNativeMainView(panel: string | null): void {
+    const current = this.currentSessionId()
+    if (current) {
+      this.rememberCurrentViewedSession()
+      return
+    }
+    const saved = this.lastViewedSession
+    const uiWorkspace = this.ctx.uiWorkspace
+    if (!saved || !this.ctx.sessions?.list?.getSnapshot?.().byId?.[saved.sessionId]
+      || typeof uiWorkspace?.openSession !== 'function') return
+    try {
+      uiWorkspace.openSession(saved.target)
+      this.ctx.layout.selectPanel(panel)
+    } catch (error) {
+      this.warnViewedSessionOnce('restore', 'could not restore the native mainView', error)
+    }
+  }
+
+  private warnViewedSessionOnce(key: string, message: string, error?: unknown): void {
+    if (this.viewedSessionWarnings.has(key)) return
+    this.viewedSessionWarnings.add(key)
+    console.warn(
+      `[agent-work-studio] ${message}:`,
+      error instanceof Error ? error.message : error ?? key,
+    )
   }
 
   setSidebarBridge(bridge: WorkbenchSidebarBridge | undefined): void {
@@ -365,6 +504,7 @@ export class WorkbenchController {
     let target = this.lastNormalPanelId
     if (target !== null && !this.hasMainPanel(target)) target = null
     this.ctx.layout.selectPanel(target)
+    this.restoreNativeMainView(target)
   }
 
   /** Called by the captured native-page bridge when DSH selects another panel. */
@@ -409,9 +549,12 @@ export class WorkbenchController {
     this.unsubscribeSessionList = undefined
     this.sessionRetainWarnings.clear()
     this.sessionSyncScheduled = false
+    this.viewedSessionSyncScheduled = false
+    this.viewedSessionWarnings.clear()
     if (this.saveTimer !== undefined) clearTimeout(this.saveTimer)
     this.clearPendingNativeOpen()
     const current = this.snapshot.state
+    if (current?.modeEnabled) this.restoreNativeMainView(this.activePanelId())
     if (current) void workbenchApi.saveState(toPersistedState(current)).catch(() => undefined)
     for (const held of this.sessionReferences.values()) {
       try {
@@ -445,6 +588,7 @@ export class WorkbenchController {
         if (active !== PANEL_KEY) this.lastNormalPanelId = active
         this.ctx.layout.selectPanel(PANEL_KEY)
       }
+      this.scheduleViewedSessionSync()
       this.scheduleSave()
     } catch (error) {
       if (!this.disposed) this.patch({ booting: false, bootError: errorMessage(error) })
@@ -463,6 +607,7 @@ export class WorkbenchController {
     }
     this.syncSessionReferences(next)
     this.patch({ state: next, saveError: null })
+    this.scheduleViewedSessionSync()
     if (
       !previous
       || previous.schemaVersion !== next.schemaVersion
