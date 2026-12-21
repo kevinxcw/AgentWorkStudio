@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.18.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.18.1`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -26,6 +26,12 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
+
+### 0.18.1：修复窗口拖放失效
+
+- **现象与根因**：拖动时指针浮签还会出现，但拖到其他窗口上不再出现四向贴靠预览，松手也不会移动——看起来像窗口拖动功能消失。0.18.0 把真实窗口移入独立的 `.pane-layer` 宿主后，旧命中检测仍要求“窗口元素必须位于 `.page-surface` 工作区元素内”；portaled 窗口不在该子树中，因此目标始终被判定为无效。
+- **修复**：新增 `src/client/ui/dropTarget.ts`，拖放命中按 `paneId` 在工作台状态中的逻辑归属解析；普通窗口目标与收起窗口的空白尾区不再依赖 DOM 祖先关系，分栏尾区和空工作区仍按其页面元素命中。工作区标签停留切换、自身忽略、四向分区、预览和 reducer 提交不变；不增加持久字段。
+- **验证**：自动测试 **23 文件、222/222 通过**。真实 DSH Desktop 中在临时工作区新建两个文件窗口，用物理指针把右侧窗口拖到左侧窗口下半区：松手前显示「放入下半区」预览，松手后布局实际变为上方目标窗口与下方全宽移动窗口；随后关闭临时工作区和两个临时窗口，恢复原活动工作区。持久状态核对为 **4 工作区、12 apps、2 documents、schema 10**。详见 [STATUS.md](docs/STATUS.md)。
 
 ### 0.18.0：窗口移动/调整不重置浏览位置
 
@@ -265,6 +271,7 @@ src/client/ui/components/WorkspaceSessionStatus.tsx  标题点/转圈，读取 u
 src/client/ui/components/BrowserDataDialog.tsx     工作台自己的浏览历史与密码管理面板
 src/client/ui/WorkbenchPanel.tsx       工作区标签与右键菜单、全局新建入口、rAF 合并拖动层、焦点管理
 src/client/ui/paneHosts.ts             按 paneId 常驻的窗口宿主、从布局锚点同步几何、隐藏/清理
+src/client/ui/dropTarget.ts            拖放命中：按 paneId 状态归属解析门户窗口、尾区与工作区落点
 src/client/ui/components/NewWindowDialog.tsx       统一新建窗口：类型/设置/四向位置/文件浏览器
 src/client/ui/components/ContextMenu.tsx           通用可访问右键菜单
 src/client/ui/components/PageSurface.tsx            空工作区、布局树、rAF 合并分隔线拖动

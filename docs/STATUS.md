@@ -1,6 +1,17 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-21。版本 `0.18.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-21。版本 `0.18.1`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.18.1 结论
+
+`0.18.1` 修复 0.18.0 稳定门户宿主引入的窗口拖放命中回归；持久化 schema 仍 **10**，无新增字段、迁移或 Host 改动，浏览位置保持修复原样保留。
+
+- **根因与现象**：`probeDropTarget` 找到真实窗口或收起尾区后，仍用 `pageElement.contains(...)` 要求它位于 `.page-surface` 内。0.18.0 起窗口常驻在 `.pane-layer` 的按 `paneId` portal host 中，不在该页 DOM 子树里，所以指针拖动能够启动并显示跟随浮签，但拖到任何其他窗口上都不显示贴靠预览，松手也不移动。0.18.0 发布时未完成真实物理标题栏拖动，因此没有捕获这条回归。
+- **实现**：命中解析抽到 `src/client/ui/dropTarget.ts` 的 `probeDropTarget`，支持注入 `elementAtPoint` 供纯单测。标签停留切换、四向分区、rAF 预览与 reducer 提交不变。真实窗格由 `[data-snap-pane-id]` 取目标 pane id，再以 `collectPaneIds(page.layout).includes(paneId)` 反查活动页；无页祖先的收起窗格尾区由 `data-blank-tail-id` + `kind='pane'` 反查所属页；`PageSurface` 内的分栏尾区继续校验 `pageElement.contains(tailElement)`；空工作区仍取 `.page-surface` 的整块矩形。非活动页、未知 pane 与被拖自身均不命中。不得恢复对 portal 窗格/收起尾区的页 DOM 包含判断。
+- **自动验证**：新增 `tests/dropTarget.test.ts` 6 项：无页祖先的 portal 窗格命中并产生正确的右半预览；命中结果交给真实 `movePane` reducer 后实际重排；自身与惰性页目标忽略；portal 中收起窗格尾区按 pane 状态归属命中；页内 split 尾区仍命中、高度≤4px 忽略；工作区标签停留切换与空工作区填充保持。`tests/viewContracts.test.ts` 锁定 `dropTarget.ts` 不再包含 `pageElement.contains(paneElement)`，并检查面板仍调用 `probeDropTarget`。总计 **23 文件、222/222 通过**。
+- **检查**：`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；最终 Client **5,633.61 kB / gzip 1,781.69 kB**，仅既有 PDF.js `import.meta` 警告。`npm audit --omit=dev --cache .npm-cache` 为 0 vulnerabilities；`npm pack --dry-run --cache .npm-cache` 为 **33 files（1.9 MB packed / 6.1 MB unpacked）**。
+- **真实 DSH Desktop（macOS 0.3.0-rc.4）**：最终构建后用 Cmd+R 重新载入 renderer；不改 Host 或持久数据。在用户当前工作区「工作区 4」的右窗格标题栏按下并拖到左窗格上半部，确认出现「放入上半区」预览与高亮矩形；随后拖回原窗格释放，不提交布局变化。为验证真实提交，新建临时「工作区 5」，通过新建窗口对话框创建两个文件目录窗口；用系统指针从右侧窗格标题栏拖到左侧窗格下半部，截图显示目标窗格下半部预览与「放入下半区」，释放后截图显示目标窗口占上半区、被拖窗口占下方全宽，布局实际重排。随后关闭临时工作区和两个临时窗口；顶部只剩原有四个工作区并切回「工作区 4」。最终磁盘 `workbench-state.json` 核对为 **4 工作区、12 apps、2 documents、schema 10、modeEnabled true**，无临时窗口/工作区；未改写文档，也未留下临时文件。
+- **边界**：本轮真实 UI 复核了 portal 普通窗格的目标预览、放弃与成功提交；收起窗格的 portal 尾区投放、跨标签停留切换后的投放由新增命中单测及既有 reducer/控制器测试覆盖，未在真实 UI 逐一重复。未验证 Windows/Linux/DSH Web。Cmd+R 会按预期重建网页视图，这是整页重载而非窗口拖动。
 
 ## 0.18.0 结论
 
