@@ -22,7 +22,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import type { BlankTailTarget, SnapZone, WorkPage, WorkbenchState } from '../../shared/types'
+import type { BlankTailTarget, SnapZone, WorkbenchState } from '../../shared/types'
 import { SESSION_SLOT } from '../constants'
 import type { WorkbenchController } from '../workbenchController'
 import { workbenchApi } from '../api'
@@ -32,7 +32,7 @@ import {
   paneLeafTailPermissions,
 } from './state/layout'
 import { isDocumentDirty, paneDirectory } from './state/workbench'
-import { automaticPaneTitle } from './state/windowPresentation'
+import { automaticPaneTitle, workspaceLabel } from './state/windowPresentation'
 import { probeDropTarget, type DropTarget } from './dropTarget'
 import {
   WorkbenchContext,
@@ -70,10 +70,6 @@ const SNAP_LABEL: Record<SnapZone, string> = {
   top: '放入上半区',
   bottom: '放入下半区',
   fill: '放入空白工作区',
-}
-
-function workspaceLabel(page: WorkPage): string {
-  return page.name.trim() || '未命名工作区'
 }
 
 /** The visible roomy blank tail under a collapsed pane, when it has one. */
@@ -579,6 +575,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
               {state.pages.map((page) => {
                 const selected = page.id === activePage.id
                 const label = workspaceLabel(page)
+                const name = page.name.trim() || '未命名工作区'
                 const dropPending = drag?.pendingPageId === page.id
                 return (
                   <div
@@ -587,6 +584,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
                     } ${renamingPageId === page.id ? 'is-renaming' : ''}`}
                     data-window-id={page.id}
                     data-workspace-tab-id={page.id}
+                    data-workspace-no={page.workspaceNo}
                     key={page.id}
                     onContextMenu={(event) => {
                       event.preventDefault()
@@ -636,7 +634,8 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
                         onClick={() => controller.dispatch({ type: 'setActivePage', pageId: page.id })}
                         onDoubleClick={() => beginPageRename(page.id, page.name)}
                       >
-                        <span className="page-tab-label">{label}</span>
+                        <span className="page-tab-number">#{page.workspaceNo}</span>
+                        <span className="page-tab-label">{name}</span>
                         <WorkspaceSessionStatusIndicator
                           pageId={page.id}
                           useSessionStatus={useSessionStatus}

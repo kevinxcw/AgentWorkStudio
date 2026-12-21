@@ -1,4 +1,4 @@
-import type { AppInstance, AppKind, WorkbenchState } from '../../../shared/types'
+import type { AppInstance, AppKind, WorkPage, WorkbenchState } from '../../../shared/types'
 import { baseName } from './workbench'
 
 const KIND_LABEL: Record<AppKind, string> = {
@@ -11,6 +11,11 @@ const KIND_LABEL: Record<AppKind, string> = {
   browser: '浏览器',
   session: 'DSH 会话',
   'dsh-page': 'DSH 页面',
+}
+
+/** Human label combining the durable workspace number with its editable name. */
+export function workspaceLabel(page: Pick<WorkPage, 'workspaceNo' | 'name'>): string {
+  return `#${page.workspaceNo} ${page.name.trim() || '未命名工作区'}`
 }
 
 /** Automatic title of one app instance, before honouring a user-defined rename. */

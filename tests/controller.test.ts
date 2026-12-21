@@ -3,6 +3,7 @@ import { PANEL_KEY } from '../src/client/constants'
 import { workbenchApi } from '../src/client/api'
 import { WorkbenchController } from '../src/client/workbenchController'
 import { createInitialState, toPersistedState } from '../src/client/ui/state/workbench'
+import { collectPaneIds } from '../src/client/ui/state/layout'
 
 function makeHarness(
   activePanelId: string | null = null,
@@ -407,5 +408,78 @@ describe('WorkbenchController', () => {
       savedContent: '<h1>Two</h1>',
     })
     booted.controller.dispose()
+  })
+
+  it('resolves Session anchors across workspaces and keeps a queued native page attached to its source workspace', async () => {
+    const slotEntries = {
+      main: [{ options: { key: 'plugins' } }],
+      'sidebar.panellist': [{ options: { id: 'plugins', order: 1, label: '插件' } }],
+    }
+    const booted = await bootedController(null, true, slotEntries)
+    await vi.waitFor(() => expect(booted.main()).toBeNull())
+    booted.controller.openSessionFromMain('session-a')
+    await vi.waitFor(() => expect(booted.main()).toBe('session-a'))
+    const sourceState = booted.controller.getSnapshot().state!
+    const sourcePage = sourceState.pages.find((page) => page.id === sourceState.activePageId)!
+    const sessionApp = Object.values(sourceState.apps).find(
+      (app) => app.kind === 'session' && app.sessionId === 'session-a',
+    )!
+    const sessionPaneId = Object.keys(sourceState.panes).find(
+      (paneId) => sourceState.panes[paneId].appId === sessionApp.id,
+    )!
+    const sourceWorkspaceNo = sourcePage.workspaceNo
+
+    booted.controller.dispatch({ type: 'addPage' })
+    const blankState = booted.controller.getSnapshot().state!
+    const blankPage = blankState.pages.find((page) => page.id === blankState.activePageId)!
+    expect(blankPage.workspaceNo).toBe(sourceWorkspaceNo + 1)
+    expect(booted.controller.anchorPaneForSession('session-a')).toBe(sessionPaneId)
+
+    expect(
+      booted.controller.openNativePageWindow('plugins', '插件', undefined, sourcePage.id),
+    ).toBe(true)
+    expect(booted.active()).toBe('plugins')
+    booted.controller.openNativeFromMain('plugins')
+    expect(booted.active()).toBe(PANEL_KEY)
+    const next = booted.controller.getSnapshot().state!
+    const native = Object.values(next.apps).find((app) => app.kind === 'dsh-page')!
+    const nativePaneId = Object.keys(next.panes).find((paneId) => next.panes[paneId].appId === native.id)!
+    expect(collectPaneIds(next.pages.find((page) => page.id === sourcePage.id)!.layout))
+      .toContain(nativePaneId)
+    expect(collectPaneIds(next.pages.find((page) => page.id === blankPage.id)!.layout))
+      .not.toContain(nativePaneId)
+    expect(next.activePageId).toBe(sourcePage.id)
+    expect(next.pages.find((page) => page.id === sourcePage.id)?.workspaceNo).toBe(sourceWorkspaceNo)
+    booted.controller.dispose()
+  })
+
+  it('persists stable workspace numbers and restores them before creating another workspace', async () => {
+    const booted = await bootedController(null, true)
+    booted.controller.dispatch({ type: 'addPage' })
+    booted.controller.dispatch({ type: 'addPage' })
+    const before = booted.controller.getSnapshot().state!
+    expect(before.pages.map((page) => page.workspaceNo)).toEqual([1, 2, 3])
+    await vi.waitFor(() => {
+      const saved = vi.mocked(workbenchApi.saveState).mock.calls.at(-1)?.[0]
+      expect(saved?.pages.map((page) => page.workspaceNo)).toEqual([1, 2, 3])
+      expect(saved?.nextWorkspaceNo).toBe(4)
+    })
+    booted.controller.dispose()
+
+    const secondHarness = makeHarness(null)
+    vi.spyOn(workbenchApi, 'bootstrap').mockResolvedValue({
+      root: '/tmp/home',
+      home: '/tmp/home',
+      state: toPersistedState(before),
+    })
+    const restored = new WorkbenchController(secondHarness.ctx)
+    restored.start()
+    await vi.waitFor(() => expect(restored.getSnapshot().booting).toBe(false))
+    const state = restored.getSnapshot().state!
+    expect(state.pages.map((page) => page.workspaceNo)).toEqual([1, 2, 3])
+    expect(state.nextWorkspaceNo).toBe(4)
+    restored.dispatch({ type: 'addPage' })
+    expect(restored.getSnapshot().state!.pages.at(-1)?.workspaceNo).toBe(4)
+    restored.dispose()
   })
 })

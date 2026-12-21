@@ -133,7 +133,7 @@ describe('browser window state', () => {
     expect(state).toBe(before)
   })
 
-  it('migrates schema 8 and schema 9 to schema 10 while preserving every existing window', () => {
+  it('migrates schema 8, schema 9 and schema 10 to schema 11 while preserving every existing window', () => {
     let state = createInitialState('/tmp/home')
     state = workbenchReducer(state, {
       type: 'createWindow',
@@ -143,7 +143,7 @@ describe('browser window state', () => {
     const legacy: Record<string, unknown> = JSON.parse(JSON.stringify(current))
     legacy.schemaVersion = 8
     const migrated = migratePersistedState(legacy)!
-    expect(migrated.schemaVersion).toBe(10)
+    expect(migrated.schemaVersion).toBe(11)
     expect(migrated.pages).toEqual(current.pages)
     expect(migrated.apps).toEqual(current.apps)
     expect(migrated.documents).toEqual(current.documents)
@@ -155,11 +155,11 @@ describe('browser window state', () => {
       ...toPersistedState(oldWithoutBrowser),
       schemaVersion: 8,
     })
-    expect(migratedPlain?.schemaVersion).toBe(10)
+    expect(migratedPlain?.schemaVersion).toBe(11)
 
     const schemaNine: Record<string, unknown> = { ...current, schemaVersion: 9 }
     const migratedNine = migratePersistedState(schemaNine)
-    expect(migratedNine?.schemaVersion).toBe(10)
+    expect(migratedNine?.schemaVersion).toBe(11)
     expect(migratedNine?.apps).toEqual(current.apps)
   })
 })

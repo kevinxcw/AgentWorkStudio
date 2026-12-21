@@ -240,6 +240,10 @@ export function NewWindowDialog({
   const submit = async () => {
     if (submitting) return
     setError(null)
+    if (!page) {
+      setError('来源工作区已经不存在，请关闭弹窗后从其他窗口重新新建。')
+      return
+    }
     let placement: WindowPlacement | undefined
     if (emptyWorkspace) {
       placement = { targetPaneId: null, zone: 'fill' }
@@ -321,13 +325,18 @@ export function NewWindowDialog({
       } else {
         const nativePage = pages.find((candidate) => candidate.panelId === selectedPanelId)
         if (!nativePage) throw new Error('请选择一个 DSH 页面。')
-        if (!controller.openNativePageWindow(nativePage.panelId, nativePage.title, placement)) {
+        if (!controller.openNativePageWindow(nativePage.panelId, nativePage.title, placement, pageId)) {
           throw new Error('这个 DSH 页面现在无法打开。')
         }
         onClose()
         return
       }
-      dispatch({ type: 'createWindow', spec, ...(placement ? { placement } : {}) })
+      dispatch({
+        type: 'createWindow',
+        spec,
+        ...(placement ? { placement } : {}),
+        targetPageId: pageId,
+      })
       onClose()
     } catch (caught) {
       setError(errorMessage(caught))

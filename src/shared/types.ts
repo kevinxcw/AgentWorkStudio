@@ -1,8 +1,8 @@
 import type { EditorSettings } from './editorSettings.js'
 import type { ImageMime, ReadonlyDocumentKind } from './fileKinds.js'
 
-export const SCHEMA_VERSION = 10
-export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const
+export const SCHEMA_VERSION = 11
+export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const
 
 export type LocalAppKind = 'files' | 'editor' | 'terminal'
 /** Session and native DSH-page windows are composed by the Client half. */
@@ -47,6 +47,12 @@ export type LayoutNode = PaneLeaf | SplitNode
 
 export interface WorkPage {
   id: string
+  /**
+   * Durable, monotonic workspace number. It is the window-ownership coordinate
+   * shown in the UI and preserved across restarts; deleting a workspace never
+   * reuses or renumbers it. Window placement remains determined by `layout`.
+   */
+  workspaceNo: number
   name: string
   /**
    * A workspace can be an empty canvas: windows are inserted by clicking a
@@ -170,6 +176,8 @@ export interface WorkbenchState {
   /** Global display mode. Off keeps the native DSH main column in place. */
   modeEnabled: boolean
   pages: WorkPage[]
+  /** Next never-reused workspace number; persisted with the workspace list. */
+  nextWorkspaceNo: number
   activePageId: string
   panes: Record<string, Pane>
   apps: Record<string, AppInstance>

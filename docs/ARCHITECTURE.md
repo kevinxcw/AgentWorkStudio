@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-21。版本 `0.18.1`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见下文，0.18.0 的稳定窗格宿主与浏览位置保持见下文，**0.18.1 的拖放命中修复见本节下一节**。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
+更新：2026-12-21。版本 `0.19.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见下文，0.18.0 的稳定窗格宿主与浏览位置保持见下文，0.18.1 的拖放命中修复见下文，**0.19.0 的稳定工作区编号与窗口来源归属见下一节**。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
 
 ## 总览
 
@@ -30,11 +30,20 @@ DSH Desktop / DSH Web Client
    ├─ /agent-work-studio/assets/mermaid/mermaid.min.js：按需加载的本地 Mermaid UMD（owner GET）
    ├─ /agent-work-studio/api/html-preview/{open,open-external,resolve}：只读 HTML 预览 URL/默认浏览器映射
    ├─ http://127.0.0.1:<随机端口>/html-preview/<随机 token>/<rootId>/...：仅 GET/HEAD 的目录作用域静态服务
-   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 10）
+   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 11）
    └─ Python PTY bridge
 ```
 
 仍然是单个纯 DSH Host + Client 插件：没有自己的 Electron 壳、第二套认证或另一个 DSH 实例。0.10.0 的浏览器窗口也不自己创建 Electron webview 容器，而是请求 DSH Desktop 主进程已有的、按 lease 审核的隔离 guest。
+
+## 0.19.0 稳定工作区编号与窗口来源归属
+
+1. **编号是持久归属坐标，不是工作区语义。** `WorkPage.workspaceNo` 是正整数，`WorkbenchState.nextWorkspaceNo` 是单调计数器；二者进入持久化状态，schema 升为 **11**。`addPage` 与 `movePaneToNewWorkspace` 都消费并递增计数器，`deletePage/renamePage` 不修改已分配编号，故删除不回收、重排或复用。名称仍是可编辑的显示文本（新建默认「工作区」），编号只用于稳定显示、归属引用和退出还原，绝不与 DSH Workspace、cwd、Session 永久绑定。`isValidPersistedState` 要求每页编号为安全正整数且唯一、`nextWorkspaceNo` 也是安全正整数且大于所有已分配值。schema 1–10 迁移在保留原页序、id、名称、layout、apps、documents 后补 `workspaceNo=1..n` 与 `next=n+1`；不要按旧可编辑名称推断编号，也不要复用随机 `page.id` 展示。
+2. **当前归属由布局实时派生。** 每窗口属于哪个编号只由包含其 pane 的 `pages[].layout` 决定；运行时 `sessionWorkspaceLocation(state, sessionId)` 扫描**所有页面**，优先 `kind==='session'` 的同 Session 窗口（同页先看焦点、再活动页、再稳定页序），没有时回退到该 Session 的 `dsh-terminal` 窗口。它返回 `{pageId, workspaceNo, paneId, appId, kind}`，移动窗口后即时更新，不存在可过期的第二份归属字段。`WorkbenchController.anchorPaneForSession(sessionId)` 复用该解析，再保留旧的焦点/最大 pane 回退供匿名来源使用。以后新增落位逻辑必须跨页解析，不能只看活动页或焦点。
+3. **所有创建动作可带明确目标和激活意图。** `createWindow/openSessionWindow/openNativeWindow/openDshTerminalWindow` 接受可选 `targetPageId` 与 `activate`；`targetPage` 优先已存在目标页、其次 placement 的 `targetPaneId` 所属页，只有两者都未给时才回退活动页；显式目标失效/placement 不属目标布局时 no-op，不回退别页。`createAppInPage(..., activate)` 仅在默认 `activate!==false` 时设置 `activePageId/focusedPaneId/expandedPaneId`；后台自动创建保存布局、apps/panes、文档和 cwd 但不切页、不聚焦、不退出全屏。`NewWindowDialog` 提交携带打开时的 `pageId`，`openNativePageWindow`/pending native open 同带 `targetPageId`；`BrowserPane` 弹出窗口用所属 `pageId` 目标，编辑器目录链接等仍由 placement 反查。不要回到“从当前 activePage 选取后再传 placement”的顺序。
+4. **Agent 自动终端归属与不抢焦点。** `openDshTerminalWindow` 先按 `(sessionId, terminalId)` 在所有页面去重；已有窗口只在明确操作（未带 `activate:false`）时聚焦，后台重复通知返回原 state。无现有身份时，无显式 target/placement 的新终端由 `sessionWorkspaceLocation` 找 Session 窗口所在页，并以该 pane 右侧为 placement；无拥有者且 `activate:false` 不落到活动页。`SidebarRightBridge` 自己的 `webTerminals.watch` 回调一律 `activate:false`；同时从 roster 记录每个 Session 的 `origin==='agent' && state==='running'` 终端 ID，用于识别 DSH 官方 `AgentTerminalOpener` 对同一终端发出的 `openTabIn(sessionId,'terminal',...)` 也属于后台自动打开，不抢焦点或重复创建。用户显式开终端仍走 `placementFromOptions`：先验证 `options.paneId` 属于工作台 pane，否则用跨页 Session 锚点；文件资源路由在第一个 `await` 前捕获锚点，失败不落到无关页。watcher 结束时清理 `agentRunningTerminals`。
+5. **显示与还原边界。** `workspaceLabel(page)` 统一为 `#N 名称`，工作区标签同时渲染独立 `.page-tab-number` 与 `.page-tab-label`，`.page-surface` 及 `.page-tab-shell` 携 `data-workspace-no`；标题/拖动提示/菜单是带编号的完整标签。控制器从持久状态 boot 后恢复相同编号、计数器和布局归属；真实插件停启/重载后由 Host `migratePersistedState` 接收 schema 10 并写回 schema 11，再按恢复布局定位后续后台终端。编号不是新的 layout 算法，也不改变 DSH Session/terminal 真实身份或已有窗口去重语义。
+6. **自动验证与真实边界。** 新增 `tests/windowOwnership.test.ts` 9 项（编号单调/删后不重用/重命名不改/持久还原；schema 7–10 缺编号迁移；非法编号拒绝；后台终端落 Session 页且不抢焦点；Session 移动跟随；旧终端移至别页仍保留且同身份不复制；关闭 Session 后由终端兜底；重启还原；弹窗背景目标/激活、placement 反查、无效目标 no-op）；扩展 `sidebarBridge` 验证 roster 与 DSH 官方自动路径带 `activate:false` 且不带 ambient placement、用户显式终端仍走跨页锚点；`controller` 验证跨页 `anchorPaneForSession`、pending native 页目标、编号保存/重启；`viewContracts` 锁定显示徽标与来源参数。总计 **24 文件、235/235 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check`、`npm audit --omit=dev`（0）与 pack 通过。真实 DSH Desktop `0.3.0-rc.4` 插件重载后：原 schema 10 状态转为 schema 11，4 页编号 `#1–#4`、`nextWorkspaceNo=5`，实际 UI 标签显示编号，切回原活动 `#4` 后活动页恢复，除 schema/编号/计数器外与备份逐字段相同；未留临时窗口/工作区。真实 Agent roster 自动事件未在 UI 人工诱发，自动/官方双通道分类与去重由自动测试覆盖；未验证 Windows/Linux/DSH Web。
 
 ## 0.18.1 拖放命中修复
 

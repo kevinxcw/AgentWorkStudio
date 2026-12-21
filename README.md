@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.18.1`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.19.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -15,6 +15,7 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
 ### 工作区与窗口
 
 - **工作区**是顶部标签；一个工作区可以在同一屏幕上平铺多个**窗口**（Session、插件页、文件目录、编辑器、终端）。非活动工作区保持挂载，切换标签不销毁内部状态。
+- **稳定归属编号**：每个工作区创建时获得永不复用的编号并显示在标签（如 `#4 工作区 4`）；编号与可改名称分开，删除工作区不重排、不回收，重启后保持。窗口归属取它当前所在布局的编号，拖动窗口即更新归属；编号不关联目录或 DSH 原生 Workspace，只用于显示和还原归属。
 - **顶部标签**可单击切换、双击原地重命名；右键标签提供「新建工作区 / 重命名 / 关闭」三个操作。至少保留一个工作区。「新工作区」创建一个真正的空白工作区并把它设为当前；之后在左侧点击 Session/插件，第一个窗口会占满它，也可以使用顶部「新建窗口」或把别处的窗口拖进来。
 - **默认点击 Session 不再新建工作区**：如果同一 Session 已打开，只切回它所在的工作区，不重复创建。否则把它作为一个新窗口放入**当前工作区**，按几何评分选择一个现有窗口的一侧并压缩它。之后分隔线可拖动调整比例。
 - **插件等原页面同样处理**：现有 `main` 页（如「插件」「分屏视图」等）第一次点击会平铺进当前工作区；重复点击只聚焦已有工作区，不再新增重复窗口。generic main bridge 仍在。
@@ -26,6 +27,13 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
+
+### 0.19.0：稳定工作区编号与窗口来源归属
+
+- **永不重用的工作区编号（schema 11）**：`WorkPage.workspaceNo` 与 `WorkbenchState.nextWorkspaceNo` 随状态持久化；新工作区取下一个单调值，删除后不复用、不重排，名称仍可单独修改。顶部标签显示固定编号徽标与名称，弹窗、菜单与拖动提示的完整标签也带编号。旧 schema 1–10 合法状态迁移时按原页序编号并保留原名称、布局、窗口、文档，不会移动窗口。
+- **归属来自窗口当前所在的工作区**：Agent 在后台为某个 Session 创建持久终端时，不再落到正在浏览的活动工作区，而是跨全部工作区找该 Session 的窗口，在它所在编号内靠它右侧创建；没有 Session 窗口时回退到同 Session 的终端窗口。用户移动 Session 后后续自动终端跟随新编号，已被用户移到别处的旧终端保持原位。已有 `(sessionId, terminalId)` 去重优先；重复后台通知不切页、不抢焦点；后台自动创建保留当前浏览页、焦点与全屏状态。
+- **明确来源新建**：统一新建弹窗锁定打开时的目标工作区，创建时即使活动页改变也不改落点；原生页面首次捕获同样记住目标；浏览器弹出窗口回到来源浏览器所在编号。按 Session 打开文件、子智能体与侧栏资源时先解析其当前所属工作区并捕获锚点，文件关闭确认、失焦或异步等待不会把窗口改投到另一个工作区；无效目标明确失效，不回退活动页。
+- **验证**：自动测试 **24 文件、235/235 通过**，覆盖编号单调/保留/非法值拒绝、schema 7–10 无编号旧状态迁移、后台自动终端不抢焦点、Session 移动跟随、旧终端保持、关闭 Session 后由终端窗口兜底、重启后归属还原、弹窗钉住来源、placement 反查页面及 DSH 官方/桥接后台通知去重。真实 DSH Desktop 0.3.0-rc.4 重载最终构建后，原 schema 10 状态（4 工作区、8 apps、1 document）迁移为 schema 11，编号 `#1–#4` 正常显示，`nextWorkspaceNo=5`，活动工作区恢复为原 `#4`，除 schema 与编号/计数器外与备份逐字段相同；未生成临时工作区/窗口。真实 Agent 发起终端的 roster 事件未在本轮人工诱发，由桥接/控制器/reducer 自动测试覆盖。
 
 ### 0.18.1：修复窗口拖放失效
 
@@ -188,7 +196,7 @@ widthFit/heightFit 重罚低于 19% 宽 / 27% 高的候选
 - **HTML 文件**：`.html/.htm` 不走「默认应用」；单击默认进入工作台内只读 HTML 预览窗口，预览工具栏的「用默认浏览器打开」再把当前 HTML 交给系统默认应用。预览只读取磁盘上已保存文件，编辑器里「保存并预览」先写盘；完整限制见 0.16.0 与 [STATUS.md](docs/STATUS.md)。
 - **终端**：Ghostty VT/WASM 渲染真实 Host PTY，支持输入输出、尺寸变化、重启和独立 DOM 滚动条；优先 Nerd Font Mono/CJK/emoji 字体回退。终端由插件 Host 管理，以窗口的稳定 pane id 识别；模式关/开、拖动/重排只卸载和重挂 UI，不杀终端进程；重新打开后接管同一 shell 并回放输出。每个终端的起始目录独立，`cd` 后实时 cwd 会更新标题与默认目录。关闭对应窗口或删除工作区才释放 PTY。
 - **状态保存**：工作区、窗口布局/比例、Session 目标、原生页面标识、文件路径、未保存文档缓冲以及每窗口视图状态（`paneUi`）持久化；临时展开仍不持久化。状态由插件 Host 原子写入文件。
-- **版本迁移**：状态 schema 为 10。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再统一升级；schema 4/5 补 `editorSettings`，schema 6 保留文档与设置并补 `paneUi`，schema 7–9 保留窗口/文档并升到 10（0.16.0 的 `htmlPath` 为可选字段，不丢旧窗口）。原布局/文档/窗口全部保留。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
+- **版本迁移**：状态 schema 为 11。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再统一升级；schema 4/5 补 `editorSettings`，schema 6 保留文档与设置并补 `paneUi`，schema 7–10 保留窗口/文档并补稳定工作区编号与下一个编号计数器到 11（0.16.0 的 `htmlPath` 为可选字段，不丢旧窗口）。原布局/文档/窗口全部保留。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
 
 ### DSH 继续负责的部分
 
@@ -250,13 +258,13 @@ src/host/workbenchHost.ts              无传输依赖的 bootstrap/state/fs/pty
 src/host/files.ts                      任意绝对/~/相对 fallback 路径的列目录、stat、读写
 src/host/terminals.ts                  PTY 管理、输出缓冲、生命周期
 src/host/stateStore.ts                 原子 JSON 状态存储 + 旧 schema 迁移
-src/shared/types.ts                    schema 10、工作区/窗口/应用、paneUi、Markdown 模式、文档/表格、设置、PTY 类型
+src/shared/types.ts                    schema 11、工作区/窗口/应用、paneUi、Markdown 模式、文档/表格、设置、PTY 类型
 src/shared/browserAddress.ts           浏览器 HTTP(S) 地址解析/校验，拒绝凭据与 DSH origin
 src/shared/browserData.ts               浏览历史/密码摘要类型与精确来源匹配
 src/shared/editorSettings.ts           全局编辑器设置的默认值、枚举、范围与校验
 src/shared/fileKinds.ts                扩展名 → Markdown / 图片 MIME / 只读文档 / 文本分流
 src/shared/paths.ts                    前后端共用的 POSIX 路径/~/显示辅助
-src/shared/validateState.ts            结构校验与 schema 1–9 → 10 迁移
+src/shared/validateState.ts            结构校验与 schema 1–10 → 11 迁移（含稳定工作区编号）
 src/host/openUrl.ts                    校验 URL 后无 shell 地交给系统浏览器或 Edge
 src/host/htmlPreview.ts                只读本机 HTML 预览服务（随机 capability、目录作用域、隐藏/逃逸拒绝）
 src/host/browserStore.ts                本地浏览历史与加密密码库（AES-256-GCM）

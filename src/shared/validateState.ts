@@ -167,6 +167,22 @@ function optionalNumberInRange(value: unknown, min: number, max?: number): boole
   return max === undefined || value <= max
 }
 
+function isWorkspaceNo(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+}
+
+function hasValidWorkspaceNumbering(value: Record<string, unknown>): boolean {
+  if (!Array.isArray(value.pages) || !isWorkspaceNo(value.nextWorkspaceNo)) return false
+  const seen = new Set<number>()
+  let maximum = 0
+  for (const page of value.pages) {
+    if (!isRecord(page) || !isWorkspaceNo(page.workspaceNo) || seen.has(page.workspaceNo)) return false
+    seen.add(page.workspaceNo)
+    maximum = Math.max(maximum, page.workspaceNo)
+  }
+  return value.nextWorkspaceNo > maximum
+}
+
 export function isValidPaneUiState(value: unknown): value is PaneUiState {
   if (!isRecord(value)) return false
   if (
@@ -231,6 +247,7 @@ export function isValidPersistedState(value: unknown): value is PersistedWorkben
     isRecord(value)
     && value.schemaVersion === SCHEMA_VERSION
     && hasValidStateBody(value)
+    && hasValidWorkspaceNumbering(value)
     && isValidPaneUiMap(value.paneUi)
   )
 }
@@ -238,6 +255,26 @@ export function isValidPersistedState(value: unknown): value is PersistedWorkben
 function resolved(value: unknown, workspaceRoot: string): unknown {
   if (typeof value !== 'string') return value
   return value.startsWith('/') ? normalizeAbsolutePath(value) : resolveLegacyWorkbenchPath(value, workspaceRoot)
+}
+
+/**
+ * Schema 11 gives every workspace a durable, non-reused display/ownership
+ * number. Old states already persist each window's workspace membership in
+ * `pages[].layout`; assigning numbers in page order only adds the stable
+ * coordinate and the next-number cursor without moving any window.
+ */
+function withWorkspaceNumbering(
+  value: Record<string, unknown>,
+  additions: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const pages = Array.isArray(value.pages) ? value.pages as Record<string, unknown>[] : []
+  return {
+    ...value,
+    ...additions,
+    schemaVersion: SCHEMA_VERSION,
+    pages: pages.map((page, index) => ({ ...page, workspaceNo: index + 1 })),
+    nextWorkspaceNo: pages.length + 1,
+  }
 }
 
 /**
@@ -249,35 +286,39 @@ function resolved(value: unknown, workspaceRoot: string): unknown {
  * image app and per-window Markdown mode; schema 6 adds the document app kind
  * and editorSettings defaults. Schema 7 adds pane view state, schema 8 adds
  * DSH-native terminal/session routing fields, schema 9 adds browser windows,
- * and schema 10 adds the optional local HTML preview fields on a browser app.
- * No identity changes.
+ * schema 10 adds the optional local HTML preview fields on a browser app.
+ * Schema 11 adds stable workspace numbers and a non-reusing number cursor;
+ * window/pane/app identities and layout membership do not change.
  */
 export function migratePersistedState(value: unknown): PersistedWorkbenchState | null {
   if (isValidPersistedState(value)) return value
   if (!isRecord(value)) return null
-  if (value.schemaVersion === 7 || value.schemaVersion === 8 || value.schemaVersion === 9) {
-    const upgraded = { ...value, schemaVersion: SCHEMA_VERSION }
+  if (
+    value.schemaVersion === 7
+    || value.schemaVersion === 8
+    || value.schemaVersion === 9
+    || value.schemaVersion === 10
+  ) {
+    const upgraded = withWorkspaceNumbering(value)
     return isValidPersistedState(upgraded) ? upgraded : null
   }
   if (value.schemaVersion === 6) {
     if (!hasValidStateBody(value)) return null
-    return {
-      ...(value as unknown as PersistedWorkbenchState),
-      schemaVersion: SCHEMA_VERSION,
+    const upgraded = withWorkspaceNumbering(value, {
       paneUi: {},
-    }
+    })
+    return isValidPersistedState(upgraded) ? upgraded : null
   }
   if (value.schemaVersion === 4 || value.schemaVersion === 5) {
     if (!hasValidStateBody(value, false)) return null
     const existing = isValidEditorSettings(value.editorSettings)
       ? value.editorSettings
       : DEFAULT_EDITOR_SETTINGS
-    return {
-      ...(value as unknown as PersistedWorkbenchState),
-      schemaVersion: SCHEMA_VERSION,
+    const upgraded = withWorkspaceNumbering(value, {
       editorSettings: existing,
       paneUi: {},
-    }
+    })
+    return isValidPersistedState(upgraded) ? upgraded : null
   }
   if (value.schemaVersion !== 1 && value.schemaVersion !== 2 && value.schemaVersion !== 3) return null
   const schema = value.schemaVersion
@@ -315,14 +356,14 @@ export function migratePersistedState(value: unknown): PersistedWorkbenchState |
     migratedDocuments[absolute] = { ...raw, path: absolute }
   }
 
-  return {
+  const upgraded = withWorkspaceNumbering({
     ...(value as unknown as PersistedWorkbenchState),
-    schemaVersion: SCHEMA_VERSION,
     editorSettings: DEFAULT_EDITOR_SETTINGS,
     paneUi: {},
     workspaceRoot,
     modeEnabled: schema === 1 ? false : (value.modeEnabled as boolean),
     apps: migratedApps as PersistedWorkbenchState['apps'],
     documents: migratedDocuments as PersistedWorkbenchState['documents'],
-  }
+  })
+  return isValidPersistedState(upgraded) ? upgraded : null
 }

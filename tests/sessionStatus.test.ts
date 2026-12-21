@@ -17,6 +17,7 @@ describe('workspace Session status projection', () => {
     state.pages = [
       {
         id: 'one',
+        workspaceNo: 1,
         name: 'One',
         layout: {
           type: 'split',
@@ -36,6 +37,7 @@ describe('workspace Session status projection', () => {
       },
       {
         id: 'two',
+        workspaceNo: 2,
         name: 'Two',
         layout: {
           type: 'split',
@@ -46,7 +48,7 @@ describe('workspace Session status projection', () => {
           second: { type: 'pane', paneId: 'pane-child' },
         },
       },
-      { id: 'empty', name: 'Empty', layout: null },
+      { id: 'empty', workspaceNo: 3, name: 'Empty', layout: null },
     ]
     state.panes = {
       'pane-a': { id: 'pane-a', appId: 'app-a' },

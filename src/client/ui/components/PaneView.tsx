@@ -388,7 +388,7 @@ export const PaneView = memo(function PaneView({
         )}
         {app.kind === 'terminal' && <TerminalPane appId={app.id} paneId={paneId} />}
         {app.kind === 'dsh-terminal' && <DshTerminalPane appId={app.id} paneId={paneId} />}
-        {app.kind === 'browser' && <BrowserPane appId={app.id} paneId={paneId} />}
+        {app.kind === 'browser' && <BrowserPane appId={app.id} paneId={paneId} pageId={pageId} />}
         {app.kind === 'session' && <SessionWindow app={app} />}
         {app.kind === 'dsh-page' && <NativePageWindow app={app} />}
       </div>

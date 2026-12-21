@@ -124,7 +124,7 @@ describe('workbench drag drop targets', () => {
       ...state,
       pages: [
         ...state.pages,
-        { id: 'other-page', name: '其它工作区', layout: { type: 'pane', paneId: 'remote-pane' } },
+        { id: 'other-page', workspaceNo: 2, name: '其它工作区', layout: { type: 'pane', paneId: 'remote-pane' } },
       ],
     }
     expect(probeDropTarget(inactive, 150, 100, dragged, () => asElement(elsewhere)).drop).toBeNull()
@@ -188,7 +188,7 @@ describe('workbench drag drop targets', () => {
     const empty: WorkbenchState = {
       ...state,
       activePageId: 'empty-workspace',
-      pages: [...state.pages, { id: 'empty-workspace', name: '空白工作区', layout: null }],
+      pages: [...state.pages, { id: 'empty-workspace', workspaceNo: 2, name: '空白工作区', layout: null }],
     }
     const surface = new FakeElement(
       { snapWorkspaceId: 'empty-workspace' },

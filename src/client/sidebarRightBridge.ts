@@ -9,6 +9,7 @@
  * the original DSH action after the real Session surface exists.
  */
 import { normalizeAbsolutePath } from '../shared/paths'
+import type { WindowPlacement } from '../shared/types'
 import { isHtmlPath, isImagePath, isReadonlyDocumentPath } from '../shared/fileKinds'
 import { safeBrowserUrl } from '../shared/browserAddress'
 import { requestHeadingReveal } from './markdown/navigation'
@@ -120,6 +121,7 @@ class SidebarRightBridge {
   private readonly wrappers = new Map<string, (...args: any[]) => any>()
   private readonly watchers = new Map<string, () => void>()
   private readonly agentControlled = new Map<string, Set<string>>()
+  private readonly agentRunningTerminals = new Map<string, Set<string>>()
   private terminals: any | undefined
   private originalRetainTabs: ((tabs: readonly any[]) => void) | undefined
   private nativeTerminalTabs: readonly any[] = []
@@ -353,7 +355,13 @@ class SidebarRightBridge {
     const input: TerminalOpenInput = {}
     if (params && typeof params.terminalId === 'string' && params.terminalId) input.terminalId = params.terminalId
     if (params && typeof params.shellPath === 'string' && params.shellPath) input.shellPath = params.shellPath
-    this.openTerminalWindow(sessionId, input)
+    // DSH's own AgentTerminalOpener calls the same openTabIn API as a user.
+    // A known roster terminal created by the Agent is background work and
+    // must not activate/switch workspaces when it is observed here first.
+    const automatic = input.terminalId !== undefined
+      && this.agentRunningTerminals.get(sessionId)?.has(input.terminalId) === true
+    const placement = automatic ? undefined : this.placementFromOptions(options, sessionId)
+    this.openTerminalWindow(sessionId, input, { automatic, ...(placement ? { placement } : {}) })
     return true
   }
 
@@ -380,9 +388,12 @@ class SidebarRightBridge {
   }
 
   private placementFromOptions(options: any, sourceSessionId?: string): any {
-    const targetPaneId = typeof options?.paneId === 'string'
+    const state = this.controller.getSnapshot().state
+    const explicitPaneId = typeof options?.paneId === 'string'
+      && state?.panes[options.paneId]
       ? options.paneId
-      : this.controller.anchorPaneForSession(sourceSessionId)
+      : undefined
+    const targetPaneId = explicitPaneId ?? this.controller.anchorPaneForSession(sourceSessionId)
     if (!targetPaneId) return undefined
     return { targetPaneId, zone: 'right' }
   }
@@ -396,9 +407,12 @@ class SidebarRightBridge {
     try {
       const sessionId = file.scope === 'session' ? file.sessionId : sourceSessionId
       const path = this.resolveFilePath(file)
-      const info = await workbenchApi.statPath(path)
-      const anchor = this.controller.anchorPaneForSession(sessionId) ?? this.controller.anchorPaneForSession()
+      // Capture the source before awaiting disk stat. A background Agent event
+      // or the user changing workspaces during the request must not redirect it.
+      const anchor = (sessionId ? this.controller.anchorPaneForSession(sessionId) : undefined)
+        ?? this.controller.anchorPaneForSession()
       if (!anchor) throw new Error('没有可用的工作台窗口锚点')
+      const info = await workbenchApi.statPath(path)
       if (info.kind === 'directory') {
         this.controller.dispatch({
           type: 'createWindow',
@@ -457,7 +471,11 @@ class SidebarRightBridge {
     }
   }
 
-  private openTerminalWindow(sessionId: string, input: TerminalOpenInput): void {
+  private openTerminalWindow(
+    sessionId: string,
+    input: TerminalOpenInput,
+    context: { automatic?: boolean; placement?: WindowPlacement } = {},
+  ): void {
     const summary = this.ctx.sessions?.list?.getSnapshot?.().byId?.[sessionId]
     const directory = typeof summary?.cwd === 'string' && summary.cwd.startsWith('/') ? summary.cwd : undefined
     this.controller.dispatch({
@@ -467,6 +485,8 @@ class SidebarRightBridge {
       ...(input.shellPath ? { shellPath: input.shellPath } : {}),
       ...(input.shellPath ? {} : input.title ? { title: input.title } : {}),
       ...(directory ? { directory } : {}),
+      ...(context.placement ? { placement: context.placement } : {}),
+      ...(context.automatic ? { activate: false } : {}),
     })
   }
 
@@ -550,6 +570,7 @@ class SidebarRightBridge {
       for (const stop of this.watchers.values()) stop()
       this.watchers.clear()
       this.agentControlled.clear()
+      this.agentRunningTerminals.clear()
     }
   }
 
@@ -560,6 +581,7 @@ class SidebarRightBridge {
       stop()
       this.watchers.delete(sessionId)
       this.agentControlled.delete(sessionId)
+      this.agentRunningTerminals.delete(sessionId)
     }
     for (const sessionId of sessions) {
       if (this.watchers.has(sessionId)) continue
@@ -577,6 +599,14 @@ class SidebarRightBridge {
   private onTerminalRoster(sessionId: string, roster: readonly any[], allowOpen: boolean): void {
     if (this.disposed || !this.enabled()) return
     const list = Array.isArray(roster) ? roster : []
+    this.agentRunningTerminals.set(
+      sessionId,
+      new Set(
+        list
+          .filter((info) => info.origin === 'agent' && info.state === 'running')
+          .map((info) => String(info.id)),
+      ),
+    )
     const listed = new Set(list.map((info) => String(info.id)))
     const previousControlled = this.agentControlled.get(sessionId) ?? new Set<string>()
     const ended = [...previousControlled].filter((id) => !listed.has(id))
@@ -595,7 +625,7 @@ class SidebarRightBridge {
         this.openTerminalWindow(sessionId, {
           terminalId,
           title: typeof info.title === 'string' && info.title.trim() ? info.title : undefined,
-        })
+        }, { automatic: true })
       }
     }
 
@@ -639,6 +669,7 @@ class SidebarRightBridge {
     for (const stop of this.watchers.values()) stop()
     this.watchers.clear()
     this.agentControlled.clear()
+    this.agentRunningTerminals.clear()
     if (this.terminals && this.retainTabsWrapper && this.terminals.retainTabs === this.retainTabsWrapper) {
       try {
         this.originalRetainTabs?.(this.nativeTerminalTabs)

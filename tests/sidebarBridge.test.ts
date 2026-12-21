@@ -172,4 +172,97 @@ describe('DSH sidebar-right bridge routing', () => {
       dispose()
     }
   })
+
+  it('marks roster and official Agent terminal opens as background work without ambient placement', () => {
+    const { dispatched, controller, sidebar } = fixture()
+    const state: any = {
+      pages: [{
+        id: 'page-a',
+        workspaceNo: 1,
+        name: 'Session workspace',
+        layout: { type: 'pane', paneId: 'session-pane' },
+      }],
+      activePageId: 'page-a',
+      focusedPaneId: 'session-pane',
+      panes: { 'session-pane': { id: 'session-pane', appId: 'session-app' } },
+      apps: {
+        'session-app': {
+          id: 'session-app',
+          kind: 'session',
+          sessionId: 'session-a',
+          title: 'Session A',
+        },
+      },
+    }
+    controller.getSnapshot = () => ({ state })
+    controller.anchorPaneForSession = (sessionId?: string) =>
+      sessionId === 'session-a' ? 'session-pane' : undefined
+    const rosterListeners = new Map<string, (roster: readonly any[]) => void>()
+    const stop = vi.fn()
+    const terminals = {
+      retainTabs: vi.fn(),
+      watch: vi.fn((sessionId: string, listener: (roster: readonly any[]) => void) => {
+        rosterListeners.set(sessionId, listener)
+        return stop
+      }),
+    }
+    const ctx: any = {
+      get: (name: string) => {
+        if (name === 'sidebarRight') return sidebar
+        if (name === 'webTerminals') return terminals
+        return undefined
+      },
+      sessions: {
+        list: {
+          getSnapshot: () => ({
+            byId: {
+              'session-a': { displayTitle: 'Session A', cwd: '/tmp/project' },
+            },
+          }),
+        },
+      },
+    }
+    const dispose = installSidebarRightBridge(ctx, controller)
+    expect(rosterListeners.has('session-a')).toBe(true)
+
+    rosterListeners.get('session-a')!([{
+      id: 'agent-running',
+      origin: 'agent',
+      state: 'running',
+      control: 'agent',
+      title: 'Agent shell',
+    }])
+    expect(dispatched[0]).toMatchObject({
+      type: 'openDshTerminalWindow',
+      sessionId: 'session-a',
+      terminalId: 'agent-running',
+      title: 'Agent shell',
+      activate: false,
+    })
+    expect(dispatched[0].placement).toBeUndefined()
+
+    // DSH's own AgentTerminalOpener calls the same Session-scoped API for a
+    // terminal already known to be Agent-originated and running.
+    sidebar.openTabIn('session-a', 'terminal', { params: { terminalId: 'agent-running' } })
+    expect(dispatched[1]).toMatchObject({
+      type: 'openDshTerminalWindow',
+      sessionId: 'session-a',
+      terminalId: 'agent-running',
+      activate: false,
+    })
+    expect(dispatched[1].placement).toBeUndefined()
+
+    // An explicitly opened existing/user terminal still reveals its window
+    // through the Session-owned anchor.
+    sidebar.openTabIn('session-a', 'terminal', { params: { terminalId: 'user-owned' } })
+    expect(dispatched[2]).toMatchObject({
+      type: 'openDshTerminalWindow',
+      sessionId: 'session-a',
+      terminalId: 'user-owned',
+      placement: { targetPaneId: 'session-pane', zone: 'right' },
+    })
+    expect(dispatched[2].activate).toBeUndefined()
+    dispose()
+    expect(stop).toHaveBeenCalledTimes(1)
+  })
 })

@@ -47,6 +47,7 @@ export const PageSurface = memo(function PageSurface({
       className={`page-surface ${active ? 'is-active' : ''}`}
       data-testid={`page-${page.name}`}
       data-page-id={page.id}
+      data-workspace-no={page.workspaceNo}
       data-snap-workspace-id={page.id}
       aria-hidden={!active}
       inert={!active}

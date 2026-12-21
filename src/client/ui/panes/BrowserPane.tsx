@@ -102,7 +102,15 @@ function isAborted(error: unknown): boolean {
  * hides the address bar/history/password tools, and adds source editing plus
  * a default-browser handoff for the saved local file.
  */
-export const BrowserPane = memo(function BrowserPane({ appId, paneId }: { appId: string; paneId: string }) {
+export const BrowserPane = memo(function BrowserPane({
+  appId,
+  paneId,
+  pageId,
+}: {
+  appId: string
+  paneId: string
+  pageId: string
+}) {
   const { dispatch } = useWorkbench()
   const app = useWorkbenchState((state) => state.apps[appId])
   const workspaceRoot = useWorkbenchState((state) => state.workspaceRoot)
@@ -119,6 +127,7 @@ export const BrowserPane = memo(function BrowserPane({ appId, paneId }: { appId:
       key={appId}
       app={app}
       paneId={paneId}
+      pageId={pageId}
       workspaceRoot={workspaceRoot}
       dispatch={dispatch}
     />
@@ -128,11 +137,13 @@ export const BrowserPane = memo(function BrowserPane({ appId, paneId }: { appId:
 function BrowserContent({
   app,
   paneId,
+  pageId,
   workspaceRoot,
   dispatch,
 }: {
   app: AppInstance
   paneId: string
+  pageId: string
   workspaceRoot: string
   dispatch: ReturnType<typeof useWorkbench>['dispatch']
 }) {
@@ -383,7 +394,11 @@ function BrowserContent({
           void workbenchApi.resolveHtmlPreviewUrl(safe).then(({ path }) => {
             if (disposed) return
             if (!path) {
-              dispatch({ type: 'createWindow', spec: { kind: 'browser', url: safe } })
+              dispatch({
+                type: 'createWindow',
+                spec: { kind: 'browser', url: safe },
+                targetPageId: pageId,
+              })
               return
             }
             if (isHtmlPath(path)) {
@@ -394,12 +409,17 @@ function BrowserContent({
                   htmlPath: path,
                   directory: parentDirectory(path),
                 },
+                targetPageId: pageId,
               })
             }
           }).catch(() => undefined)
           return
         }
-        dispatch({ type: 'createWindow', spec: { kind: 'browser', url: safe } })
+        dispatch({
+          type: 'createWindow',
+          spec: { kind: 'browser', url: safe },
+          targetPageId: pageId,
+        })
       })
       host.replaceChildren(element)
     }
@@ -414,7 +434,7 @@ function BrowserContent({
       readyRef.current = false
       if (lease) void bridge.release(lease).catch(() => undefined)
     }
-  }, [assignment.workspaceKey, dispatch, epoch, paneId, previewPath])
+  }, [assignment.workspaceKey, dispatch, epoch, pageId, paneId, previewPath])
 
   function loadTarget(target: string): void {
     const alreadyThere = currentUrlRef.current === target && readyRef.current

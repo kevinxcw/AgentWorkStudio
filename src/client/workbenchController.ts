@@ -8,6 +8,7 @@ import {
   fromPersistedState,
   isDocumentDirty,
   migratePersistedState,
+  sessionWorkspaceLocation,
   toPersistedState,
   workbenchReducer,
   type WorkbenchAction,
@@ -89,6 +90,7 @@ export class WorkbenchController {
   private pendingNativeOpen: {
     panelId: string
     placement: WindowPlacement | undefined
+    targetPageId: string | undefined
   } | null = null
   private pendingNativeTimer: ReturnType<typeof setTimeout> | undefined
   private sidebarBridge: WorkbenchSidebarBridge | undefined
@@ -295,6 +297,10 @@ export class WorkbenchController {
   anchorPaneForSession(sessionId?: string): string | undefined {
     const state = this.snapshot.state
     if (!state) return undefined
+    if (sessionId) {
+      const owner = sessionWorkspaceLocation(state, sessionId)
+      if (owner) return owner.paneId
+    }
     const focused = state.focusedPaneId
     const focusedApp = focused && state.panes[focused] ? state.apps[state.panes[focused]!.appId] : undefined
     if (
@@ -440,16 +446,23 @@ export class WorkbenchController {
     panelId: string,
     title: string,
     placement?: WindowPlacement,
+    targetPageId?: string,
   ): boolean {
     const current = this.snapshot.state
     if (!current || !this.isEnabled()) return false
     if (this.captures.has(panelId)) {
-      this.dispatch({ type: 'openNativeWindow', panelId, title, ...(placement ? { placement } : {}) })
+      this.dispatch({
+        type: 'openNativeWindow',
+        panelId,
+        title,
+        ...(placement ? { placement } : {}),
+        ...(targetPageId ? { targetPageId } : {}),
+      })
       return true
     }
     if (!this.hasMainPanel(panelId)) return false
     this.clearPendingNativeOpen()
-    this.pendingNativeOpen = { panelId, placement }
+    this.pendingNativeOpen = { panelId, placement, targetPageId }
     this.ctx.layout.selectPanel(panelId)
     this.pendingNativeTimer = setTimeout(() => {
       if (this.pendingNativeOpen?.panelId !== panelId) return
@@ -518,6 +531,7 @@ export class WorkbenchController {
       panelId,
       title: this.panelTitle(panelId),
       ...(pending?.placement ? { placement: pending.placement } : {}),
+      ...(pending?.targetPageId ? { targetPageId: pending.targetPageId } : {}),
     })
     if (pending) {
       this.clearPendingNativeOpen()

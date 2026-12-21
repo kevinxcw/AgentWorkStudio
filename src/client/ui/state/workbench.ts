@@ -85,6 +85,7 @@ export function createInitialState(workspaceRoot: string): WorkbenchState {
   const homeTerminal = makePane(store, 'terminal', { directory: workspaceRoot })
   pages.push({
     id: newId('page'),
+    workspaceNo: 1,
     name: '主页',
     layout: split(
       'row',
@@ -99,6 +100,7 @@ export function createInitialState(workspaceRoot: string): WorkbenchState {
     workspaceRoot,
     modeEnabled: false,
     pages,
+    nextWorkspaceNo: 2,
     activePageId: pages[0].id,
     ...store,
     documents: {},
@@ -200,7 +202,15 @@ export type WorkbenchAction =
   | { type: 'setModeEnabled'; enabled: boolean }
   | { type: 'addPage' }
   | { type: 'addLocalWindow'; kind: LocalAppKind; pageId?: string }
-  | { type: 'createWindow'; spec: NewWindowSpec; placement?: WindowPlacement }
+  | {
+      type: 'createWindow'
+      spec: NewWindowSpec
+      placement?: WindowPlacement
+      /** Workspace captured from the source window/dialog; absent keeps legacy active-page behavior. */
+      targetPageId?: string
+      /** Automatic background work passes false so the user's visible workspace/focus stay put. */
+      activate?: boolean
+    }
   | {
       type: 'openSessionWindow'
       sessionId: string
@@ -208,8 +218,17 @@ export type WorkbenchAction =
       parentSessionId?: string
       mode?: AppInstance['sessionMode']
       placement?: WindowPlacement
+      targetPageId?: string
+      activate?: boolean
     }
-  | { type: 'openNativeWindow'; panelId: string; title: string; placement?: WindowPlacement }
+  | {
+      type: 'openNativeWindow'
+      panelId: string
+      title: string
+      placement?: WindowPlacement
+      targetPageId?: string
+      activate?: boolean
+    }
   | {
       type: 'openDshTerminalWindow'
       sessionId: string
@@ -218,6 +237,8 @@ export type WorkbenchAction =
       title?: string
       directory?: string
       placement?: WindowPlacement
+      targetPageId?: string
+      activate?: boolean
     }
   | {
       type: 'movePane'
@@ -304,6 +325,15 @@ interface AppLocation {
   app: AppInstance
 }
 
+/** One live Session/terminal window that establishes a Session's workspace ownership. */
+export interface SessionWorkspaceLocation {
+  pageId: string
+  workspaceNo: number
+  paneId: string
+  appId: string
+  kind: 'session' | 'dsh-terminal'
+}
+
 function locateApp(state: WorkbenchState, predicate: (app: AppInstance) => boolean): AppLocation | undefined {
   for (const page of state.pages) {
     for (const paneId of collectPaneIds(page.layout)) {
@@ -313,6 +343,57 @@ function locateApp(state: WorkbenchState, predicate: (app: AppInstance) => boole
     }
   }
   return undefined
+}
+
+/**
+ * Find where a Session currently lives across every workspace, never merely
+ * on the active page. The Session window is the strongest ownership signal;
+ * an existing terminal for the Session is the fallback when that window was
+ * closed. Moves are reflected immediately because the layout is authoritative.
+ */
+export function sessionWorkspaceLocation(
+  state: WorkbenchState,
+  sessionId: string,
+): SessionWorkspaceLocation | undefined {
+  const sessions: SessionWorkspaceLocation[] = []
+  const terminals: SessionWorkspaceLocation[] = []
+  for (const page of state.pages) {
+    for (const paneId of collectPaneIds(page.layout)) {
+      const pane = state.panes[paneId]
+      const app = pane ? state.apps[pane.appId] : undefined
+      if (!app || app.sessionId !== sessionId) continue
+      if (app.kind !== 'session' && app.kind !== 'dsh-terminal') continue
+      const location: SessionWorkspaceLocation = {
+        pageId: page.id,
+        workspaceNo: page.workspaceNo,
+        paneId,
+        appId: app.id,
+        kind: app.kind,
+      }
+      if (app.kind === 'session') sessions.push(location)
+      else terminals.push(location)
+    }
+  }
+  const preferred = (locations: SessionWorkspaceLocation[]) =>
+    locations.find((location) => location.paneId === state.focusedPaneId)
+    ?? locations.find((location) => location.pageId === state.activePageId)
+    ?? locations[0]
+  return preferred(sessions) ?? preferred(terminals)
+}
+
+/**
+ * Resolve an explicit creation target. A supplied page id must still exist;
+ * a placement target determines the page from its owning layout. Only callers
+ * with neither fall back to the active page.
+ */
+function targetPage(
+  state: WorkbenchState,
+  pageId: string | undefined,
+  placement?: WindowPlacement,
+): Page | undefined {
+  if (pageId !== undefined) return state.pages.find((page) => page.id === pageId)
+  if (placement?.targetPaneId) return pageContainingPane(state, placement.targetPaneId)
+  return state.pages.find((page) => page.id === state.activePageId) ?? state.pages[0]
 }
 
 function layoutAcceptingNewPane(layout: LayoutNode | null, paneId: string): LayoutNode {
@@ -422,6 +503,7 @@ function createAppInPage(
   page: Page,
   app: AppInstance,
   placement?: WindowPlacement,
+  activate: boolean = true,
 ): WorkbenchState {
   const paneId = newId('pane')
   const pane: Pane = { id: paneId, appId: app.id }
@@ -454,7 +536,7 @@ function createAppInPage(
   const terminalCwds = app.kind === 'terminal' && app.directory
     ? { ...state.terminalCwds, [paneId]: app.directory }
     : state.terminalCwds
-  return {
+  const next: WorkbenchState = {
     ...state,
     pages: state.pages.map((candidate) => (candidate.id === page.id ? { ...candidate, layout } : candidate)),
     panes: { ...state.panes, [pane.id]: pane },
@@ -463,10 +545,10 @@ function createAppInPage(
       ? addDocumentIfNeeded(state.documents, app.filePath)
       : state.documents,
     terminalCwds,
-    activePageId: page.id,
-    expandedPaneId: null,
-    focusedPaneId: paneId,
   }
+  return activate
+    ? { ...next, activePageId: page.id, expandedPaneId: null, focusedPaneId: paneId }
+    : next
 }
 
 function insertNewApp(state: WorkbenchState, page: Page, app: AppInstance): WorkbenchState {
@@ -637,12 +719,14 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
     case 'addPage': {
       const page: Page = {
         id: newId('page'),
-        name: `工作区 ${state.pages.length + 1}`,
+        workspaceNo: state.nextWorkspaceNo,
+        name: '工作区',
         layout: null,
       }
       return {
         ...state,
         pages: [...state.pages, page],
+        nextWorkspaceNo: state.nextWorkspaceNo + 1,
         activePageId: page.id,
         focusedPaneId: null,
         expandedPaneId: null,
@@ -679,15 +763,17 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         )
         if (existing) return focusExistingApp(state, existing)
       }
-      const page = state.pages.find((candidate) => candidate.id === state.activePageId) ?? state.pages[0]
-      return createAppInPage(state, page, appFromSpec(spec), action.placement)
+      const page = targetPage(state, action.targetPageId, action.placement)
+      if (!page) return state
+      return createAppInPage(state, page, appFromSpec(spec), action.placement, action.activate !== false)
     }
 
     case 'openSessionWindow': {
       const existing = locateApp(state, (app) => app.kind === 'session' && app.sessionId === action.sessionId)
       if (existing) return focusExistingApp(state, existing)
       const title = action.title?.trim() || '会话'
-      const page = state.pages.find((candidate) => candidate.id === state.activePageId) ?? state.pages[0]
+      const page = targetPage(state, action.targetPageId, action.placement)
+      if (!page) return state
       const app: AppInstance = {
         id: newId('app'),
         kind: 'session',
@@ -697,7 +783,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
           ? { sessionParentId: action.parentSessionId, sessionMode: action.mode }
           : {}),
       }
-      return createAppInPage(state, page, app, action.placement)
+      return createAppInPage(state, page, app, action.placement, action.activate !== false)
     }
 
     case 'openDshTerminalWindow': {
@@ -709,9 +795,24 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
             && app.sessionId === action.sessionId
             && app.dshTerminalId === action.terminalId,
         )
-        if (existing) return focusExistingApp(state, existing)
+        if (existing) return action.activate === false ? state : focusExistingApp(state, existing)
       }
-      const page = state.pages.find((candidate) => candidate.id === state.activePageId) ?? state.pages[0]
+      const owner = sessionWorkspaceLocation(state, action.sessionId)
+      let page: Page | undefined
+      let placement = action.placement
+      if (action.targetPageId !== undefined || placement !== undefined) {
+        page = targetPage(state, action.targetPageId, placement)
+      } else if (owner) {
+        page = state.pages.find((candidate) => candidate.id === owner.pageId)
+        placement = { targetPaneId: owner.paneId, zone: 'right' }
+      } else if (action.activate === false) {
+        // A background Agent launch with no owning/related workbench window
+        // must never fall back to whichever workspace the user happens to see.
+        return state
+      } else {
+        page = targetPage(state, undefined, undefined)
+      }
+      if (!page) return state
       const app: AppInstance = {
         id: newId('app'),
         kind: 'dsh-terminal',
@@ -721,16 +822,17 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         ...(action.shellPath ? { dshShellPath: action.shellPath } : {}),
         ...(action.directory ? { directory: action.directory } : {}),
       }
-      return createAppInPage(state, page, app, action.placement)
+      return createAppInPage(state, page, app, placement, action.activate !== false)
     }
 
     case 'openNativeWindow': {
       const existing = locateApp(state, (app) => app.kind === 'dsh-page' && app.panelId === action.panelId)
       if (existing) return focusExistingApp(state, existing)
       const title = action.title.trim() || 'DSH 页面'
-      const page = state.pages.find((candidate) => candidate.id === state.activePageId) ?? state.pages[0]
+      const page = targetPage(state, action.targetPageId, action.placement)
+      if (!page) return state
       const app: AppInstance = { id: newId('app'), kind: 'dsh-page', panelId: action.panelId, title }
-      return createAppInPage(state, page, app, action.placement)
+      return createAppInPage(state, page, app, action.placement, action.activate !== false)
     }
 
     case 'movePane': {
@@ -830,7 +932,8 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       const sourceLayout = removePaneNode(sourcePage.layout, action.paneId)
       const page: Page = {
         id: newId('page'),
-        name: action.name?.trim().slice(0, 40) || `工作区 ${state.pages.length + 1}`,
+        workspaceNo: state.nextWorkspaceNo,
+        name: action.name?.trim().slice(0, 40) || '工作区',
         layout: leaf(action.paneId),
       }
       return {
@@ -841,6 +944,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
           ),
           page,
         ],
+        nextWorkspaceNo: state.nextWorkspaceNo + 1,
         activePageId: page.id,
         focusedPaneId: action.paneId,
         expandedPaneId: null,

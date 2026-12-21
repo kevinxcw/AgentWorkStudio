@@ -1,6 +1,16 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-21。版本 `0.18.1`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-21。版本 `0.19.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.19.0 结论
+
+`0.19.0` 给出可持久化的工作区归属编号，并修复 Agent 自动终端与显式新建窗口丢失来源工作区的问题。schema 升至 **11**，旧状态只补编号与计数器；DSH 会话、终端和文档内容未改。
+
+- **稳定编号**：`WorkPage.workspaceNo` 与 `WorkbenchState.nextWorkspaceNo` 持久化；创建/移到新工作区时递增，删除不回收、不改名不变化、状态恢复沿用原值。`validateState` 校验正整数、唯一性与 `next > max`，schema 1–10 迁移按页序补编号并保留原页 id、名称、layout/apps/documents。顶部标签显示 `#N` 徽标与可编辑名称；编号只服务显示、归属和还原，不关联 cwd 或 DSH Workspace。
+- **归属规则**：`sessionWorkspaceLocation(state, sessionId)` 跨全部页面找真实 Session 窗口，其次找同 Session 的 `dsh-terminal` 窗口；控制器 `anchorPaneForSession(sessionId)` 与 reducer 共用它。`openDshTerminalWindow` 首先跨页去重；新建时接受明确目标页/placement，否则跟随 Session 当前所在页并放在其右侧。后台 `activate:false` 仅新增布局/app，保留 `activePageId`、`focusedPaneId`、`expandedPaneId`；没有拥有者且后台自动时不落活动页。官方 AgentTerminalOpener 与桥接自己的 roster watcher 都识别为后台，不互相抢焦点或复制；用户显式操作仍聚焦/显示。显式弹窗锁定打开时页，原生页 pending 打开保留目标页，浏览器弹窗回到来源页；placement 目标反查所属页，未知/失效目标不再静默落到活动页。文件侧栏在 await 前捕获来源锚点。
+- **自动验证**：新增 `tests/windowOwnership.test.ts` 9 项和桥接/控制器/契约扩展。覆盖编号生命周期与恢复、schema 7–10 迁移、非法编号拒绝、后台终端归属与不抢焦点、重复自动通知惰性、Session 移动后跟随、旧终端留在用户拖到的位置、关闭 Session 后由终端兜底、无拥有者不落活动页、重启还原、弹窗目标/激活与 placement 反查。总计 **24 文件、235/235 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；`npm audit --omit=dev` 为 0。最终 Client **5,636.63 kB / gzip 1,782.35 kB**（仅既有 PDF.js `import.meta` warning）；`npm pack --dry-run` 为 **33 files（1,948,775 bytes packed / 6,156,309 bytes unpacked）**。
+- **真实 DSH Desktop（macOS 0.3.0-rc.4）**：构建后通过 `plugin_manager set_plugin` 停用/启用 `include:agent-work-studio` 重载 Host 与 Client。原磁盘状态为 schema 10、4 工作区、8 apps（files 2/editor 1/session 4/browser 1）、1 document、modeEnabled true。迁移后磁盘 schema 11，页编号 `[1,2,3,4]`、`nextWorkspaceNo=5`，名称仍为 示例工作区 C、示例工作区 A、示例调研工作区、工作区 4；AX 实际标签显示 `#1–#4` 徽标。测试引导时切到 #3，随后切回原 #4，最终磁盘 activePageId 与备份相同；去掉 schemaVersion/workspaceNo/nextWorkspaceNo 后整个持久对象与验证前备份 JSON 逐字段相等（panes 8/apps 8/documents 1 相同）。临时验证备份 `.tmp/pre-workspace-ownership-state.json` 仅用于核对，未将旧 schema 回写。
+- **边界**：未在真实运行中人工诱发一个新的 Agent-origin terminal roster 事件；官方 opener、桥接 watcher 分类、去重、跨页归属与 reducer 行为由单测/控制器模拟覆盖。本轮真实 UI 仅做重载迁移、标签显示与活动页恢复，未创建临时工作区/窗口；离开/重载会按既有语义重建本地终端/浏览器现场，不属于窗口来源路由。未验证 Windows/Linux/DSH Web；此前报告的内存审计仍为只读分析，本版未做内存重构。
 
 ## 0.18.1 结论
 
