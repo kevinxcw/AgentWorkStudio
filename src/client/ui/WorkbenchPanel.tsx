@@ -201,6 +201,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     (paneId: string, event: ReactPointerEvent<HTMLElement>) => {
       if (event.button !== 0 || event.isPrimary === false) return
       event.preventDefault()
+      const animatingAtStart = paneHosts.isAnimatingPane(paneId)
       const pointerId = event.pointerId
       const startX = event.clientX
       const startY = event.clientY
@@ -208,6 +209,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       let lastY = startY
       let started = false
       let stopped = false
+      let movedDuringMotion = false
       let dragState: WorkspaceDragState | null = null
       let hoverTimer: number | undefined
       let pendingPageId: string | null = null
@@ -293,6 +295,12 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
         if (stopped || moveEvent.pointerId !== pointerId) return
         lastX = moveEvent.clientX
         lastY = moveEvent.clientY
+        if (animatingAtStart) {
+          // Clicks still toggle fullscreen during the short enter/exit motion,
+          // but a drag gesture must not move or remount a window mid-flight.
+          if (Math.hypot(lastX - startX, lastY - startY) >= 5) movedDuringMotion = true
+          return
+        }
         if (!started) {
           if (Math.hypot(lastX - startX, lastY - startY) < 5) return
           started = true
@@ -305,6 +313,10 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
 
       const up = (upEvent: PointerEvent) => {
         if (upEvent.pointerId !== pointerId) return
+        if (movedDuringMotion) {
+          cleanup()
+          return
+        }
         if (started && publishFrame) {
           cancelPublishFrame()
           publishAt(lastX, lastY)
@@ -361,7 +373,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       window.addEventListener('keydown', keyDown, true)
       window.addEventListener('blur', cancelFromBlur)
     },
-    [controller],
+    [controller, paneHosts],
   )
 
   const openNewWindowDialog = useCallback(

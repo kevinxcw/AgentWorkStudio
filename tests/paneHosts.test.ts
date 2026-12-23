@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { PaneHostRegistry } from '../src/client/ui/paneHosts'
+import type {
+  PaneFullscreenMotion,
+  PaneMotionDriver,
+  PaneRect,
+} from '../src/client/ui/paneMotion'
 
 interface FakeRect {
   left: number
@@ -53,17 +58,51 @@ class FakeElement {
   }
 }
 
-function fakeRegistry(): {
+function fakeRegistry(motionDriver?: PaneMotionDriver): {
   registry: PaneHostRegistry
   element: (name: string, rect?: FakeRect) => HTMLElement
 } {
   const registry = new PaneHostRegistry(
     (paneId) => new FakeElement(`host:${paneId}`) as unknown as HTMLElement,
+    motionDriver,
   )
   return {
     registry,
     element: (name, rect) => new FakeElement(name, rect) as unknown as HTMLElement,
   }
+}
+
+interface RecordedMotion {
+  hostName: string
+  from: PaneRect
+  to: PaneRect
+  kind: PaneFullscreenMotion
+  finish: () => void
+  cancelCount: number
+}
+
+function recordingMotionDriver(): {
+  motions: RecordedMotion[]
+  driver: PaneMotionDriver
+} {
+  const motions: RecordedMotion[] = []
+  const driver: PaneMotionDriver = (host, from, to, kind, onFinish) => {
+    const motion: RecordedMotion = {
+      hostName: (host as unknown as FakeElement).name,
+      from,
+      to,
+      kind,
+      finish: onFinish,
+      cancelCount: 0,
+    }
+    motions.push(motion)
+    return {
+      cancel: () => {
+        motion.cancelCount += 1
+      },
+    }
+  }
+  return { motions, driver }
 }
 
 describe('stable pane hosts', () => {
@@ -152,5 +191,123 @@ describe('stable pane hosts', () => {
     expect(terminal.parentNode).toBe(layer)
     expect(registry.hostFor('browser')).not.toBe(browser)
     expect(registry.hostFor('terminal')).toBe(terminal)
+  })
+
+  it('expands the stable host from its slot to the layer and settles on the final bounds', () => {
+    const { motions, driver } = recordingMotionDriver()
+    const { registry, element } = fakeRegistry(driver)
+    const layer = element('layer', { left: 100, top: 50, width: 800, height: 600 })
+    registry.setLayer(layer)
+    const host = registry.hostFor('browser') as unknown as FakeElement
+    registry.updateLayout([{ paneId: 'browser', pageId: 'page-one' }], 'page-one', null)
+    registry.attach('browser', element('anchor', { left: 120, top: 130, width: 300, height: 200 }))
+    registry.sync()
+    expect(host.style).toMatchObject({ left: '20px', top: '80px', width: '300px', height: '200px' })
+    host.rect = { left: 120, top: 130, width: 300, height: 200 }
+
+    registry.updateLayout([{ paneId: 'browser', pageId: 'page-one' }], 'page-one', 'browser')
+    expect(motions).toHaveLength(1)
+    expect(motions[0]).toMatchObject({
+      hostName: 'host:browser',
+      from: { left: 20, top: 80, width: 300, height: 200 },
+      to: { left: 0, top: 0, width: 800, height: 600 },
+      kind: 'expanding',
+      cancelCount: 0,
+    })
+    expect(host.style).toMatchObject({ left: '0px', top: '0px', width: '800px', height: '600px' })
+    expect((layer as unknown as FakeElement).attributes.get('data-pane-fullscreen-motion')).toBe('expanding')
+    expect(host.attributes.get('data-pane-motion-host')).toBe('true')
+    expect(registry.isAnimatingPane('browser')).toBe(true)
+
+    motions[0].finish()
+    expect(motions[0].cancelCount).toBe(1)
+    expect(registry.isAnimatingPane('browser')).toBe(false)
+    expect(layer.hasAttribute('data-pane-fullscreen-motion')).toBe(false)
+    expect(host.hasAttribute('data-pane-motion-host')).toBe(false)
+    expect(host.style).toMatchObject({ left: '0px', top: '0px', width: '800px', height: '600px' })
+  })
+
+  it('retracts to the original slot and reverses from the current visual box before settling', () => {
+    const { motions, driver } = recordingMotionDriver()
+    const { registry, element } = fakeRegistry(driver)
+    const layer = element('layer', { left: 100, top: 50, width: 800, height: 600 })
+    registry.setLayer(layer)
+    const host = registry.hostFor('browser') as unknown as FakeElement
+    const placements = [{ paneId: 'browser', pageId: 'page-one' }]
+    registry.updateLayout(placements, 'page-one', null)
+    registry.attach('browser', element('anchor', { left: 120, top: 130, width: 300, height: 200 }))
+    registry.sync()
+    host.rect = { left: 120, top: 130, width: 300, height: 200 }
+    registry.updateLayout(placements, 'page-one', 'browser')
+    expect(registry.isAnimatingPane('browser')).toBe(true)
+
+    // Simulate the Web Animation being halfway through expansion. The host's
+    // inline box is already the final full layer; only its visual box is mid-way.
+    host.rect = { left: 110, top: 90, width: 550, height: 400 }
+    registry.updateLayout(placements, 'page-one', null)
+    expect(motions).toHaveLength(2)
+    expect(motions[0].cancelCount).toBe(1)
+    expect(motions[1]).toMatchObject({
+      hostName: 'host:browser',
+      from: { left: 10, top: 40, width: 550, height: 400 },
+      to: { left: 20, top: 80, width: 300, height: 200 },
+      kind: 'retracting',
+    })
+    expect((layer as unknown as FakeElement).attributes.get('data-pane-fullscreen-motion')).toBe('retracting')
+    expect(host.attributes.get('data-pane-motion-host')).toBe('true')
+    expect(host.style).toMatchObject({ left: '20px', top: '80px', width: '300px', height: '200px' })
+
+    // Clicking fullscreen again during retraction reverses from the current box.
+    host.rect = { left: 115, top: 95, width: 450, height: 350 }
+    registry.updateLayout(placements, 'page-one', 'browser')
+    expect(motions).toHaveLength(3)
+    expect(motions[1].cancelCount).toBe(1)
+    expect(motions[2]).toMatchObject({
+      from: { left: 15, top: 45, width: 450, height: 350 },
+      to: { left: 0, top: 0, width: 800, height: 600 },
+      kind: 'expanding',
+    })
+    expect((layer as unknown as FakeElement).attributes.get('data-pane-fullscreen-motion')).toBe('expanding')
+    expect(registry.isAnimatingPane('browser')).toBe(true)
+    expect(registry.isAnimatingPane('terminal')).toBe(false)
+
+    motions[2].finish()
+    expect(registry.isAnimatingPane('browser')).toBe(false)
+    expect(layer.hasAttribute('data-pane-fullscreen-motion')).toBe(false)
+    expect(host.hasAttribute('data-pane-motion-host')).toBe(false)
+  })
+
+  it('skips motion when unavailable and cleans motion attributes on cancel or close', () => {
+    const noMotion = fakeRegistry(() => null)
+    const layer = noMotion.element('layer', { left: 0, top: 0, width: 800, height: 600 })
+    noMotion.registry.setLayer(layer)
+    const host = noMotion.registry.hostFor('browser') as unknown as FakeElement
+    noMotion.registry.updateLayout([{ paneId: 'browser', pageId: 'page-one' }], 'page-one', null)
+    noMotion.registry.attach('browser', noMotion.element('anchor', { left: 0, top: 0, width: 400, height: 600 }))
+    noMotion.registry.sync()
+    host.rect = { left: 0, top: 0, width: 400, height: 600 }
+    noMotion.registry.updateLayout([{ paneId: 'browser', pageId: 'page-one' }], 'page-one', 'browser')
+    expect(noMotion.registry.isAnimatingPane('browser')).toBe(false)
+    expect(layer.hasAttribute('data-pane-fullscreen-motion')).toBe(false)
+    expect(host.hasAttribute('data-pane-motion-host')).toBe(false)
+    expect(host.style).toMatchObject({ left: '0px', top: '0px', width: '800px', height: '600px' })
+
+    const { motions, driver } = recordingMotionDriver()
+    const cancelling = fakeRegistry(driver)
+    const cancelLayer = cancelling.element('layer', { left: 0, top: 0, width: 800, height: 600 })
+    cancelling.registry.setLayer(cancelLayer)
+    const closingHost = cancelling.registry.hostFor('browser') as unknown as FakeElement
+    cancelling.registry.updateLayout([{ paneId: 'browser', pageId: 'page-one' }], 'page-one', null)
+    cancelling.registry.attach('browser', cancelling.element('anchor', { left: 0, top: 0, width: 400, height: 600 }))
+    cancelling.registry.sync()
+    closingHost.rect = { left: 0, top: 0, width: 400, height: 600 }
+    cancelling.registry.updateLayout([{ paneId: 'browser', pageId: 'page-one' }], 'page-one', 'browser')
+    expect(cancelling.registry.isAnimatingPane('browser')).toBe(true)
+    cancelling.registry.retain(new Set())
+    expect(motions[0].cancelCount).toBe(1)
+    expect(cancelling.registry.isAnimatingPane('browser')).toBe(false)
+    expect(cancelLayer.hasAttribute('data-pane-fullscreen-motion')).toBe(false)
+    expect(closingHost.hasAttribute('data-pane-motion-host')).toBe(false)
+    expect(closingHost.parentNode).toBeNull()
   })
 })

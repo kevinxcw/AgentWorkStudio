@@ -1,6 +1,19 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-23。版本 `0.20.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-23。版本 `0.21.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.21.0 结论
+
+`0.21.0` 为窗口进入全屏与退出全屏收回增加连续、可打断的几何过渡。全屏仍是临时运行时 `expandedPaneId`，**schema 仍 11**；无 Host、持久字段、DSH 内容或数据迁移改动。
+
+- **实现**：`paneMotion.ts` 的 `browserPaneMotion` 用 Web Animations 对稳定 `.pane-host` 的 `left/top/width/height` 做补间，展开 300ms、收回 240ms，缓动 `cubic-bezier(0.2, 0.75, 0.25, 1)`，`fill:'both'`，自然完成才回调；取消不回调。reduced-motion 或无 `animate` 返回 null。`PaneHostRegistry.updateLayout` 在同活动页检测 `null→id` / `id→null`，先读取当前视觉矩形（包括进行中的 WAAPI 视觉框），再取消旧 handle、写入最终内联几何，并从捕获框启动新动画；支持展开中途 Esc/收回、收回中途再次全屏的双向打断，token 防旧完成回调误清理。完成/取消/切页/布局变化/关闭 pane/卸载 layer 时清理临时属性并保持最终内联几何。直接 A→B 全屏替换及首次加载不触发中间动画。
+- **呈现与交互**：`PaneView` 给被全屏覆盖的兄弟 slot 标 `data-covered-by-expanded`。layer 的 `data-pane-fullscreen-motion='expanding'` 下，CSS 暂时把它们的 body `content-visibility` 恢复为 visible，使兄弟在窗口长大过程中仍显示、被覆盖后才隐藏；收回时原 React 条件立即解除隐藏。移动 host 临时 `data-pane-motion-host='true'`，top z-index 30 仅它可接收指针，其他 host 暂不接收；动画结束/取消属性全部移除。`PaneView` 的标题栏 FLIP effect 只依赖 `[collapsed]`，全屏移动整个宿主时不会重复滑动标题栏。`WorkbenchPanel.beginWindowDrag` 在运动期间不启动拖动、移动超过 5px 不触发 click、未移动的单击仍可反向切换；工具栏按钮与 Esc 保留现有切换入口。没有对真实 Session、浏览器、终端做 DOM 重建、缩放截图或重新挂载。
+- **自动验证**：新增 `tests/paneMotion.test.ts` 3 项（精确关键帧/展开 300ms 与收回 240ms/自然完成、取消不回调、reduced-motion 与缺少 API）；`tests/paneHosts.test.ts` 3 个新用例（展开帧/结束清理、收回目标/展开中点反向/收回中点再展开、无驱动即时完成/关闭取消且清属性）；`viewContracts.test.ts` 增 1 项锁定驱动、CSS 门槛、兄弟绘制显现、拖拽抑制与标题不重复。总计 **26 文件、246/246 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；`npm audit --omit=dev --cache .npm-cache` 为 0。最终 Client **5,644.62 kB / gzip 1,784.17 kB**（仅既有 PDF.js `import.meta` warning）。
+- **真实 DSH Desktop（macOS 0.3.0-rc.4）**：用 `plugin_manager set_plugin` 停用/启用 `include:agent-work-studio` 载入最终构建。当时活动工作区 `#3 示例工作区 B` 是左右两窗格：左 Session「示例调研会话」，右浏览器预览「HTML 预览 · example.html」，预览页面位于 `v1`。
+  - 用 AX 按左窗格「全屏显示窗口」，在调用尚未返回时等待约 70ms 后截图：所得中间帧可见 Session 窗口已从左侧分屏原始宽度扩展到中间宽度，右缘停在图层右侧之前，底层深色 HTML 预览仍在右侧完整显示；随后静止截图确认它已占满工作台、内容按新宽度重排。按「退出全屏」并在途中截图：可见 Session 右缘位于原全屏与最终分屏之间的中间宽度，下方 HTML 预览从右侧露出并继续渲染；约 400ms 后截图恢复原左右各半与预览 `v1` 页面。
+  - 对右窗格「HTML 预览」按全屏并在调用期间连续取样：一次中间帧可见 WebView 已向左扩展但尚未铺满，表格/工具栏仍真实绘制；随后铺满全工作台且页面仍为 `v1`。按 `Esc` 收回后恢复原左右分屏，Session 与浏览器都保留现场。
+  - 对左 Session 发出展开后约 90ms 发送 `Esc` 打断：最终 AX 两个窗格按钮均为「全屏显示窗口」，截图回到原左右分屏，未卡在全屏或留下覆盖层。正反两个方向的精确中点反转起点由控制器假动画驱动单测验证；真实 UI 只确认了中途 Esc 后正确恢复，没有逐帧量化反转曲线。
+  - 收尾核对无新增临时窗口/工作区或文档改动；磁盘 `workbench-state.json` 为 schema 11、4 工作区编号 `[1,3,5,9]`、`nextWorkspaceNo=10`、active #3、layout split、6 apps（files 1/editor 1/session 3/browser 1）、1 document。窗口截图只在 CUA 附件中，仓库无测试图片或残留。未测 FPS/每帧耗时，因此不宣称已达某个数值帧率；未在系统设置中真实验证 reduced-motion、未测 Windows/Linux/DSH Web，也未逐个实机测试终端/编辑器（它们与 Session/WebView 共用宿主几何路径）。
 
 ## 0.20.0 结论
 

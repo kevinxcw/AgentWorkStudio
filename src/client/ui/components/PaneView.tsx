@@ -138,9 +138,9 @@ export const PaneView = memo(function PaneView({
     headerMotionOriginRef.current = headerRef.current?.getBoundingClientRect() ?? null
   }
 
-  // FLIP only the 34px title bar. The live transcript snaps to its final grid
-  // track without per-frame layout, while a title moving between rows glides
-  // from its previous position using one compositor-only transform.
+  // FLIP only the 34px title bar for in-place rolling/unrolling. Fullscreen
+  // enter/exit moves the whole stable host through PaneHostRegistry, so it
+  // must not replay a second, header-only slide on top of that motion.
   useLayoutEffect(() => {
     const origin = headerMotionOriginRef.current
     headerMotionOriginRef.current = null
@@ -160,7 +160,7 @@ export const PaneView = memo(function PaneView({
       { duration: 180, easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)' },
     )
     animation.finished.catch(() => undefined)
-  }, [collapsed, expanded])
+  }, [collapsed])
 
   useEffect(() => {
     if (renamingPaneId !== paneId || !app) return
@@ -246,6 +246,7 @@ export const PaneView = memo(function PaneView({
       data-pane-id={paneId}
       data-app-kind={app.kind}
       data-expanded={expanded ? 'true' : undefined}
+      data-covered-by-expanded={hiddenByExpanded ? 'true' : undefined}
       data-collapsed={collapsed ? 'true' : undefined}
       data-focused={focused ? 'true' : undefined}
       data-snap-pane-id={paneId}
@@ -352,7 +353,6 @@ export const PaneView = memo(function PaneView({
               title={expanded ? '退出全屏（Esc）' : '全屏显示窗口'}
               data-testid={`expand-button-${paneId}`}
               onClick={() => {
-                rememberHeaderOrigin()
                 dispatch({ type: 'toggleExpand', paneId })
               }}
             >
@@ -417,7 +417,6 @@ export const PaneView = memo(function PaneView({
                   id: 'expand',
                   label: expanded ? '退出全屏' : '全屏显示窗口',
                   onSelect: () => {
-                    rememberHeaderOrigin()
                     dispatch({ type: 'toggleExpand', paneId })
                   },
                 }]),

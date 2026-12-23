@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.20.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.21.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -27,6 +27,13 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
+
+### 0.21.0：窗口全屏展开与收回动画
+
+- **进入全屏**：点击标题、工具栏全屏按钮或右键菜单后，窗口从当前分屏的位置和尺寸连续扩展到覆盖整个工作台（约 300ms）；收回约 240ms，连续缩回原分屏位置与大小。只对稳定窗格外框做 Web Animations 尺寸/位置补间，不重建窗口、不克隆画面、不对整个页面做缩放拉伸；会话、浏览器 WebView、终端和未保存内容随同一宿主移动并保留现场。
+- **收回与打断**：退出全屏、工具栏切换或 `Esc` 都走同一收回动画。动画中再次切换时，先读取外框当前视觉矩形，再从那里反向，不跳回起点；动画期间移动指针不启动窗口拖动，但单击标题/按钮仍可切换。关闭窗口、切换布局/工作区或卸载时取消动画并清理临时标记，不留下遮挡或幽灵窗口。
+- **其他窗口与无障碍**：进入过程中，原本被全屏遮挡的同工作区窗口继续绘制，直到被扩展的窗口自然覆盖；收回时它们随着窗口缩小重新露出。动画期间仅移动窗口可交互，其他窗口暂不接收指针事件；结束后恢复一般规则。尊重 `prefers-reduced-motion: reduce`（不播放几何补间）。全屏仍是临时运行时状态，schema 仍 11，无新增持久字段或 Host 改动。
+- **验证**：新增 `tests/paneMotion.test.ts` 3 项及 `tests/paneHosts.test.ts` 3 项运动用例（进入、收回、正反方向打断、无驱动/关闭清理、真实浏览器驱动时序与取消）。总计 **26 文件、246/246 通过**，typecheck、Client+Host strict、build、`git diff --check`、audit（0）与 pack 通过。真实 DSH Desktop `0.3.0-rc.4` 最终构建中，实际捕捉到 Session 与浏览器 HTML 预览在进入/收回过程中的中间宽度画面：底层预览保持渲染，移动窗口内容正常重排；过程中按 `Esc` 后回到原左右分屏，浏览器仍显示原 `v1` 图表页，未重建窗口或改动文档。未测帧率数值与 Windows/Linux/DSH Web；详见 [STATUS.md](docs/STATUS.md)。
 
 ### 0.20.0：新建 Session 可选择全部侧边栏项目目录
 

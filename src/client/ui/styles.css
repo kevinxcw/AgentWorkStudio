@@ -873,6 +873,27 @@
   pointer-events: none;
 }
 
+/*
+ * Fullscreen enter/exit animates the stable host's box. Keep covered siblings
+ * painted until the expanding window actually covers them, and keep only the
+ * moving window interactive so rapid clicks can reverse it from its current
+ * visual bounds. PaneHostRegistry removes these attributes on finish/cancel.
+ */
+.aws-root .pane-layer[data-pane-fullscreen-motion] .pane-host {
+  pointer-events: none !important;
+}
+
+.aws-root .pane-layer[data-pane-fullscreen-motion] .pane-host[data-pane-motion-host='true'] {
+  z-index: 30;
+  pointer-events: auto !important;
+}
+
+.aws-root .pane-layer[data-pane-fullscreen-motion='expanding']
+  .pane-slot[data-covered-by-expanded='true']
+  .pane-body {
+  content-visibility: visible !important;
+}
+
 .aws-root .split-handle {
   position: relative;
   z-index: 2;
