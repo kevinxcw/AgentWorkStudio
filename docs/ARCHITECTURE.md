@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-21。版本 `0.19.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见下文，0.18.0 的稳定窗格宿主与浏览位置保持见下文，0.18.1 的拖放命中修复见下文，**0.19.0 的稳定工作区编号与窗口来源归属见下一节**。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
+更新：2026-12-23。版本 `0.20.0`，DSH Desktop `0.3.0-rc.4`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见下文，0.18.0 的稳定窗格宿主与浏览位置保持见下文，0.18.1 的拖放命中修复见下文，0.19.0 的稳定工作区编号与窗口来源归属见下文，**当前 0.20.0 的新建 Session 侧边栏项目目录列表见下一节**。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
 
 ## 总览
 
@@ -35,6 +35,14 @@ DSH Desktop / DSH Web Client
 ```
 
 仍然是单个纯 DSH Host + Client 插件：没有自己的 Electron 壳、第二套认证或另一个 DSH 实例。0.10.0 的浏览器窗口也不自己创建 Electron webview 容器，而是请求 DSH Desktop 主进程已有的、按 lease 审核的隔离 guest。
+
+## 0.20.0 新建 Session 的侧边栏项目目录列表
+
+1. **列表是 DSH Workspace 的实时投影。** 新增纯模块 `src/client/ui/state/projectDirectoryChoices.ts`：`buildProjectDirectoryChoices(workspaces)` 只消费 `NewWindowDialog` 已经订阅的 `useWorkspaces.items`，不新增 hook、服务、Host 路由、文件扫描或持久化字段（schema 仍 **11**）。每个 `ProjectDirectoryChoice` 是 `{workspaceId,title,path}`；有效项必须有非空唯一 `workspaceId` 和以 `/` 开头的路径，`normalizeAbsolutePath` 规范化后按目录去重并保留侧边栏顺序。标题复用 `workspaceChoiceTitle`（去空白，否则用路径末段，最后「未命名工作区」）。**不要改用 Session 分组作为来源**：`buildSessionChoiceGroups` 会隐藏没有可见 Session 的 Workspace，但「全部已有项目」必须仍列出它们（真实侧边栏的 `demo-plugin` 就是此类）；也不要依赖 Session 的 cwd 或最近文件列表来重建项目清单。`useWorkspaces` 与 `useSessions` 一样是当前 DSH Client 的版本适配点，升级 DSH 后需复验。
+2. **选择列表只写现有工作目录字段。** `NewWindowDialog` 在「新建 Session」分支的 `PathRow` 后渲染单列表，仍使用原有 `newSessionDirectory`（初始值仍为 `defaultDirectory`）；点击选项仅 `setNewSessionDirectory(choice.path)` 并清除旧错误，不调用 `createNativeSession` 或派发 reducer。原有路径输入 `onChange` 与系统选择器 `onBrowse={() => void pickDirectory(setNewSessionDirectory)}` 完全保留；用户可继续输入列表外任意合法目录。表单的 `resolveDirectory`、`checkDirectory`、提交时自动注册 Workspace、`createNativeSession` 和创建后的窗口路由不变。**不要为列表增加立即创建副作用，也不要限制只能选列表内目录。**
+3. **选中态从字段值派生，不保存第二份选择。** `selectedProjectDirectoryPath(choices,input,home,base)` 使用与提交相同的 `resolveUserPath` 解析输入，再按规范化绝对目录比较。绝对路径、尾斜杠、`~/...` 与相对默认目录的写法命中同一 Workspace 时都高亮；系统选择器结果写入同一字段，因此自然获得同一行为。列表外路径/未完成输入匹配不到任何项，不显示选中但内容保持。高亮不是持久状态，关闭弹窗即丢弃。`useEffect` 只在该分支有选中项时按 DOM 几何把对应 `role="option"` 滚动到列表最近可见位置（不滚动工作台，不持久化滚动量），列表外路径或选中后手动滚动不会被重新拉回。
+4. **视觉与可访问性。** `.aws-project-directory-list` 为单列 `listbox`，按钮为 `role="option"` + `aria-selected`，标题经 `aria-labelledby` 关联；每项两行显示项目名和 `formatHomePath` 路径，完整绝对路径放 `title` 与 `data-project-directory`，同名项目可由路径区分。沿用 DSH 主题 token、选中边框/底色/强调图标与「已选择」徽标，列表最高 168px 独立滚动；空快照显示提示，输入框与系统按钮仍可用。`viewContracts` 锁定列表、原始输入、选择器回调与派生选中契约；`tests/projectDirectoryChoices.test.ts` 验证空/异常快照、无 Session 的 Workspace、顺序/标题/规范化/去重，以及绝对、尾斜杠、`~`、相对与列表外路径匹配。
+5. **自动与真实验证。** 自动测试 **25 文件、239/239 通过**；`npm run typecheck`、Client+Host strict、`npm run build`、`git diff --check`、`npm audit --omit=dev`（0）与 pack 通过。真实 DSH Desktop `0.3.0-rc.4` 停启插件载入最终构建后，进入「新建窗口 → Session → 新建 Session」，AX 列表为侧边栏当前 8 个 Workspace，顺序与标题/路径见 STATUS；点击其中一项后字段变为规范化绝对路径且该项带 `selected`/「已选择」，实际界面显示高亮。手动输入与另一项目目录一致的路径后自动滚动并高亮且无重复；输入 `/tmp/aws-sidebar-list-check` 后字段保留、所有项目取消选中。最后点「取消」，未点「创建窗口」，未新建 Session/窗口/工作区。本轮未完成原生文件夹选择器内的确认流程（按钮与原有回调保留，自动测试覆盖同字段写入后的匹配）；未验证 Windows/Linux/DSH Web。
 
 ## 0.19.0 稳定工作区编号与窗口来源归属
 

@@ -88,7 +88,7 @@ export function pickerSessionSignature(list: PickerSessionList | undefined): str
   return signature
 }
 
-function workspaceChoiceTitle(workspace: PickerWorkspace): string {
+export function workspaceChoiceTitle(workspace: PickerWorkspace): string {
   const title = workspace.title?.trim()
   if (title) return title
   const cleaned = workspace.path?.replace(/[\\/]+$/, '')

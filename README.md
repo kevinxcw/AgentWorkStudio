@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.19.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.20.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -27,6 +27,12 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
+
+### 0.20.0：新建 Session 可选择全部侧边栏项目目录
+
+- **入口与范围**：在「新建窗口 → Session → 新建 Session」的「工作目录」下方新增「从侧边栏项目选择」单选列表。列表直接读取 DSH 侧边栏已有的 Workspace（`useWorkspaces.items`），按侧边栏顺序显示全部已有项目及其真实目录，包括暂无可见 Session 的项目；不会把现有 Session 分组或最近访问目录当作项目清单，也不由插件另存一份项目库。
+- **选择只填目录**：点击某个项目只把该目录写入原有「工作目录」输入框并高亮「已选择」，不会立即创建窗口或 Session；仍需点击「创建窗口」。可编辑的路径输入框与系统「选择」按钮全部保留，可输入列表外的任意合法目录；手动编辑或系统选择命中列表时同样高亮，必要时自动滚动到该项目，否则没有高亮。后续提交、目录校验、自动注册 DSH Workspace 与 `createNativeSession` 流程不变。
+- **验证**：新增 `tests/projectDirectoryChoices.test.ts` 3 项及弹窗契约检查；自动测试 **25 文件、239/239 通过**，typecheck、Client+Host strict、build、`git diff --check`、audit（0）与 pack 通过。真实 DSH Desktop `0.3.0-rc.4` 重载最终构建后，新建 Session 列表按顺序显示当前侧边栏的 8 个项目（含无可见 Session 项目的 `demo-plugin`）；选中项目会填入工作目录并显示「已选择」，手动匹配项目时滚动高亮，输入任意列表外路径仍保留且无高亮。验证后取消弹窗，未创建临时 Session、窗口或工作区。详见 [STATUS.md](docs/STATUS.md)。
 
 ### 0.19.0：稳定工作区编号与窗口来源归属
 

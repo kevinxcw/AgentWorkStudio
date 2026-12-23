@@ -38,6 +38,10 @@ import {
   pickerSessionSignature,
   sessionChoiceTitle,
 } from '../state/sessionChoices'
+import {
+  buildProjectDirectoryChoices,
+  selectedProjectDirectoryPath,
+} from '../state/projectDirectoryChoices'
 
 type NewWindowCategory = 'files' | 'editor' | 'terminal' | 'session' | 'browser' | 'dsh-page'
 type PlacementDirection = InsertionZone | 'auto'
@@ -147,6 +151,10 @@ export function NewWindowDialog({
     () => buildSessionChoiceGroups(sessions, workspaces),
     [sessionSignature, workspaces],
   )
+  const projectDirectoryChoices = useMemo(
+    () => buildProjectDirectoryChoices(workspaces),
+    [workspaces],
+  )
   const availableSessionIds = useMemo(
     () => sessionGroups.flatMap((group) => group.sessions.map((session) => session.id)),
     [sessionGroups],
@@ -175,7 +183,15 @@ export function NewWindowDialog({
   const [browsing, setBrowsing] = useState(false)
   const titleId = 'aws-new-window-title'
   const sessionPickerId = useId()
+  const projectPickerLabelId = useId()
+  const projectDirectoryListRef = useRef<HTMLDivElement>(null)
   const normalizedSessionQuery = sessionQuery.trim().toLowerCase()
+  const selectedProjectDirectory = selectedProjectDirectoryPath(
+    projectDirectoryChoices,
+    newSessionDirectory,
+    home,
+    defaultDirectory,
+  )
 
   useEffect(() => {
     if (selectedSessionId && availableSessionIds.includes(selectedSessionId)) return
@@ -186,6 +202,23 @@ export function NewWindowDialog({
   useEffect(() => {
     if (availableSessionIds.length === 0 && sessionMode === 'existing') setSessionMode('new')
   }, [availableSessionIds.length, sessionMode])
+
+  useEffect(() => {
+    if (category !== 'session' || sessionMode !== 'new' || !selectedProjectDirectory) return
+    const list = projectDirectoryListRef.current
+    if (!list) return
+    const option = Array.from(
+      list.querySelectorAll<HTMLElement>('[role="option"]'),
+    ).find((candidate) => candidate.dataset.projectDirectory === selectedProjectDirectory)
+    if (!option) return
+    const listRect = list.getBoundingClientRect()
+    const optionRect = option.getBoundingClientRect()
+    if (optionRect.top < listRect.top) {
+      list.scrollTop -= listRect.top - optionRect.top
+    } else if (optionRect.bottom > listRect.bottom) {
+      list.scrollTop += optionRect.bottom - listRect.bottom
+    }
+  }, [category, sessionMode, selectedProjectDirectory, projectDirectoryChoices])
 
   const filteredSessionGroups = useMemo(() => {
     if (!normalizedSessionQuery) return sessionGroups
@@ -667,6 +700,65 @@ export function NewWindowDialog({
                           使用 DSH 原生新会话界面；提交第一条消息前不会发送任何内容。
                           该目录没有 DSH Workspace 时会自动注册。
                         </p>
+                        <div className="aws-project-directory-picker">
+                          <div
+                            className="aws-project-directory-label"
+                            id={projectPickerLabelId}
+                          >
+                            从侧边栏项目选择
+                          </div>
+                          {projectDirectoryChoices.length === 0 ? (
+                            <p className="aws-project-directory-empty">
+                              侧边栏暂无已有项目，仍可手动输入或使用上方的「选择」。
+                            </p>
+                          ) : (
+                            <div
+                              className="aws-project-directory-list"
+                              role="listbox"
+                              aria-labelledby={projectPickerLabelId}
+                              ref={projectDirectoryListRef}
+                            >
+                              {projectDirectoryChoices.map((choice) => {
+                                const selected = choice.path === selectedProjectDirectory
+                                return (
+                                  <button
+                                    key={choice.workspaceId}
+                                    className={`aws-project-directory-option ${
+                                      selected ? 'is-selected' : ''
+                                    }`}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={selected}
+                                    title={choice.path}
+                                    data-workspace-id={choice.workspaceId}
+                                    data-project-directory={choice.path}
+                                    onClick={() => {
+                                      setNewSessionDirectory(choice.path)
+                                      setError(null)
+                                    }}
+                                  >
+                                    <FolderOpen
+                                      size={15}
+                                      strokeWidth={1.6}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="aws-project-directory-copy">
+                                      <span className="aws-project-directory-name">
+                                        {choice.title}
+                                      </span>
+                                      <span className="aws-project-directory-path">
+                                        {formatHomePath(choice.path, home)}
+                                      </span>
+                                    </span>
+                                    {selected && (
+                                      <span className="aws-session-selected">已选择</span>
+                                    )}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
                       </>
                     )}
                   </section>

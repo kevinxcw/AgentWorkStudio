@@ -1,6 +1,15 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-21。版本 `0.19.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-23。版本 `0.20.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.20.0 结论
+
+`0.20.0` 在「新建窗口 → Session → 新建 Session」增加可选择全部侧边栏已有项目目录的单选列表，原有可编辑工作目录输入框与系统「选择」按钮保持不变。只增加弹窗派生界面，**schema 仍 11**，无 Host、持久状态或 DSH Session/Workspace 写入改动。
+
+- **实现**：新增 `src/client/ui/state/projectDirectoryChoices.ts`。`buildProjectDirectoryChoices` 从弹窗已有的 `useWorkspaces.items` 按侧边栏顺序投影全部有效 Workspace 为 `{workspaceId,title,path}`：忽略缺少 id/非绝对路径的坏项，规范化绝对路径，按 id 与目录去重，标题复用 `workspaceChoiceTitle`。不依赖 Session 可见性，因此没有可见 Session 的项目仍在列表中。`selectedProjectDirectoryPath` 用提交时同一 `resolveUserPath` 从当前输入派生选中，绝对路径、尾斜杠、`~`/相对写法命中同一目录均高亮；单独选中 id 不持久化。`NewWindowDialog` 在新建 Session 分支保留原 `PathRow` 与 `pickDirectory(setNewSessionDirectory)`，列表点击仅调用 `setNewSessionDirectory(choice.path)` 并清旧错误，仍须点「创建窗口」；输入列表外目录可用但无高亮。选中路径变化时把对应 option 按几何滚动到最近可见，不抢手动滚动，不触碰外部工作台滚动。
+- **样式**：`.aws-project-directory-picker/-label/-list/-option/-copy/-name/-path/-empty`。单列 listbox/option 与 `aria-selected`，选中用现有主题强调色和「已选择」；名称与截短的家目录路径两行展示，完整绝对路径为 tooltip/title，同名靠路径区分；最大高度 168px，列表内滚动；空快照有输入仍可用的空态提示。
+- **自动验证**：新增 `tests/projectDirectoryChoices.test.ts` 3 项（全部有效项目/顺序/标题与空会话列表/规范化与去重；空、缺失或畸形快照；选中从字段派生、绝对/尾斜杠/`~/`/相对匹配及列表外/空值不匹配）；`viewContracts.test.ts` 增 1 项锁定数据源、点击只填字段、原输入与选择按钮、列表 ARIA/滚动引用与样式。总计 **25 文件、239/239 通过**；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check` 通过；`npm audit --omit=dev --cache .npm-cache` 为 0。最终 Client **5,640.66 kB / gzip 1,783.01 kB**，只有既有 PDF.js `import.meta` warning。
+- **真实 DSH Desktop（macOS 0.3.0-rc.4）**：通过 `plugin_manager set_plugin` 停用/启用 `include:agent-work-studio` 重载最终构建。打开「新建窗口 → Session → 新建 Session」后，AX 实际读到列表 8 项，顺序为：`AgentWorkStudio`（`~/Projects/AgentWorkStudio`）、`demo-plugin`（`~/tmp/demo-plugin`）、`demo-plugin`（`~/Projects/demo-plugin`）、`示例项目`（`~/Projects/demo-project`）、`示例工作区 B`（`~/Projects/demo-project-b`）、`插件示例仓库`（`~/Documents/plugin-docs`）、`示例工作区 A`（`~/Projects/demo-project`）、`demo-workspace`（`~/Documents/deepseek-harness/demo-workspace`）。其中 `demo-plugin` 因无可见 Session 不在「已有 Session」分组里，但在本列表和 DSH 侧边栏已有项目中；初始工作目录仍是 `~/`（`~`），无默认高亮。用 AX 点击 `示例项目` 项后输入框变为 `~/Projects/demo-project`，该项 AX 为 focused/selected 并带「已选择」，截图见高亮与徽标；未创建窗口/Session。最终构建再手动将字段设为 `~/Projects/demo-project`，列表自动滚到该项且显示「已选择」，确认 `~/`、尾斜杠等规范化写法由自动测试覆盖；再设为 `/tmp/aws-sidebar-list-check` 时字段保留、AX 无 selected/「已选择」项，证明任意目录仍可输入。核对真实文件输入控件有原「选择」按钮并仍绑定 `setNewSessionDirectory`，本轮未在系统文件夹对话框内继续确认；未点「创建窗口」。最终点击「取消」，界面恢复工作台、无弹窗；收尾磁盘 state 为 schema 11、4 工作区编号 `[1,3,5,9]`、`nextWorkspaceNo=10`、7 apps（files 1/editor 1/session 4/browser 1）、1 document、active #3。未验证 Windows/Linux/DSH Web。
 
 ## 0.19.0 结论
 
