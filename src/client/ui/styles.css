@@ -1408,6 +1408,28 @@
   color: var(--aws-text);
 }
 
+.aws-root .files-root-button.is-drop-target {
+  background: color-mix(in srgb, var(--aws-accent) 16%, var(--aws-hover));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aws-accent) 64%, transparent);
+  color: var(--aws-text);
+}
+
+.aws-root .files-toolbar-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+}
+
+.aws-root .files-action-button {
+  color: var(--aws-muted);
+}
+
+.aws-root .files-action-button:hover:not(:disabled) {
+  background: var(--aws-hover);
+  color: var(--aws-text);
+}
+
 .aws-root .files-root svg {
   flex: none;
   color: var(--aws-muted);
@@ -1485,6 +1507,12 @@
   padding: 5px 4px 8px;
   scrollbar-width: thin;
   scrollbar-color: var(--aws-border) transparent;
+  outline: none;
+}
+
+.aws-root .files-tree.is-root-drop-target {
+  background: color-mix(in srgb, var(--aws-accent) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aws-accent) 24%, transparent);
 }
 
 .aws-root .tree-row {
@@ -1504,6 +1532,7 @@
   font-size: 12px;
   line-height: 26px;
   text-align: left;
+  cursor: default;
 }
 
 .aws-root .tree-row:hover {
@@ -1511,8 +1540,109 @@
   color: var(--aws-text);
 }
 
+.aws-root .tree-row.is-selected,
+.aws-root .tree-row.is-selected:hover {
+  background: color-mix(in srgb, var(--aws-accent) 17%, var(--aws-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aws-accent) 24%, transparent);
+  color: var(--aws-text);
+}
+
+.aws-root .files-pane:not(:focus-within) .tree-row.is-selected {
+  background: var(--aws-hover);
+  box-shadow: inset 0 0 0 1px var(--aws-border-soft);
+}
+
+.aws-root .tree-row.is-cut {
+  opacity: 0.5;
+}
+
+.aws-root .tree-row.is-dragging {
+  opacity: 0.4;
+}
+
+.aws-root .tree-row.is-drop-target,
+.aws-root .tree-row.is-drop-target:hover {
+  background: color-mix(in srgb, var(--aws-accent) 20%, var(--aws-bg));
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--aws-accent) 68%, transparent);
+  opacity: 1;
+}
+
 .aws-root .tree-row.is-hidden-entry {
   opacity: 0.58;
+}
+
+.aws-root .tree-row.is-hidden-entry.is-selected,
+.aws-root .tree-row.is-hidden-entry.is-drop-target {
+  opacity: 1;
+}
+
+.aws-root .tree-row.is-renaming {
+  gap: 4px;
+  padding-right: 4px;
+  background: color-mix(in srgb, var(--aws-accent) 10%, var(--aws-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aws-accent) 30%, transparent);
+  color: var(--aws-text);
+  cursor: text;
+}
+
+.aws-root .tree-row.is-creating {
+  background: color-mix(in srgb, var(--aws-accent) 9%, var(--aws-bg));
+}
+
+.aws-root .tree-inline-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  margin: 0;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--aws-accent) 76%, var(--aws-border));
+  border-radius: 3px;
+  outline: none;
+  background: var(--aws-bg);
+  color: var(--aws-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--aws-accent) 22%, transparent);
+}
+
+.aws-root .tree-inline-input::placeholder {
+  color: var(--aws-faint);
+}
+
+.aws-root .tree-inline-input:focus {
+  border-color: var(--aws-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--aws-accent) 38%, transparent);
+}
+
+.aws-root .tree-inline-input:disabled {
+  opacity: 0.58;
+}
+
+.aws-root .tree-inline-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding-top: 3px;
+  padding-right: 8px;
+  padding-bottom: 4px;
+  color: var(--aws-error);
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.aws-root .tree-inline-error svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.aws-root .files-create-error {
+  flex: none;
+  padding: 5px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--aws-error) 18%, transparent);
+  background: color-mix(in srgb, var(--aws-error) 6%, transparent);
 }
 
 .aws-root .tree-chevron {
@@ -1597,6 +1727,321 @@
 .aws-root .files-preview-error svg {
   flex: none;
   margin-top: 1px;
+}
+
+.aws-root .files-operation-error {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 6px 7px 6px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--aws-error) 22%, transparent);
+  background: color-mix(in srgb, var(--aws-error) 7%, transparent);
+  color: var(--aws-error);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.aws-root .files-operation-error svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.aws-root .files-operation-error span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.aws-root .files-operation-error button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: -1px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+
+.aws-root .files-operation-error button:hover {
+  background: color-mix(in srgb, var(--aws-error) 14%, transparent);
+}
+
+/* File-tree conflict, delete-confirmation and destination dialogs */
+.aws-root .file-operation-layer,
+.aws-root .file-destination-layer {
+  z-index: 940;
+}
+
+.aws-root .file-operation-dialog {
+  width: min(452px, 100%);
+  max-height: min(580px, calc(100vh - 48px));
+  overflow: auto;
+}
+
+.aws-root .file-operation-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 18px 16px 14px 18px;
+}
+
+.aws-root .file-operation-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--aws-accent-soft);
+  color: var(--aws-accent);
+}
+
+.aws-root .file-operation-dialog.is-danger .file-operation-mark {
+  background: color-mix(in srgb, var(--aws-error) 12%, transparent);
+  color: var(--aws-error);
+}
+
+.aws-root .file-operation-header > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.aws-root .file-operation-header h3 {
+  margin: 0;
+  color: var(--aws-text);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 21px;
+}
+
+.aws-root .file-operation-header p {
+  margin: 4px 0 0;
+  color: var(--aws-text-soft);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.aws-root .file-operation-header .aws-dialog-close {
+  margin-top: -2px;
+}
+
+.aws-root .file-operation-detail {
+  margin: 0 18px 15px 61px;
+  color: var(--aws-muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.aws-root .file-operation-error {
+  margin: 0 18px 12px;
+}
+
+.aws-root .file-operation-footer {
+  padding: 10px 16px;
+  border-top: 1px solid var(--aws-border-soft);
+  background: var(--aws-bg-soft);
+}
+
+.aws-root .file-danger-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--aws-error) 72%, var(--aws-border));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--aws-error) 88%, #000);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.aws-root .file-danger-button:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.aws-root .file-danger-button:disabled {
+  opacity: 0.48;
+}
+
+.aws-root .file-destination-dialog {
+  width: min(530px, 100%);
+  max-height: min(610px, calc(100vh - 48px));
+  overflow: hidden;
+}
+
+.aws-root .file-destination-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 16px 12px;
+}
+
+.aws-root .file-destination-location {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+
+.aws-root .file-destination-up {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 6px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-text-soft);
+}
+
+.aws-root .file-destination-up:hover:not(:disabled) {
+  background: var(--aws-hover);
+  color: var(--aws-text);
+}
+
+.aws-root .file-destination-up:disabled {
+  opacity: 0.32;
+}
+
+.aws-root .file-destination-path {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 6px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-text-soft);
+  font-size: 11px;
+}
+
+.aws-root .file-destination-path svg {
+  flex: none;
+  color: var(--aws-muted);
+}
+
+.aws-root .file-destination-path span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aws-root .file-destination-list {
+  flex: 1;
+  min-height: 170px;
+  max-height: 300px;
+  margin-top: 8px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 8px;
+  background: var(--aws-bg-soft);
+  scrollbar-width: thin;
+  scrollbar-color: var(--aws-border) transparent;
+}
+
+.aws-root .file-destination-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--aws-text-soft);
+  font-size: 12px;
+  text-align: left;
+}
+
+.aws-root .file-destination-row:hover,
+.aws-root .file-destination-row:focus-visible {
+  background: var(--aws-hover);
+  color: var(--aws-text);
+}
+
+.aws-root .file-destination-row > svg:first-child {
+  flex: none;
+  color: var(--aws-muted);
+}
+
+.aws-root .file-destination-row > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aws-root .file-destination-row > svg:last-child {
+  flex: none;
+  color: var(--aws-faint);
+}
+
+.aws-root .file-destination-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 68px;
+  justify-content: center;
+  padding: 10px 14px;
+  color: var(--aws-faint);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.aws-root .file-destination-note.is-error {
+  color: var(--aws-error);
+  text-align: left;
+  justify-content: flex-start;
+}
+
+.aws-root .file-destination-note.is-error span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.aws-root .file-destination-retry {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+}
+
+.aws-root .file-destination-hint {
+  flex: none;
+  margin: 8px 2px 0;
+  color: var(--aws-faint);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.aws-root .file-destination-dialog .aws-dialog-footer {
+  background: var(--aws-bg-soft);
 }
 
 /* Editor */

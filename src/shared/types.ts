@@ -212,6 +212,29 @@ export interface FileEntry {
   hidden: boolean
 }
 
+export type FileEntryKind = FileEntry['kind']
+
+/**
+ * Result of a namespaced file-tree mutation. A conflict is a normal response,
+ * not a transport error: the UI asks the user before retrying with
+ * `resolveConflict: true`, which lets the Host choose a non-clobbering name
+ * following the current platform's file-manager convention.
+ */
+export type FileOperationResult =
+  | {
+      status: 'done'
+      path: string
+      kind: FileEntryKind | 'removed'
+      /** Original absolute path for rename/move. */
+      previousPath?: string
+    }
+  | {
+      status: 'conflict'
+      path: string
+      kind: FileEntryKind
+      name: string
+    }
+
 export interface PathStatResult {
   path: string
   kind: 'file' | 'directory'

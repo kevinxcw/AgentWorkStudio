@@ -201,6 +201,21 @@ export class WorkbenchHost {
         return this.files.writeFile(body.path, body.content)
       case 'fs/stat':
         return this.files.statPath(body.path)
+      case 'fs/create-entry':
+        return this.files.createEntry(
+          body.parent,
+          body.name,
+          body.kind === 'directory' ? 'directory' : 'file',
+          body.resolveConflict === true,
+        )
+      case 'fs/rename-entry':
+        return this.files.renameEntry(body.path, body.name, body.resolveConflict === true)
+      case 'fs/copy-entry':
+        return this.files.copyEntry(body.path, body.targetDirectory, body.resolveConflict === true)
+      case 'fs/move-entry':
+        return this.files.moveEntry(body.path, body.targetDirectory, body.resolveConflict === true)
+      case 'fs/delete-entry':
+        return this.files.deleteEntry(body.path)
       case 'fs/find-wiki-file':
         return { path: await this.files.findWikiFile(body.root, body.name) }
       case 'pty/start':

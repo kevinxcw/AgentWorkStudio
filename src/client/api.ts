@@ -1,5 +1,6 @@
 import type {
   FileEntry,
+  FileOperationResult,
   FileReadResult,
   DocumentReadResult,
   ImageReadResult,
@@ -50,6 +51,33 @@ export const workbenchApi = {
   saveState: (state: PersistedWorkbenchState): Promise<{ saved: boolean }> => call('state/save', { state }),
   listDir: (path: string): Promise<FileEntry[]> => call('fs/list-dir', { path }),
   statPath: (path: string): Promise<PathStatResult> => call('fs/stat', { path }),
+  createFileEntry: (
+    parent: string,
+    name: string,
+    kind: FileEntry['kind'],
+    resolveConflict = false,
+  ): Promise<FileOperationResult> =>
+    call('fs/create-entry', { parent, name, kind, resolveConflict }),
+  renameFileEntry: (
+    path: string,
+    name: string,
+    resolveConflict = false,
+  ): Promise<FileOperationResult> =>
+    call('fs/rename-entry', { path, name, resolveConflict }),
+  copyFileEntry: (
+    path: string,
+    targetDirectory: string,
+    resolveConflict = false,
+  ): Promise<FileOperationResult> =>
+    call('fs/copy-entry', { path, targetDirectory, resolveConflict }),
+  moveFileEntry: (
+    path: string,
+    targetDirectory: string,
+    resolveConflict = false,
+  ): Promise<FileOperationResult> =>
+    call('fs/move-entry', { path, targetDirectory, resolveConflict }),
+  deleteFileEntry: (path: string): Promise<FileOperationResult> =>
+    call('fs/delete-entry', { path }),
   findWikiFile: (root: string, name: string): Promise<{ path: string | null }> =>
     call('fs/find-wiki-file', { root, name }),
   readFile: (path: string): Promise<FileReadResult> => call('fs/read-file', { path }),

@@ -289,6 +289,13 @@ export type WorkbenchAction =
   | { type: 'docChange'; path: string; content: string }
   | { type: 'docSaved'; path: string; savedContent: string; savedAt: number }
   | { type: 'docRefresh'; path: string; content: string }
+  | {
+      type: 'applyFileMutation'
+      /** Successful moves/renames applied on disk; keys are original absolute paths. */
+      moved?: Array<{ from: string; to: string }>
+      /** Removed absolute paths; every open file, preview and editor under them closes. */
+      removed?: string[]
+    }
 
 function splitWithNewApp(
   state: WorkbenchState,
@@ -695,6 +702,139 @@ function openEditableSourceInPage(
     focusedPaneId: paneId,
     expandedPaneId: null,
   }
+}
+
+interface PathMove {
+  from: string
+  to: string
+}
+
+function remapFilePath(path: string, moves: readonly PathMove[]): string {
+  for (const move of moves) {
+    if (path === move.from) return move.to
+    if (move.from !== '/' && path.startsWith(`${move.from}/`)) {
+      return `${move.to}${path.slice(move.from.length)}`
+    }
+  }
+  return path
+}
+
+function removalContaining(path: string, removed: readonly string[]): string | undefined {
+  return removed
+    .filter((root) => path === root || (root !== '/' && path.startsWith(`${root}/`)))
+    .sort((left, right) => right.length - left.length)[0]
+}
+
+function survivingAncestor(path: string, removed: readonly string[]): string {
+  let candidate = path
+  while (removalContaining(candidate, removed)) {
+    const parent = parentDirectory(candidate)
+    if (parent === candidate) return '/'
+    candidate = parent
+  }
+  return candidate
+}
+
+/**
+ * Carry derived UI/open-document state across a successful file-tree
+ * mutation. Moving/renaming keeps dirty buffers and their view anchors alive
+ * under the new absolute key; deleting closes viewers of removed files and
+ * retargets a Files window that was rooted inside the removed tree.
+ */
+function applyFileMutation(
+  state: WorkbenchState,
+  moves: readonly PathMove[],
+  removed: readonly string[],
+): WorkbenchState {
+  if (moves.length === 0 && removed.length === 0) return state
+  const sortedMoves = [...moves].sort((left, right) => right.from.length - left.from.length)
+  const mapped = (path: string): string => remapFilePath(path, sortedMoves)
+  const isRemoved = (path: string): boolean => removalContaining(path, removed) !== undefined
+
+  const documents: WorkbenchState['documents'] = {}
+  for (const document of Object.values(state.documents)) {
+    const nextPath = mapped(document.path)
+    if (isRemoved(nextPath)) continue
+    if (nextPath === document.path) documents[document.path] = document
+    else documents[nextPath] = { ...document, path: nextPath, name: baseName(nextPath) }
+  }
+
+  let apps = state.apps
+  let appsChanged = false
+  const nextApps: WorkbenchState['apps'] = {}
+  const closeByApp = new Set<string>()
+  for (const app of Object.values(state.apps)) {
+    let next = app
+    const filePath = app.filePath === undefined ? undefined : mapped(app.filePath)
+    const htmlPath = app.htmlPath === undefined ? undefined : mapped(app.htmlPath)
+    const fileRoot = app.fileRoot === undefined ? undefined : mapped(app.fileRoot)
+    const directory = app.directory === undefined ? undefined : mapped(app.directory)
+    if (filePath !== app.filePath) next = { ...next, filePath }
+    if (htmlPath !== app.htmlPath) next = { ...next, htmlPath }
+    if (fileRoot !== app.fileRoot) next = { ...next, fileRoot }
+    if (directory !== app.directory) next = { ...next, directory }
+    if (next.kind === 'editor' || next.kind === 'image' || next.kind === 'document') {
+      if (next.filePath && isRemoved(next.filePath)) {
+        closeByApp.add(next.id)
+      } else if (filePath !== app.filePath && next.filePath) {
+        next = { ...next, directory: parentDirectory(next.filePath) }
+      }
+    }
+    if (next.kind === 'browser' && next.htmlPath) {
+      if (isRemoved(next.htmlPath)) closeByApp.add(next.id)
+      else if (htmlPath !== app.htmlPath) next = { ...next, directory: parentDirectory(next.htmlPath) }
+    }
+    if (next.kind === 'files' && next.fileRoot && isRemoved(next.fileRoot)) {
+      next = { ...next, fileRoot: survivingAncestor(next.fileRoot, removed) }
+    }
+    if (next !== app) appsChanged = true
+    nextApps[app.id] = next
+  }
+  if (appsChanged) apps = nextApps
+
+  const paneUi: WorkbenchState['paneUi'] = {}
+  let paneUiChanged = false
+  for (const [paneId, ui] of Object.entries(state.paneUi)) {
+    let next = ui
+    if (ui.editorPath !== undefined) {
+      const editorPath = mapped(ui.editorPath)
+      if (editorPath !== ui.editorPath) next = { ...next, editorPath }
+    }
+    if (ui.filesExpandedPaths) {
+      const mappedPaths = Array.from(new Set(ui.filesExpandedPaths
+        .map(mapped)
+        .filter((path) => !isRemoved(path))))
+      if (mappedPaths.length !== ui.filesExpandedPaths.length
+        || mappedPaths.some((path, index) => path !== ui.filesExpandedPaths?.[index])) {
+        next = { ...next, filesExpandedPaths: mappedPaths }
+      }
+    }
+    if (next !== ui) paneUiChanged = true
+    paneUi[paneId] = next
+  }
+
+  const terminalCwds: WorkbenchState['terminalCwds'] = {}
+  let cwdsChanged = false
+  for (const [paneId, cwd] of Object.entries(state.terminalCwds)) {
+    const nextCwd = mapped(cwd)
+    if (nextCwd !== cwd) cwdsChanged = true
+    terminalCwds[paneId] = nextCwd
+  }
+  const workspaceRoot = mapped(state.workspaceRoot)
+  let next: WorkbenchState = {
+    ...state,
+    workspaceRoot: isRemoved(workspaceRoot) ? survivingAncestor(workspaceRoot, removed) : workspaceRoot,
+    apps,
+    documents,
+    paneUi: paneUiChanged ? paneUi : state.paneUi,
+    terminalCwds: cwdsChanged ? terminalCwds : state.terminalCwds,
+  }
+  for (const [paneId, pane] of Object.entries(state.panes)) {
+    if (closeByApp.has(pane.appId)) {
+      next = workbenchReducer(next, { type: 'closePane', paneId })
+    }
+  }
+  return next
 }
 
 /**
@@ -1482,6 +1622,9 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         },
       }
     }
+
+    case 'applyFileMutation':
+      return applyFileMutation(state, action.moved ?? [], action.removed ?? [])
 
     default:
       return state

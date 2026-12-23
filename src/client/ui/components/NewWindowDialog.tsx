@@ -251,9 +251,10 @@ export function NewWindowDialog({
     return resolved
   }
 
-  const checkDirectory = async (path: string): Promise<void> => {
+  const checkDirectory = async (path: string): Promise<string> => {
     const info = await workbenchApi.statPath(path)
     if (info.kind !== 'directory') throw new Error(`这不是一个目录：${path}`)
+    return info.path
   }
 
   const pickDirectory = async (apply: (path: string) => void) => {
@@ -294,8 +295,7 @@ export function NewWindowDialog({
     try {
       let spec: NewWindowSpec
       if (category === 'files') {
-        const root = resolveDirectory(filesRoot)
-        await checkDirectory(root)
+        const root = await checkDirectory(resolveDirectory(filesRoot))
         spec = { kind: 'files', fileRoot: root, showHidden }
       } else if (category === 'editor') {
         if (editorMode === 'blank') {
