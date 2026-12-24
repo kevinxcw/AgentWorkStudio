@@ -1,6 +1,15 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-23。版本 `0.22.0`，DSH Desktop `0.3.0-rc.4`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-24。版本 `0.22.1`，DSH Desktop `0.3.0-rc.5`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.22.1 修复侧栏新建会话被焦点镜像抢回
+
+`0.22.1` 修复工作台模式下点击 DSH 原生侧栏「新建会话」没有可见结果的问题。只改 Client 的状态协调与回归测试，**schema 仍 11**；无 Host、DSH 存储、文件管理、界面布局或新会话协议改动。
+
+- **根因**：当前 DSH Desktop `0.3.0-rc.5` 的 `uiWorkspace.startSession` 先异步通过 Host 创建/复用空白 Session，随后由 `uiWorkspace.replaceMain` 保留新目标并选择原生 Conversation。`WorkbenchController.start()` 原来订阅 Session 列表，在每次发布时既刷新引用也调度 `syncViewedSession`。新空白成为 `mainView` 时，列表发布的微任务读到旧工作台窗格仍是 `focusedSessionTarget`，在 `installNativeBridge` 的 Conversation 挂载/effect 交付新 id 前，就调用 `uiWorkspace.openSession(旧目标)` 并以 `selectPanel(PANEL_KEY)` 切回工作台。新空白确实已创建并留在 Host/Workspace 中，但原生桥没有机会打开它，所以用户看到点击无反应或仍停在原窗口；rc.5 `layout.selectPanel` 会中止待处理导航，也存在同类覆盖风险。
+- **修复**：`sessions.list.subscribe` 只 `rememberCurrentViewedSession`（保留退出/卸载恢复所需选择）和 `scheduleSessionSync`（保留已有 Session 的引用），不再调用 `scheduleViewedSessionSync`。镜像现在只由工作台状态提交与启动恢复调度；DSH 原生侧栏选择（新建或切换 Session）先由既有 `WorkbenchConversationBridge` 观察到真实的 `mainView` id，再调用 `openSessionFromMain` 创建/聚焦窗口，之后的工作台提交再把焦点镜像回来。不要恢复“列表每次发布就同步焦点”，否则会重新抢先覆盖原生导航。
+- **自动验证**：`tests/controller.test.ts` 新增「原生异步新会话先留给桥接捕获」回归：工作台聚焦 `session-a` 后仅改变原生 `mainView` 为新建的 `session-native-new`，等待微任务，断言主视图仍是新 id、没有再次选择 `PANEL_KEY`、也没有伪造工作台窗口；随后模拟桥回调 `openSessionFromMain`，断言新会话成为聚焦工作台窗口、取得自己的 held reference、主视图保持新 id 且主面板回到工作台。总计 **28 文件、284/284 通过**（`controller.test.ts` 15 项）；`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check`、`npm audit --omit=dev --cache .npm-cache`（0 vulnerabilities）与 `npm pack --dry-run --json --cache .npm-cache` 通过。最终 Client **5,680.83 kB / gzip 1,794.66 kB**，仅既有 PDF.js `import.meta` warning；pack 为 **35 files、1,995,450 bytes packed / 6,293,290 bytes unpacked、v0.22.1**。
+- **真实 DSH Desktop（macOS 0.3.0-rc.5）**：先复现：点击侧栏「新建会话」（AX 按钮 focused/dispatched）后界面保持原工作台；Host 文件确实在 15:25:00 创建了空白 `session-<redacted>`（cwd `~/Projects/AgentWorkStudio`），但 `workbench-state.json` 没有新增窗口。构建并停启 `include:agent-work-studio` 载入修复后，再次点击「新建会话」，约 1.8s 内真实界面出现新的 `~/Projects/demo-project-b` 空白会话窗格（探索未至之境、输入框、标准模式），侧栏在同一工作区下显示「新会话」；Host 新增 `session-<redacted>`，保存的 workbench 从 8 apps 变为 9 apps 并包含该 sessionId。期间另一运行中的会话继续更新，没有被打断、发送或审批。为不占用布局，用新窗格的单窗「关闭窗口」按钮关闭后，持久 `workbench-state.json` 与验证前备份（4 工作区、8 apps、2 documents、active #3、schema 11）**逐字段完全相同**。两次点击各留下一个 DSH 空白占位（无消息/无文档改写），未删除 Host 数据；按 DSH 空白复用规则，后续在该工作区新建会复用这些占位。未测 Windows/Linux/DSH Web、DSH rc.4 实机或整页重启。
 
 ## 0.22.0 文件目录管理
 

@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.22.0`，DSH Desktop `0.3.0-rc.4`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.22.1`，DSH Desktop `0.3.0-rc.5`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -27,6 +27,12 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。CodeMirror 撤销栈和应用内 native 视图内部滚动仍不跨 Remount 持久化。
+
+### 0.22.1：修复侧栏「新建会话」看似无反应
+
+- **根因**：工作台镜像 DSH `mainView` 的同步由 Session 列表发布也触发了。DSH `0.3.0-rc.5` 的侧栏「新建会话」先异步在 Host 创建/复用空白会话，再把它设为 `mainView` 并显示原生 Conversation；列表发布触发的镜像微任务在新会话被原生桥捕获前，就把旧聚焦窗口又选回 `mainView` 并切回工作台。结果是空白 Session 已落盘，却没有对应工作台窗口，界面看起来仍停在原窗口。`layout.selectPanel` 还会中止待处理导航，加重了竞态。
+- **修复**：Session 列表订阅只记住最近原生选择并刷新引用，不再触发焦点镜像。镜像只在工作台提交或启动恢复时请求，原生侧栏的新会话由既有 Conversation 桥接收并打开成工作台窗口；不修改 DSH 存储、侧栏组件或新会话协议。**schema 仍 11**。
+- **验证**：`tests/controller.test.ts` 新增原生异步新会话回归（先发布 `mainView`，确认旧窗口不会抢回，再由桥打开新窗口并聚焦/保留引用）。真实 macOS DSH Desktop `0.3.0-rc.5` 中点击「新建会话」成功出现新的空白 Session 窗口，右侧运行中的会话未被打断；关闭验证窗口后工作台持久状态与点击前备份逐字段相同。详见 [STATUS.md](docs/STATUS.md) 0.22.1。
 
 ### 0.22.0：文件目录里的完整文件管理
 
@@ -264,7 +270,7 @@ npm run build
 - **多 Session 并发**：多个 Session 窗口可同时打开并平铺在同一工作区或不同工作区，各自保留真实会话/滚动/输入状态；仍不是独立 OS 窗口。
 - **拖动是布局移动，不是 React 实例保活**：移动后持久文档、Session/PTY 与主题/原生捕获保留；文件树展开/滚动、编辑器选区/滚动、查看器缩放/滚动等常用视图状态由 `paneUi` 恢复。CodeMirror 撤销栈、弹窗草稿、输入法组合态和未列出的本地瞬态仍可能因重新挂载重置；不是 React 实例级保活。
 - **终端生命周期**：DSH Host 运行期间，切换模式/面板卸载/拖动不杀终端；关闭最后一个终端窗口、删除工作区、停用插件或 DSH 退出会释放进程。DSH 整进程重启后旧 shell 不跨重启保留，终端窗口会按需启动新 shell。
-- **平台/版本**：只在 macOS DSH Desktop `0.3.0-rc.4` 验证；DSH Web profile、Windows/Linux、其他版本未验证。
+- **平台/版本**：只在 macOS 验证；历史功能在 DSH Desktop `0.3.0-rc.4`，当前 `0.22.1` 在 `0.3.0-rc.5` 实测。DSH Web profile、Windows/Linux、其他版本未验证。
 - **文件管理与 Office**：没有 Word/Excel 级编辑、协同编辑或完整 IDE；Word/Excel/PPT 仅做只读预览，需要本机应用或默认应用完成编辑。XLSX 只读网格不执行或重算公式、不显示图表/宏，超大表会截断并提示；DOCX/PPTX 的版式由本机 LibreOffice 转换决定，缺字体或复杂对象可能不同。
 - **Obsidian/Markdown**：支持常用 Markdown、`[[双链]]`/`![[嵌入]]`、标题锚点、Mermaid 和 MathJax TeX；不是完整 Obsidian 兼容层（不支持插件生态、Callout、块引用 `^id`、frontmatter、标签、库索引/重命名联动、`![[PDF 页面]]` 等），wikilink 全库搜索有目录/时间上限。Mermaid 仅支持 mermaid 围栏，严格安全模式不执行 Mermaid 的 click 回调。PDF 仍无文本选择、搜索、书签和加密输入；终端仍不是原生 Ghostty GUI，也无 Kitty/Sixel 图形协议。
 

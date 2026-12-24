@@ -124,7 +124,6 @@ export class WorkbenchController {
     this.unsubscribeSessionList = this.ctx.sessions?.list?.subscribe?.(() => {
       this.rememberCurrentViewedSession()
       this.scheduleSessionSync()
-      this.scheduleViewedSessionSync()
     })
     void this.boot()
   }
@@ -207,6 +206,12 @@ export class WorkbenchController {
         this.lastViewedSession = desired
         return
       }
+      // A DSH-native sidebar action (New Session, or selecting another row)
+      // retains its own target before revealing it. That selection is user
+      // intent for the bridge to capture into a workbench window; forcing the
+      // previously focused window back here would both hide the newly created
+      // Session and supersede rc.5's pending navigation. Only workbench commits
+      // and startup request focus mirroring; list publication is not a focus change.
       this.selectViewedSession(desired)
       return
     }

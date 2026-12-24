@@ -99,6 +99,7 @@ function makeHarness(
     uiWorkspace,
     selected,
     releases,
+    setMain,
     active: () => active,
     main: () => mainId,
   }
@@ -205,6 +206,40 @@ describe('WorkbenchController', () => {
     const state = booted.controller.getSnapshot().state!
     const app = Object.values(state.apps).find((candidate) => candidate.sessionId === 'child-session')!
     expect(booted.controller.getSessionReference(app.id)).toBeDefined()
+    booted.controller.dispose()
+  })
+
+  it('leaves a DSH-native new-session selection for the bridge instead of forcing the old window back', async () => {
+    const booted = await bootedController(null, true)
+    await vi.waitFor(() => expect(booted.main()).toBeNull())
+    booted.controller.openSessionFromMain('session-a')
+    await vi.waitFor(() => expect(booted.main()).toBe('session-a'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const selectedBeforeNative = booted.selected.length
+
+    // DSH rc.5 creates the blank through the Host asynchronously, then retains
+    // and reveals it as mainView. The React bridge observes this main selection
+    // and opens a window only after React renders the Conversation entry.
+    const created = 'session-native-new'
+    booted.setMain(created)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(booted.main()).toBe(created)
+    expect(booted.selected.slice(selectedBeforeNative)).not.toContain(PANEL_KEY)
+    expect(Object.values(booted.controller.getSnapshot().state!.apps)
+      .some((app) => app.kind === 'session' && app.sessionId === created)).toBe(false)
+
+    booted.controller.openSessionFromMain(created)
+    const state = booted.controller.getSnapshot().state!
+    const createdApp = Object.values(state.apps)
+      .find((app) => app.kind === 'session' && app.sessionId === created)
+    expect(createdApp).toMatchObject({ title: 'Session session-native-new' })
+    const createdPane = Object.values(state.panes).find((pane) => pane.appId === createdApp!.id)
+    expect(state.focusedPaneId).toBe(createdPane?.id)
+    expect(booted.controller.getSessionReference(createdApp!.id)).toBeDefined()
+    expect(booted.main()).toBe(created)
+    expect(booted.active()).toBe(PANEL_KEY)
     booted.controller.dispose()
   })
 
