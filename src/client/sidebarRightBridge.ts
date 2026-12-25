@@ -416,7 +416,11 @@ class SidebarRightBridge {
       if (info.kind === 'directory') {
         this.controller.dispatch({
           type: 'createWindow',
-          spec: { kind: 'files', fileRoot: info.path, showHidden: false },
+          spec: {
+            kind: 'files',
+            fileRoot: info.path,
+            showHidden: this.controller.getSnapshot().state?.settings.files.showHiddenByDefault ?? false,
+          },
           placement: { targetPaneId: anchor, zone: 'right' },
         })
         return

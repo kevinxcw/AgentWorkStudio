@@ -262,6 +262,7 @@
 }
 
 .aws-root .page-tab-shell {
+  position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -271,6 +272,32 @@
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--aws-text-soft);
+}
+
+.aws-root .page-tab-shell.is-tab-dragging {
+  opacity: 0.5;
+  background: var(--aws-hover);
+}
+
+.aws-root .page-tab-shell.is-reorder-before::before,
+.aws-root .page-tab-shell.is-reorder-after::after {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--aws-accent);
+  box-shadow: 0 0 0 2px var(--aws-accent-soft);
+  content: '';
+  pointer-events: none;
+}
+
+.aws-root .page-tab-shell.is-reorder-before::before {
+  left: -2px;
+}
+
+.aws-root .page-tab-shell.is-reorder-after::after {
+  right: -2px;
 }
 
 .aws-root .page-tab-shell:hover {
@@ -308,20 +335,6 @@
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.aws-root .page-tab-number {
-  flex: none;
-  color: var(--aws-muted);
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-.aws-root .page-tab-shell.is-active .page-tab-number,
-.aws-root .page-tab-shell.is-drop-pending .page-tab-number {
-  color: var(--aws-text-soft);
 }
 
 .aws-root .page-tab-label {
@@ -3456,6 +3469,7 @@
   background: var(--aws-bg);
 }
 
+.aws-root .terminal-host-frame,
 .aws-root .terminal-host {
   position: relative;
   flex: 1;
@@ -3464,6 +3478,15 @@
   overflow: hidden;
   background: var(--aws-bg);
   color: var(--aws-text);
+}
+
+.aws-root .terminal-host-frame {
+  display: flex;
+}
+
+.aws-root .terminal-host {
+  width: 100%;
+  height: 100%;
 }
 
 .aws-root .terminal-host > div {
@@ -4663,6 +4686,12 @@ body.is-moving-window * {
   cursor: grabbing !important;
 }
 
+body.is-reordering-page,
+body.is-reordering-page * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aws-root .aws-context-menu,
   .aws-root .aws-dialog,
@@ -5137,6 +5166,516 @@ body.is-moving-window * {
   opacity: 0.38;
 }
 
+/* Unified workbench settings center. */
+.aws-root .aws-settings-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: aws-layer-in 140ms ease-out;
+}
+
+.aws-root .aws-settings-scrim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, #000 34%, transparent);
+  cursor: default;
+}
+
+.aws-root .aws-settings-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(860px, 100%);
+  height: min(680px, calc(100vh - 48px));
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
+  border: 1px solid var(--aws-border);
+  border-radius: 13px;
+  outline: none;
+  background: var(--aws-bg-raised);
+  box-shadow: 0 22px 64px color-mix(in srgb, #000 38%, transparent);
+  color: var(--aws-text);
+  font-family: var(--aws-font);
+  font-size: 12px;
+  animation: aws-settings-in 160ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+@keyframes aws-settings-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.992);
+  }
+}
+
+.aws-root .aws-settings-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 18px 13px;
+  border-bottom: 1px solid var(--aws-border-soft);
+  background: var(--aws-bg-overlay);
+}
+
+.aws-root .aws-settings-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.aws-root .aws-settings-title-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--aws-accent-soft);
+  color: var(--aws-accent);
+}
+
+.aws-root .aws-settings-title h2 {
+  margin: 0 0 2px;
+  font-size: 15px;
+  font-weight: 680;
+  letter-spacing: 0.01em;
+}
+
+.aws-root .aws-settings-title p {
+  margin: 0;
+  color: var(--aws-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.aws-root .aws-settings-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--aws-muted);
+}
+
+.aws-root .aws-settings-close:hover {
+  border-color: var(--aws-border-soft);
+  background: var(--aws-hover);
+  color: var(--aws-text);
+}
+
+.aws-root .aws-settings-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 188px minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.aws-root .aws-settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  padding: 12px 9px;
+  overflow-y: auto;
+  border-right: 1px solid var(--aws-border-soft);
+  background: var(--aws-bg-soft);
+}
+
+.aws-root .aws-settings-nav-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--aws-text-soft);
+  text-align: left;
+}
+
+.aws-root .aws-settings-nav-item > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--aws-muted);
+}
+
+.aws-root .aws-settings-nav-item > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.aws-root .aws-settings-nav-item strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.aws-root .aws-settings-nav-item small {
+  color: var(--aws-faint);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.aws-root .aws-settings-nav-item:hover {
+  background: var(--aws-hover);
+  color: var(--aws-text);
+}
+
+.aws-root .aws-settings-nav-item.is-active {
+  border-color: color-mix(in srgb, var(--aws-accent) 26%, var(--aws-border-soft));
+  background: var(--aws-accent-soft);
+  color: var(--aws-text);
+}
+
+.aws-root .aws-settings-nav-item.is-active > svg {
+  color: var(--aws-accent);
+}
+
+.aws-root .aws-settings-content {
+  min-width: 0;
+  min-height: 0;
+  padding: 19px 22px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  background: var(--aws-bg-raised);
+}
+
+.aws-root .aws-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 610px;
+}
+
+.aws-root .aws-settings-section-heading h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 670;
+  letter-spacing: -0.01em;
+}
+
+.aws-root .aws-settings-section-heading p {
+  margin: 0;
+  color: var(--aws-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.aws-root .aws-settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 220px);
+  align-items: center;
+  gap: 20px;
+  padding: 11px 12px;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 9px;
+  background: var(--aws-bg);
+}
+
+.aws-root .aws-settings-row > span:first-child,
+.aws-root .aws-settings-check-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.aws-root .aws-settings-row strong,
+.aws-root .aws-settings-check-row strong {
+  color: var(--aws-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.aws-root .aws-settings-row small,
+.aws-root .aws-settings-check-row small {
+  color: var(--aws-muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.aws-root .aws-settings-row select {
+  width: 100%;
+  height: 29px;
+  padding: 0 8px;
+  border: 1px solid var(--aws-border);
+  border-radius: 6px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-text);
+  font-size: 11.5px;
+}
+
+.aws-root .aws-settings-row .editor-setting-range {
+  width: 100%;
+}
+
+.aws-root .aws-settings-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 9px;
+  background: var(--aws-bg);
+  cursor: pointer;
+}
+
+.aws-root .aws-settings-check-row > input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--aws-accent);
+}
+
+.aws-root .aws-settings-note {
+  padding: 9px 11px;
+  border-left: 2px solid color-mix(in srgb, var(--aws-accent) 45%, var(--aws-border));
+  border-radius: 0 6px 6px 0;
+  background: var(--aws-bg-soft);
+  color: var(--aws-muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+.aws-root .aws-settings-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--aws-border);
+  border-radius: 7px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-text-soft);
+  font-size: 11px;
+}
+
+.aws-root .aws-settings-button:hover:not(:disabled) {
+  background: var(--aws-hover);
+  color: var(--aws-text);
+}
+
+.aws-root .aws-settings-button:disabled {
+  opacity: 0.38;
+}
+
+.aws-root .aws-settings-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--aws-border-soft);
+  background: var(--aws-bg-overlay);
+  color: var(--aws-faint);
+  font-size: 10.5px;
+}
+
+.aws-root .aws-settings-section > .editor-settings-footer {
+  margin-top: 1px;
+}
+
+.aws-root .aws-shortcut-heading-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.aws-root .aws-shortcut-heading-line > div {
+  min-width: 0;
+}
+
+.aws-root .aws-settings-error {
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--aws-error) 38%, var(--aws-border));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--aws-error) 10%, transparent);
+  color: var(--aws-error);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.aws-root .aws-shortcut-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aws-root .aws-shortcut-group > header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.aws-root .aws-shortcut-group h4 {
+  margin: 0;
+  color: var(--aws-text);
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.aws-root .aws-shortcut-group header p {
+  margin: 0;
+  color: var(--aws-faint);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.aws-root .aws-shortcut-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 9px;
+  background: var(--aws-bg);
+  overflow: hidden;
+}
+
+.aws-root .aws-shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 174px 28px;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 4px 6px 4px 11px;
+  border-bottom: 1px solid var(--aws-border-soft);
+}
+
+.aws-root .aws-shortcut-row:last-child {
+  border-bottom: 0;
+}
+
+.aws-root .aws-shortcut-row.is-recording {
+  background: var(--aws-accent-soft);
+}
+
+.aws-root .aws-shortcut-row.is-disabled .aws-shortcut-enable,
+.aws-root .aws-shortcut-row.is-disabled .aws-shortcut-record kbd {
+  opacity: 0.48;
+}
+
+.aws-root .aws-shortcut-enable {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--aws-text-soft);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.aws-root .aws-shortcut-enable input {
+  flex: none;
+  accent-color: var(--aws-accent);
+}
+
+.aws-root .aws-shortcut-enable span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aws-root .aws-shortcut-record {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--aws-border);
+  border-radius: 6px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-text);
+  font-size: 10.5px;
+}
+
+.aws-root .aws-shortcut-record:hover {
+  border-color: color-mix(in srgb, var(--aws-accent) 45%, var(--aws-border));
+  background: var(--aws-hover);
+}
+
+.aws-root .aws-shortcut-row.is-recording .aws-shortcut-record {
+  justify-content: center;
+  border-color: var(--aws-accent);
+  background: var(--aws-bg);
+  color: var(--aws-accent);
+}
+
+.aws-root .aws-shortcut-record kbd {
+  min-width: 0;
+  padding: 1px 5px;
+  overflow: hidden;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 4px;
+  background: var(--aws-bg);
+  color: var(--aws-text);
+  font-family: var(--aws-mono);
+  font-size: 10px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aws-root .aws-shortcut-record-hint {
+  flex: none;
+  color: var(--aws-faint);
+  font-size: 9px;
+  opacity: 0;
+  transition: opacity 110ms ease;
+}
+
+.aws-root .aws-shortcut-record:hover .aws-shortcut-record-hint,
+.aws-root .aws-shortcut-record:focus-visible .aws-shortcut-record-hint {
+  opacity: 1;
+}
+
+.aws-root .aws-shortcut-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--aws-muted);
+}
+
+.aws-root .aws-shortcut-reset:hover:not(:disabled) {
+  background: var(--aws-hover);
+  color: var(--aws-text);
+}
+
+.aws-root .aws-shortcut-reset:disabled {
+  opacity: 0.2;
+}
+
 /* Read-only PDF / Office viewer. */
 .aws-root .document-content {
   display: flex;
@@ -5572,4 +6111,47 @@ body.is-moving-window * {
 .aws-root .md-body h5,
 .aws-root .md-body h6 {
   scroll-margin-top: 16px;
+}
+
+@media (max-width: 760px) {
+  .aws-root .aws-settings-layer {
+    padding: 10px;
+  }
+
+  .aws-root .aws-settings-panel {
+    height: calc(100vh - 20px);
+    max-height: calc(100vh - 20px);
+  }
+
+  .aws-root .aws-settings-body {
+    grid-template-columns: 146px minmax(0, 1fr);
+  }
+
+  .aws-root .aws-settings-content {
+    padding: 14px;
+  }
+
+  .aws-root .aws-settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .aws-root .aws-shortcut-row {
+    grid-template-columns: minmax(0, 1fr) 136px 26px;
+  }
+
+  .aws-root .aws-shortcut-heading-line {
+    flex-direction: column;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aws-root .aws-settings-layer,
+  .aws-root .aws-settings-panel {
+    animation: none;
+  }
+
+  .aws-root .aws-shortcut-record-hint {
+    transition: none;
+  }
 }

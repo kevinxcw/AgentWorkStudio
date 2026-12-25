@@ -195,8 +195,19 @@ export const ImagePane = memo(function ImagePane({ appId, paneId }: { appId: str
     () => () => {
       if (saveScrollTimerRef.current) clearTimeout(saveScrollTimerRef.current)
       if (zoomHudTimerRef.current) clearTimeout(zoomHudTimerRef.current)
+      const stage = stageRef.current
+      if (stage && restoredScrollRef.current) {
+        dispatch({
+          type: 'updatePaneUi',
+          paneId,
+          patch: {
+            imageScrollTop: Math.max(0, Math.round(stage.scrollTop)),
+            imageScrollLeft: Math.max(0, Math.round(stage.scrollLeft)),
+          },
+        })
+      }
     },
-    [],
+    [dispatch, paneId],
   )
 
   if (!path) {

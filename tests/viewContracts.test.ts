@@ -379,19 +379,19 @@ describe('view interaction contracts', () => {
     expect(drop).not.toContain('pageElement.contains(paneElement)')
   })
 
-  it('shows the durable workspace number beside its editable name', () => {
+  it('keeps durable workspace numbers internal and hides them from visible titles', () => {
     const panel = read('src/client/ui/WorkbenchPanel.tsx')
     const surface = read('src/client/ui/components/PageSurface.tsx')
     const presentation = read('src/client/ui/state/windowPresentation.ts')
     const css = read('src/client/ui/styles.css')
     expect(panel).toContain('data-workspace-no={page.workspaceNo}')
-    expect(panel).toContain('<span className="page-tab-number">#{page.workspaceNo}</span>')
+    expect(panel).not.toContain('page-tab-number')
     expect(panel).toContain('<span className="page-tab-label">{name}</span>')
     expect(panel).not.toContain("function workspaceLabel(page: WorkPage)")
     expect(surface).toContain('data-workspace-no={page.workspaceNo}')
-    expect(presentation).toContain('`#${page.workspaceNo} ${page.name.trim()')
-    expect(css).toContain('.aws-root .page-tab-number {')
-    expect(css).toContain('font-variant-numeric: tabular-nums;')
+    expect(presentation).toContain("return page.name.trim() || '未命名工作区'")
+    expect(presentation).not.toContain('#${page.workspaceNo}')
+    expect(css).not.toContain('.page-tab-number')
   })
 
   it('animates full-screen enter/exit on stable hosts without reloading content or double-moving headers', () => {

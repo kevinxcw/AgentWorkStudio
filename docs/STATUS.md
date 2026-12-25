@@ -1,6 +1,20 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-24。版本 `0.22.1`，DSH Desktop `0.3.0-rc.5`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-25。版本 `0.23.0`，DSH Desktop `0.3.0-rc.5`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.23.0 自适应空白、前端休眠、设置中心与可录制快捷键
+
+`0.23.0` 集中交付 7 项：统一自适应填空白、折叠立即卸载正文、非活动工作区空闲休眠并恢复、隐藏工作区编号、标签拖动重排、顶栏设置中心、跨平台可录制快捷键。**schema 升至 12**，仅新增持久 `settings`（空闲阈值、终端/文件默认、快捷键覆盖）；编号、布局、窗口、文档、编辑器设置原字段保持，旧 schema 11 真实状态迁移不重编号。Host 只在迁移/验证层变化；无 DSH 存储、用户文档或后台任务语义改写。
+
+- **自动验证（最终构建）**：**34 测试文件、333/333 通过**（0.22.1 为 28/284）。新增 `adaptivePlacement` 14、`focusNavigation` 6、`shortcuts` 8、`editorPark` 5、`terminalRuntime` 5、`workbenchPreferences` 11；更新 schema 迁移/显示编号断言。`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check`、`npm audit --omit=dev --cache .npm-cache`（0 vulnerabilities）与 `npm pack --dry-run --json --cache .npm-cache` 均通过；最终 Client **5,730.83 kB / gzip 1,808.38 kB**，pack **37 files / 2,017,541 bytes packed / 6,374,368 bytes unpacked**（仅既有 PDF.js `import.meta` warning）。
+- **自适应统一入口**：`layout.ts` 的 `collectBlankTailCandidates` 用真实可用网格尺寸计算折叠后空白区（行按列宽、列栈只给整栈一个尾区），排序为面积降序→上→左；`layoutAcceptingNewPane` 先尝试所有空白候选，无空白回退 `chooseInsertionSlot`。`createWindow`、`openSessionWindow`、`openNativeWindow`、`openDshTerminalWindow`、`addLocalWindow` 的自动分支共用它；Controller 创建时读取 `.home-pages` 实际尺寸，显式方向/拖放/空区不变，后台 `activate:false` 填空白仍不抢焦点。单测覆盖实际面积会随高度改变赢家、平局读序、全收起列栈及五条创建入口。
+- **休眠/恢复**：`PaneView` 对 `collapsed || dormant` 直接不渲染正文；`useDormantPageIds` 按真实时间戳计时，活动工作区永不卸载，离开达到阈值即休眠，回到活动立即唤醒。设置默认 300 秒，可设为0关闭；非活动标签在休眠时带 `已休眠` 无障碍提示（真实界面验证）。
+- **编辑器撤销**：`editorPark.ts` 保存 CodeMirror `EditorState` JSON（含 `historyField`）和滚动位置，唤醒以新扩展重建 view；真实 DSH 中把临时 `note.txt` 改为未保存的 `gamma\ndelta`，折叠后 AX 中编辑器正文消失，再展开内容/dirty 保持；聚焦按 Cmd+Z 先撤销为 `gamma`，再按恢复 `alpha\nbeta\n` 原始选区，证明跨卸载完整撤销历史保留。退出 DSH 后仍不持久化撤销栈。
+- **本地终端后台与恢复**：`localTerminalRuntime.ts` 的 Client runtime 在 React 外持有同一 PTY key/轮询状态，卸载 UI 不 `ptyKill`；`TerminalPane.tsx` park 真实 Ghostty `Terminal`/canvas/输入节点到文档内不可见 parking lot，输出在折叠期间持续写入该屏幕；唤醒重新接回并 `clear+render(forceAll)` 重绘，字号/字体/闪烁原地应用。真实 DSH 临时终端运行连续 `yes`：折叠期间原窗口瞬间只留标题栏，等待后展开，真实屏幕恢复原 shell 累积的满屏 `y` 行；点击终端按真实键盘可用，随后 Ctrl+C 得到 `^C/exit 130`，输入 `echo awk` 正常回显和执行。另验证了旧失败方案（卸载重放缓存/脱节点重挂）造成花屏或输入焦点异常，均已改为 live engine park。DSH 原生面板、浏览器等按约定：浏览器真卸载重载 URL 的状态丢失边界保留；未在最终构建重做浏览器页面重载 UI。
+- **空闲休眠真实验证**：把测试设置暂调为30秒，切到原 示例工作区 B 工作区，等待>30s；AX 标签实际出现 `工作区，已休眠`、`示例工作区 C，已休眠`、`示例工作区 A，已休眠`、原末页 `工作区，已休眠`，活动 示例工作区 B 不带休眠。插件反复 dev 停启时 Host 路由尚未就绪会造成首次 `ptyStart` 405；最终代码在迟到失败时对仍活动的终端做最多3次、每5秒的有界恢复，永久错误仍保留手动重试态（该重试策略有类型检查，未在最终构建重复做插件热停启压力测试）。真实界面完整验证了**折叠**后终端持续输出与恢复；**空闲卸载**使用同一 `PaneView` park/唤醒路径及 `useDormantPageIds`，已实测休眠标记，未在最终构建完成一次30秒空闲后对运行中终端做独立全流程录屏。
+- **设置中心与录制**：真实打开顶栏齿轮，AX 确认为应用对话框 `工作台设置`，五类导航：工作台、控制台、编辑器、文件窗口、快捷键；工作台下拉从5分钟改为30秒立即生效并持久化；控制台切换「光标闪烁」立即落盘为 false；录制「折叠焦点窗口」时按 ⌘1 被拒绝并显示与「切换第1个工作区」冲突；随后改录成功且状态出现 override，点该条「恢复默认」清除。实机发现 macOS Option+Command+字母产生了组合字符 `˚`，随后录制/匹配改为结合 `event.code` 归一物理键，新增单测锁定 Option+Command+K 的录制、显示与复用。最终录制改键/冲突/开关/重置同一数据源由 UI 与 `shortcuts.test` 验证；编辑器快捷入口共享 `EditorSettingsControls`（代码契约/原测试），未在最终构建逐个重开旧编辑器弹窗。
+- **快捷键真实界面**：macOS Cmd+1/2/3 按标签显示序切换（包含重排后顺序），标签拖动把临时页从末位拖到首位，AX/界面顺序与 `workbench-state.json` 持久顺序变为临时页, 示例工作区 C, 示例工作区 B, 示例工作区 A, 原末页，`workspaceNo` 仍 12,1,3,5,9 且 active 不变；随后 Cmd+2 → 示例工作区 C、Cmd+1 → 临时页，证明数字与显示顺序一致。Option+↓ 从编辑器移焦点到终端，`+` 两次进出终端全屏；`-` 收起聚焦编辑器，正文从 AX 消失且布局让终端占满余高；Option+Command+←/→ 依次切换相邻工作区成功。终端/编辑器正在输入文字时 `+` 作为普通字符输入，不抢键（用户确认的保护）。Windows/Linux 默认键位只由纯函数单测覆盖，未实机。
+- **清理与恢复**：测试只在新临时工作区/临时 `.tmp/live-fixture` 进行，没有发送 Agent/会话消息或保存改写用户文档；两个测试用后台 ticker/yes 进程已终止，临时工作区、文件、状态测试项已清理。最终恢复原 4 工作区的名称/id/`workspaceNo [1,3,5,9]`/顺序、active 示例工作区 B、8 apps、2 documents、nextWorkspaceNo=12，由备份经 schema12 迁移写入；最终持久 settings 为默认 `300s / 13px / auto / blink=true / 8000 / showHidden=false / shortcuts={}`。测试产生的临时占位和未保存缓冲未回写；原备份仅用于恢复，最终删除。
 
 ## 0.22.1 修复侧栏新建会话被焦点镜像抢回
 

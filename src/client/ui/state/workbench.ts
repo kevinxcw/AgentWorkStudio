@@ -22,18 +22,27 @@ import {
   isValidEditorSettings,
   type EditorSettings,
 } from '../../../shared/editorSettings'
+import {
+  createDefaultWorkbenchSettings,
+  isValidWorkbenchSettings,
+  workbenchSettingsEqual,
+  type WorkbenchSettings,
+} from '../../../shared/workbenchSettings'
 import { isHtmlPath, isImagePath, isReadonlyDocumentPath } from '../../../shared/fileKinds'
 import { isSafeBrowserUrl } from '../../../shared/browserAddress'
 import { parentDirectory } from '../../../shared/paths'
 import { newId } from './ids'
 import {
   chooseInsertionSlot,
+  collectBlankTailCandidates,
   collectPaneRects,
   collectPaneIds,
   containsPane,
+  DEFAULT_LAYOUT_VIEWPORT,
   dockPaneNode,
   firstPaneId,
   insertPaneInBlankTail,
+  type LayoutViewportSize,
   removePaneNode,
   splitById,
   splitPaneNode,
@@ -105,10 +114,12 @@ export function createInitialState(workspaceRoot: string): WorkbenchState {
     ...store,
     documents: {},
     editorSettings: { ...DEFAULT_EDITOR_SETTINGS },
+    settings: createDefaultWorkbenchSettings(),
     paneUi: {},
     expandedPaneId: null,
     collapsedPaneIds: [],
     focusedPaneId: null,
+    pageFocusMemory: {},
     terminalCwds: {},
   }
 }
@@ -199,13 +210,16 @@ function replacePage(state: WorkbenchState, page: Page): WorkbenchState {
 export type WorkbenchAction =
   | { type: 'hydrate'; state: WorkbenchState }
   | { type: 'setActivePage'; pageId: string }
+  | { type: 'reorderPage'; pageId: string; toIndex: number }
   | { type: 'setModeEnabled'; enabled: boolean }
   | { type: 'addPage' }
-  | { type: 'addLocalWindow'; kind: LocalAppKind; pageId?: string }
+  | { type: 'addLocalWindow'; kind: LocalAppKind; pageId?: string; autoViewport?: LayoutViewportSize }
   | {
       type: 'createWindow'
       spec: NewWindowSpec
       placement?: WindowPlacement
+      /** Measured canvas size used to rank visible blank tails in automatic mode. */
+      autoViewport?: LayoutViewportSize
       /** Workspace captured from the source window/dialog; absent keeps legacy active-page behavior. */
       targetPageId?: string
       /** Automatic background work passes false so the user's visible workspace/focus stay put. */
@@ -218,6 +232,7 @@ export type WorkbenchAction =
       parentSessionId?: string
       mode?: AppInstance['sessionMode']
       placement?: WindowPlacement
+      autoViewport?: LayoutViewportSize
       targetPageId?: string
       activate?: boolean
     }
@@ -226,6 +241,7 @@ export type WorkbenchAction =
       panelId: string
       title: string
       placement?: WindowPlacement
+      autoViewport?: LayoutViewportSize
       targetPageId?: string
       activate?: boolean
     }
@@ -237,6 +253,7 @@ export type WorkbenchAction =
       title?: string
       directory?: string
       placement?: WindowPlacement
+      autoViewport?: LayoutViewportSize
       targetPageId?: string
       activate?: boolean
     }
@@ -256,13 +273,14 @@ export type WorkbenchAction =
   | { type: 'movePaneToNewWorkspace'; paneId: string; name?: string }
   | { type: 'renamePage'; pageId: string; name: string }
   | { type: 'deletePage'; pageId: string }
-  | { type: 'focusPane'; paneId: string }
+  | { type: 'focusPane'; paneId: string; clearExpanded?: boolean }
   | { type: 'renameWindow'; paneId: string; title: string }
   | { type: 'setFilesRoot'; paneId: string; root: string }
   | { type: 'setFilesShowHidden'; paneId: string; showHidden: boolean }
   | { type: 'setMarkdownViewMode'; paneId: string; mode: MarkdownViewMode }
   | { type: 'setEditorSettings'; settings: EditorSettings }
   | { type: 'resetEditorSettings' }
+  | { type: 'setWorkbenchSettings'; settings: WorkbenchSettings }
   | { type: 'updatePaneUi'; paneId: string; patch: Partial<PaneUiState> }
   | { type: 'setBrowserUrl'; paneId: string; url: string }
   | { type: 'setTerminalCwd'; paneId: string; cwd: string }
@@ -310,7 +328,7 @@ function splitWithNewApp(
     return createAppInPage(state, page, appFromSpec({
       kind: 'files',
       fileRoot: state.workspaceRoot,
-      showHidden: false,
+      showHidden: state.settings.files.showHiddenByDefault,
     }), { targetPaneId, zone: direction === 'row' ? 'right' : 'bottom' })
   }
   if (kind === 'editor') {
@@ -403,8 +421,23 @@ function targetPage(
   return state.pages.find((page) => page.id === state.activePageId) ?? state.pages[0]
 }
 
-function layoutAcceptingNewPane(layout: LayoutNode | null, paneId: string): LayoutNode {
+function layoutAcceptingNewPane(
+  layout: LayoutNode | null,
+  paneId: string,
+  collapsed: ReadonlySet<string>,
+  viewport: LayoutViewportSize,
+): LayoutNode {
   if (!layout) return leaf(paneId)
+  for (const candidate of collectBlankTailCandidates(layout, collapsed, viewport)) {
+    const inserted = insertPaneInBlankTail(
+      layout,
+      candidate.target,
+      paneId,
+      newId('split'),
+      collapsed,
+    )
+    if (inserted) return inserted
+  }
   const choice = chooseInsertionSlot(layout)
   if (!choice) return leaf(paneId)
   return dockPaneNode(layout, choice.targetPaneId, choice.zone, paneId, newId('split')) ?? leaf(paneId)
@@ -511,6 +544,7 @@ function createAppInPage(
   app: AppInstance,
   placement?: WindowPlacement,
   activate: boolean = true,
+  autoViewport: LayoutViewportSize = DEFAULT_LAYOUT_VIEWPORT,
 ): WorkbenchState {
   const paneId = newId('pane')
   const pane: Pane = { id: paneId, appId: app.id }
@@ -518,7 +552,12 @@ function createAppInPage(
   if (page.layout === null) {
     layout = leaf(paneId)
   } else if (!placement) {
-    layout = layoutAcceptingNewPane(page.layout, paneId)
+    layout = layoutAcceptingNewPane(
+      page.layout,
+      paneId,
+      new Set(state.collapsedPaneIds),
+      autoViewport,
+    )
   } else if (placement.blankTail) {
     const inserted = insertPaneInBlankTail(
       page.layout,
@@ -558,8 +597,13 @@ function createAppInPage(
     : next
 }
 
-function insertNewApp(state: WorkbenchState, page: Page, app: AppInstance): WorkbenchState {
-  return createAppInPage(state, page, app)
+function insertNewApp(
+  state: WorkbenchState,
+  page: Page,
+  app: AppInstance,
+  autoViewport?: LayoutViewportSize,
+): WorkbenchState {
+  return createAppInPage(state, page, app, undefined, true, autoViewport)
 }
 
 function focusExistingApp(state: WorkbenchState, existing: AppLocation): WorkbenchState {
@@ -640,7 +684,12 @@ function openHtmlPreviewInPage(
     paneId,
     newId('split'),
     0.42,
-  ) ?? layoutAcceptingNewPane(page.layout, paneId)
+  ) ?? layoutAcceptingNewPane(
+    page.layout,
+    paneId,
+    new Set(state.collapsedPaneIds),
+    DEFAULT_LAYOUT_VIEWPORT,
+  )
   return {
     ...state,
     pages: state.pages.map((candidate) =>
@@ -689,7 +738,12 @@ function openEditableSourceInPage(
     paneId,
     newId('split'),
     0.42,
-  ) ?? layoutAcceptingNewPane(page.layout, paneId)
+  ) ?? layoutAcceptingNewPane(
+    page.layout,
+    paneId,
+    new Set(state.collapsedPaneIds),
+    DEFAULT_LAYOUT_VIEWPORT,
+  )
   return {
     ...state,
     pages: state.pages.map((candidate) =>
@@ -843,14 +897,80 @@ function applyFileMutation(
  * actions; this function only computes deterministic next states.
  */
 export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction): WorkbenchState {
+  const next = reduceWorkbench(state, action)
+  return synchronizeFocusMemory(state, next, action)
+}
+
+function synchronizeFocusMemory(
+  previous: WorkbenchState,
+  next: WorkbenchState,
+  action: WorkbenchAction,
+): WorkbenchState {
+  if (next === previous || action.type === 'hydrate') return next
+  let memory = next.pageFocusMemory
+  let changed = false
+  const write = (pageId: string, paneId: string | null): void => {
+    if (paneId === null) {
+      if (pageId in memory) {
+        if (memory === next.pageFocusMemory) memory = { ...memory }
+        delete memory[pageId]
+        changed = true
+      }
+      return
+    }
+    if (memory[pageId] === paneId) return
+    if (memory === next.pageFocusMemory) memory = { ...memory }
+    memory[pageId] = paneId
+    changed = true
+  }
+  const pageIds = new Set(next.pages.map((page) => page.id))
+  for (const [pageId, paneId] of Object.entries(memory)) {
+    if (!pageIds.has(pageId)) {
+      write(pageId, null)
+      continue
+    }
+    const page = next.pages.find((candidate) => candidate.id === pageId)
+    if (!page || !collectPaneIds(page.layout).includes(paneId)) write(pageId, null)
+  }
+  if (next.focusedPaneId) {
+    const focusedPage = pageContainingPane(next, next.focusedPaneId)
+    if (focusedPage) write(focusedPage.id, next.focusedPaneId)
+  }
+  return changed ? { ...next, pageFocusMemory: memory } : next
+}
+
+function reduceWorkbench(state: WorkbenchState, action: WorkbenchAction): WorkbenchState {
   switch (action.type) {
     case 'hydrate':
       return action.state
 
     case 'setActivePage': {
       if (action.pageId === state.activePageId) return state
-      if (!state.pages.some((page) => page.id === action.pageId)) return state
-      return { ...state, activePageId: action.pageId, focusedPaneId: null, expandedPaneId: null }
+      const page = state.pages.find((candidate) => candidate.id === action.pageId)
+      if (!page) return state
+      const remembered = state.pageFocusMemory[action.pageId]
+      const focusedPaneId = remembered && collectPaneIds(page.layout).includes(remembered)
+        ? remembered
+        : null
+      return { ...state, activePageId: action.pageId, focusedPaneId, expandedPaneId: null }
+    }
+
+    case 'reorderPage': {
+      const fromIndex = state.pages.findIndex((page) => page.id === action.pageId)
+      if (
+        fromIndex < 0
+        || !Number.isInteger(action.toIndex)
+        || action.toIndex < 0
+        || action.toIndex >= state.pages.length
+        || action.toIndex === fromIndex
+      ) {
+        return state
+      }
+      const pages = [...state.pages]
+      const [moved] = pages.splice(fromIndex, 1)
+      if (!moved) return state
+      pages.splice(action.toIndex, 0, moved)
+      return { ...state, pages }
     }
 
     case 'setModeEnabled':
@@ -880,10 +1000,14 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       if (!page || !['files', 'editor', 'terminal'].includes(action.kind)) return state
       const app = appFromSpec(
         action.kind === 'files'
-          ? { kind: 'files', fileRoot: state.workspaceRoot, showHidden: false }
+          ? {
+              kind: 'files',
+              fileRoot: state.workspaceRoot,
+              showHidden: state.settings.files.showHiddenByDefault,
+            }
           : { kind: action.kind, directory: state.workspaceRoot },
       )
-      return insertNewApp(state, page, app)
+      return insertNewApp(state, page, app, action.autoViewport)
     }
 
     case 'createWindow': {
@@ -905,7 +1029,14 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       }
       const page = targetPage(state, action.targetPageId, action.placement)
       if (!page) return state
-      return createAppInPage(state, page, appFromSpec(spec), action.placement, action.activate !== false)
+      return createAppInPage(
+        state,
+        page,
+        appFromSpec(spec),
+        action.placement,
+        action.activate !== false,
+        action.autoViewport,
+      )
     }
 
     case 'openSessionWindow': {
@@ -923,7 +1054,14 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
           ? { sessionParentId: action.parentSessionId, sessionMode: action.mode }
           : {}),
       }
-      return createAppInPage(state, page, app, action.placement, action.activate !== false)
+      return createAppInPage(
+        state,
+        page,
+        app,
+        action.placement,
+        action.activate !== false,
+        action.autoViewport,
+      )
     }
 
     case 'openDshTerminalWindow': {
@@ -962,7 +1100,14 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         ...(action.shellPath ? { dshShellPath: action.shellPath } : {}),
         ...(action.directory ? { directory: action.directory } : {}),
       }
-      return createAppInPage(state, page, app, placement, action.activate !== false)
+      return createAppInPage(
+        state,
+        page,
+        app,
+        placement,
+        action.activate !== false,
+        action.autoViewport,
+      )
     }
 
     case 'openNativeWindow': {
@@ -972,7 +1117,14 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       const page = targetPage(state, action.targetPageId, action.placement)
       if (!page) return state
       const app: AppInstance = { id: newId('app'), kind: 'dsh-page', panelId: action.panelId, title }
-      return createAppInPage(state, page, app, action.placement, action.activate !== false)
+      return createAppInPage(
+        state,
+        page,
+        app,
+        action.placement,
+        action.activate !== false,
+        action.autoViewport,
+      )
     }
 
     case 'movePane': {
@@ -1102,9 +1254,15 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
     }
 
     case 'focusPane': {
-      if (state.focusedPaneId === action.paneId || !state.panes[action.paneId]) return state
+      if (!state.panes[action.paneId]) return state
       if (pageContainingPane(state, action.paneId)?.id !== state.activePageId) return state
-      return { ...state, focusedPaneId: action.paneId }
+      const clearExpanded = action.clearExpanded === true && state.expandedPaneId !== null
+      if (state.focusedPaneId === action.paneId && !clearExpanded) return state
+      return {
+        ...state,
+        focusedPaneId: action.paneId,
+        ...(clearExpanded ? { expandedPaneId: null } : {}),
+      }
     }
 
     case 'renameWindow': {
@@ -1167,6 +1325,12 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
     case 'resetEditorSettings': {
       if (editorSettingsEqual(state.editorSettings, DEFAULT_EDITOR_SETTINGS)) return state
       return { ...state, editorSettings: { ...DEFAULT_EDITOR_SETTINGS } }
+    }
+
+    case 'setWorkbenchSettings': {
+      if (!isValidWorkbenchSettings(action.settings)) return state
+      if (workbenchSettingsEqual(state.settings, action.settings)) return state
+      return { ...state, settings: action.settings }
     }
 
     case 'updatePaneUi': {
@@ -1476,7 +1640,12 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         paneId,
         newId('split'),
         0.42,
-      ) ?? layoutAcceptingNewPane(page.layout, paneId)
+      ) ?? layoutAcceptingNewPane(
+        page.layout,
+        paneId,
+        new Set(state.collapsedPaneIds),
+        DEFAULT_LAYOUT_VIEWPORT,
+      )
       return {
         ...state,
         pages: state.pages.map((candidate) =>
@@ -1636,6 +1805,7 @@ export function toPersistedState(state: WorkbenchState): PersistedWorkbenchState
     expandedPaneId: _expandedPaneId,
     collapsedPaneIds: _collapsedPaneIds,
     focusedPaneId: _focusedPaneId,
+    pageFocusMemory: _pageFocusMemory,
     terminalCwds: _terminalCwds,
     ...persisted
   } = state
@@ -1648,6 +1818,7 @@ export function fromPersistedState(persisted: PersistedWorkbenchState): Workbenc
     expandedPaneId: null,
     collapsedPaneIds: [],
     focusedPaneId: null,
+    pageFocusMemory: {},
     terminalCwds: {},
   }
 }

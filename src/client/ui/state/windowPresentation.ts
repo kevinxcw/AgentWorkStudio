@@ -13,9 +13,12 @@ const KIND_LABEL: Record<AppKind, string> = {
   'dsh-page': 'DSH 页面',
 }
 
-/** Human label combining the durable workspace number with its editable name. */
-export function workspaceLabel(page: Pick<WorkPage, 'workspaceNo' | 'name'>): string {
-  return `#${page.workspaceNo} ${page.name.trim() || '未命名工作区'}`
+/**
+ * Human label for tabs, menus and drag hints. Workspace numbers remain durable
+ * ownership metadata, but they are deliberately not shown in the interface.
+ */
+export function workspaceLabel(page: Pick<WorkPage, 'name'>): string {
+  return page.name.trim() || '未命名工作区'
 }
 
 /** Automatic title of one app instance, before honouring a user-defined rename. */

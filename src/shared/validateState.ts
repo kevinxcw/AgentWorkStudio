@@ -6,6 +6,10 @@ import {
   type PersistedWorkbenchState,
 } from './types.js'
 import { DEFAULT_EDITOR_SETTINGS, isValidEditorSettings } from './editorSettings.js'
+import {
+  createDefaultWorkbenchSettings,
+  isValidWorkbenchSettings,
+} from './workbenchSettings.js'
 import { normalizeAbsolutePath, parentDirectory, resolveLegacyWorkbenchPath } from './paths.js'
 import { isSafeBrowserUrl } from './browserAddress.js'
 import { isHtmlPath } from './fileKinds.js'
@@ -247,6 +251,7 @@ export function isValidPersistedState(value: unknown): value is PersistedWorkben
     isRecord(value)
     && value.schemaVersion === SCHEMA_VERSION
     && hasValidStateBody(value)
+    && isValidWorkbenchSettings(value.settings)
     && hasValidWorkspaceNumbering(value)
     && isValidPaneUiMap(value.paneUi)
   )
@@ -287,25 +292,43 @@ function withWorkspaceNumbering(
  * and editorSettings defaults. Schema 7 adds pane view state, schema 8 adds
  * DSH-native terminal/session routing fields, schema 9 adds browser windows,
  * schema 10 adds the optional local HTML preview fields on a browser app.
- * Schema 11 adds stable workspace numbers and a non-reusing number cursor;
- * window/pane/app identities and layout membership do not change.
+ * Schema 11 adds stable workspace numbers and a non-reusing number cursor.
+ * Schema 12 adds the unified workbench settings (idle unloading, console,
+ * file-window defaults and keymap overrides); missing settings get defaults
+ * and existing layout/window/document/view state is preserved.
  */
 export function migratePersistedState(value: unknown): PersistedWorkbenchState | null {
   if (isValidPersistedState(value)) return value
   if (!isRecord(value)) return null
+  const defaultSettings = createDefaultWorkbenchSettings()
+  if (value.schemaVersion === 11) {
+    const upgraded = {
+      ...value,
+      schemaVersion: SCHEMA_VERSION,
+      settings: isValidWorkbenchSettings(value.settings)
+        ? value.settings
+        : defaultSettings,
+    }
+    return isValidPersistedState(upgraded) ? upgraded : null
+  }
   if (
     value.schemaVersion === 7
     || value.schemaVersion === 8
     || value.schemaVersion === 9
     || value.schemaVersion === 10
   ) {
-    const upgraded = withWorkspaceNumbering(value)
+    const upgraded = withWorkspaceNumbering(value, {
+      settings: isValidWorkbenchSettings(value.settings)
+        ? value.settings
+        : defaultSettings,
+    })
     return isValidPersistedState(upgraded) ? upgraded : null
   }
   if (value.schemaVersion === 6) {
     if (!hasValidStateBody(value)) return null
     const upgraded = withWorkspaceNumbering(value, {
       paneUi: {},
+      settings: defaultSettings,
     })
     return isValidPersistedState(upgraded) ? upgraded : null
   }
@@ -317,6 +340,7 @@ export function migratePersistedState(value: unknown): PersistedWorkbenchState |
     const upgraded = withWorkspaceNumbering(value, {
       editorSettings: existing,
       paneUi: {},
+      settings: defaultSettings,
     })
     return isValidPersistedState(upgraded) ? upgraded : null
   }
@@ -364,6 +388,8 @@ export function migratePersistedState(value: unknown): PersistedWorkbenchState |
     modeEnabled: schema === 1 ? false : (value.modeEnabled as boolean),
     apps: migratedApps as PersistedWorkbenchState['apps'],
     documents: migratedDocuments as PersistedWorkbenchState['documents'],
+  }, {
+    settings: defaultSettings,
   })
   return isValidPersistedState(upgraded) ? upgraded : null
 }

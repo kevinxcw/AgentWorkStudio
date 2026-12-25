@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-24。版本 `0.22.1`，DSH Desktop `0.3.0-rc.5`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见下文，0.18.0 的稳定窗格宿主与浏览位置保持见下文，0.18.1 的拖放命中修复见下文，0.19.0 的稳定工作区编号与窗口来源归属见下文，0.20.0 的新建 Session 侧边栏项目目录列表见下文，0.21.0 的全屏展开/收回窗口动画见下文，**当前 0.22.1 的原生侧栏会话导航协调见下一节**；0.22.0 的文件树管理保留为历史记录。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代。
+更新：2026-12-25。版本 `0.23.0`，DSH Desktop `0.3.0-rc.5`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见下文，0.18.0 的稳定窗格宿主与浏览位置保持见下文，0.18.1 的拖放命中修复见下文，0.19.0 的稳定工作区编号与窗口来源归属见下文，0.20.0 的新建 Session 侧边栏项目目录列表见下文，0.21.0 的全屏展开/收回窗口动画见下文，0.22.1 的原生侧栏会话导航协调见下文，**当前 0.23.0 的休眠/设置中心/快捷键见下一节**；早期版本保留为历史记录。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代；0.23.0 起「收起/非活动仍全量挂载」「显示编号」的旧描述只代表当时版本。
 
 ## 总览
 
@@ -30,11 +30,22 @@ DSH Desktop / DSH Web Client
    ├─ /agent-work-studio/assets/mermaid/mermaid.min.js：按需加载的本地 Mermaid UMD（owner GET）
    ├─ /agent-work-studio/api/html-preview/{open,open-external,resolve}：只读 HTML 预览 URL/默认浏览器映射
    ├─ http://127.0.0.1:<随机端口>/html-preview/<随机 token>/<rootId>/...：仅 GET/HEAD 的目录作用域静态服务
-   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 11）
+   ├─ ~/.dsh/agent-work-studio/workbench-state.json（schema 12）
    └─ Python PTY bridge
 ```
 
 仍然是单个纯 DSH Host + Client 插件：没有自己的 Electron 壳、第二套认证或另一个 DSH 实例。0.10.0 的浏览器窗口也不自己创建 Electron webview 容器，而是请求 DSH Desktop 主进程已有的、按 lease 审核的隔离 guest。
+
+## 0.23.0 自适应空白、休眠、设置中心与快捷键
+
+1. **自适应空白是纯布局决策，所有自动路径共用。** `layout.ts` 新增 `collectBlankTailCandidates(layout, collapsedPaneIds, viewport)`：用与 `PageSurface` 一致的 Grid/36px 收起/9px 分隔线规则计算可见空白矩形，按面积降序、纵坐标升序、横坐标升序排序；纵向完全收起栈只产生一个整栈尾区，行内每个完全收起列各自产生空白。`layoutAcceptingNewPane` 对所有无显式 placement 的自动创建先尝试候选 `insertPaneInBlankTail`，无空白才回退 `chooseInsertionSlot`。Controller 在真实窗口创建时只读一次 `.home-pages` 尺寸作为 `autoViewport`；无 DOM 的 reducer/测试用 `DEFAULT_LAYOUT_VIEWPORT`。显式四向/空白拖放、空工作区、后台 `activate:false` 不改变各自焦点规则。**不要只改新建弹窗**；统一在 reducer 自动入口实现。
+2. **前端卸载与运行时 park 分层。** `PaneView` 在 `collapsed || dormant` 时不渲染任何正文子树，仅保留标题栏/轻量 frame；`useDormantPageIds` 以真实时间戳记录离开活动页的时刻，默认设置 `idleUnloadSeconds=300`（0 关闭），计时到期将非活动页加入休眠集合并把 `data-dormant`/「已休眠」暴露到标签；活动页始终唤醒。`runtime/paneRuntimeRegistry.ts` 按 paneId 管理真正关闭/删除时的清理。编辑器由 `runtime/editorPark.ts` 保存 CodeMirror `EditorState.toJSON({history:historyField})` 与滚动位置，恢复用 `EditorState.fromJSON(...,{history:historyField})` 重建全新 EditorView；完整撤销/重做、文档、选区在**本次进程**内跨折叠/空闲卸载保留，路径不符立即丢弃缓存。停靠的只是 UI，工作台文档缓冲与 dirty 状态仍归 `WorkbenchState.documents`。
+3. **本地终端保留真实运行引擎。** `runtime/localTerminalRuntime.ts` 独立于 React：按 paneId 保留 Host PTY key、读取轮询、状态、写队列和输出缓存；卸载/关闭 UI 不调用 `ptyKill`。现有 Ghostty `Terminal`/canvas/输入层被 park 到文档中 `#aws-terminal-parking` 不可见 1px 容器（保持连接，避免 detached canvas/重放 ZLE redraw 造成花屏），runtime 的 data listener 不因 React cleanup 停写，因此休眠期间继续更新真实屏幕/scrollback；唤醒将同一 owner 移回新 `.terminal-host-frame`，原地应用 fontSize/fontFamily/cursorBlink，强制 `renderer.clear()+render(wasmTerm,true,...)`整屏重绘，并重建 ResizeObserver/滚动条接线。`scrollback` 在 VT 创建时固定，下一次 fresh engine 才使用新值；渲染器主题/显式重启/实际关闭/工作区删除才 dispose。前台输入仍经 runtime 串行写队列；窗口关闭才杀临时/用户本地 PTY。浏览器按确认边界真卸载、回载 `browserUrl`；DSH Session 后台不断，原生内部临时 UI 以宿主为准。
+4. **schema 12 设置模型。** `shared/workbenchSettings.ts`：`settings.idleUnloadSeconds`、`terminal{fontSize,fontFamily,cursorBlink,scrollback}`、`files.showHiddenByDefault`、`settings.shortcuts`（仅覆盖项）由 Host/Client 同校验；`SCHEMA_VERSION=12`，schema11 迁移只添加默认 settings并保留原 workspaceNo/nextWorkspaceNo（不得重新按索引编号），旧7–10 沿用补编号，旧1–6沿原路径升级。`WorkbenchController.commit` 持久化字段包含 settings；`fromPersistedState` 初始化 runtime-only `pageFocusMemory`，`toPersistedState`排除它及原有运行时字段。编辑器 `editorSettings` 保留独立字段但旧按钮与设置中心共用 `EditorSettingsControls`；终端字号/字体/闪烁对本地和 DSH 终端同时生效，DSH 终端仍由宿主保留进程。
+5. **设置中心 UI。** `SettingsDialog` 是顶栏齿轮打开的模态层，左栏分区：工作台、控制台、编辑器、文件窗口、快捷键；焦点、Esc、遮罩、滚动与其他 dialog 隔离。新文件窗口默认显示隐藏文件只写默认，不覆盖已有 Files app 的 `showHidden`；每个窗口仍可覆盖。历史/密码库等窗口数据不复制进设置。
+6. **可录制短路。** `shared/shortcuts.ts` 定义 17 个动作，默认按平台：macOS `Meta+1…9`、`Alt+方向`、`Alt+Meta+左右`；其他 `Ctrl+1…9`、`Alt+方向`、`Ctrl+Alt+左右`；无修饰 `+`/`-`。绑定是结构化 chord；录制用 `event.key` 结合 `event.code` 归一化，macOS Option+字母产生的组合字符仍按物理键位记录/匹配。覆盖可禁用/改键/恢复默认，冲突检测只看已启用动作；设置中心可录制并显示冲突。`WorkbenchPanel` 全局 keydown 尊重 `defaultPrevented`/输入法/模态或菜单；纯单键与 Option/Alt+方向在输入、CodeMirror、终端、Session 输入框等 typing surface 不抢键，带命令键的工作区切换也尊重内容消费。`+` 触发同全屏按钮的 `toggleExpand`，`-` 收起非收起焦点窗口，`focus.*` 用 `focusNavigation.ts` 的归一化可见矩形选择最近方向邻居（可退出全屏），无焦点的方向键从边缘进入。
+7. **工作区重排/焦点记忆/无编号。** reducer 新增 `reorderPage` 只改 `pages[]` 顺序，activePageId、id、workspaceNo、layout 保持；标签 pointer drag 以中心线计算插入位并持久化，click/dblclick/contextmenu 保留。`workspaceLabel` 与 tabs 不再渲染编号，`workspaceNo` 仅作内部归属/迁移。`pageFocusMemory` 在运行时按 pageId 记住焦点，切回时恢复；`focusPane(clearExpanded)` 支持键盘离开全屏。`setWorkbenchSettings` 仅接受校验通过的新对象，纯无操作返回原引用。
+8. **验证**：自动 34 文件333/333通过，typecheck/双strict/build/audit(0)/pack/diff通过；真实 DSH 页面交互、状态迁移和清理细节见 STATUS 0.23.0。已知边界：完整编辑器撤销栈/终端 live engine park 只在本次进程内保留；退出 DSH/重载后按持久化文档/URL恢复。浏览器 DOM 卸载后不保留页面 JS/表单/SPA临时状态，其后端远端任务不主动取消。DSH 原生 Conversation/Page 内部未持久化的临时界面与滚动以宿主为限。DSH 终端/本地终端的后台进程由 Host/DSH 继续管理，不被 UI park 取消。全量物理键盘验证在 macOS；Windows/Linux 键位仅纯函数/类型检查，未实机。
 
 ## 0.22.1 原生侧栏会话选择与焦点镜像
 

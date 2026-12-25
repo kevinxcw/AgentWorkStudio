@@ -62,10 +62,13 @@ export const PaneView = memo(function PaneView({
   paneId,
   pageId,
   allowBlankTail = false,
+  dormant = false,
 }: {
   paneId: string
   pageId: string
   allowBlankTail?: boolean
+  /** A non-active workspace hibernated by the idle policy; chrome stays light. */
+  dormant?: boolean
 }) {
   const {
     home,
@@ -186,9 +189,13 @@ export const PaneView = memo(function PaneView({
   const frameStyle: CSSProperties | undefined = expanded
     ? { position: 'absolute', inset: 0, zIndex: 30, width: 'auto', height: 'auto' }
     : undefined
+  const contentParked = collapsed || dormant
   const bodyStyle: CSSProperties | undefined =
-    collapsed || hiddenByExpanded
-      ? { contentVisibility: 'hidden', pointerEvents: collapsed ? 'none' : undefined }
+    contentParked || hiddenByExpanded
+      ? {
+          contentVisibility: 'hidden',
+          pointerEvents: collapsed || dormant ? 'none' : undefined,
+        }
       : { animation: 'aws-pane-reveal 160ms cubic-bezier(0.2, 0.75, 0.25, 1)' }
 
   const commitRename = () => {
@@ -249,6 +256,7 @@ export const PaneView = memo(function PaneView({
       data-covered-by-expanded={hiddenByExpanded ? 'true' : undefined}
       data-collapsed={collapsed ? 'true' : undefined}
       data-focused={focused ? 'true' : undefined}
+      data-content-parked={collapsed ? 'collapsed' : dormant ? 'idle' : undefined}
       data-snap-pane-id={paneId}
       aria-label={`${title} 窗口${collapsed ? '，已收起' : ''}`}
       onPointerDownCapture={() => {
@@ -377,20 +385,26 @@ export const PaneView = memo(function PaneView({
         style={bodyStyle}
         inert={collapsed}
         aria-hidden={collapsed || undefined}
+        data-testid={`pane-body-${paneId}`}
+        data-pane-content-parked={contentParked ? 'true' : undefined}
       >
-        {app.kind === 'files' && <FilesPane paneId={paneId} />}
-        {app.kind === 'editor' && <EditorPane paneId={paneId} appId={app.id} />}
-        {app.kind === 'image' && <ImagePane appId={app.id} paneId={paneId} />}
-        {app.kind === 'document' && (
-          <PaneErrorBoundary resetKey={app.filePath ?? app.id}>
-            <DocumentPane appId={app.id} paneId={paneId} />
-          </PaneErrorBoundary>
+        {!contentParked && (
+          <>
+            {app.kind === 'files' && <FilesPane paneId={paneId} />}
+            {app.kind === 'editor' && <EditorPane paneId={paneId} appId={app.id} />}
+            {app.kind === 'image' && <ImagePane appId={app.id} paneId={paneId} />}
+            {app.kind === 'document' && (
+              <PaneErrorBoundary resetKey={app.filePath ?? app.id}>
+                <DocumentPane appId={app.id} paneId={paneId} />
+              </PaneErrorBoundary>
+            )}
+            {app.kind === 'terminal' && <TerminalPane appId={app.id} paneId={paneId} pageId={pageId} />}
+            {app.kind === 'dsh-terminal' && <DshTerminalPane appId={app.id} paneId={paneId} />}
+            {app.kind === 'browser' && <BrowserPane appId={app.id} paneId={paneId} pageId={pageId} />}
+            {app.kind === 'session' && <SessionWindow app={app} />}
+            {app.kind === 'dsh-page' && <NativePageWindow app={app} />}
+          </>
         )}
-        {app.kind === 'terminal' && <TerminalPane appId={app.id} paneId={paneId} />}
-        {app.kind === 'dsh-terminal' && <DshTerminalPane appId={app.id} paneId={paneId} />}
-        {app.kind === 'browser' && <BrowserPane appId={app.id} paneId={paneId} pageId={pageId} />}
-        {app.kind === 'session' && <SessionWindow app={app} />}
-        {app.kind === 'dsh-page' && <NativePageWindow app={app} />}
       </div>
 
       {menu && (

@@ -128,8 +128,19 @@ export const SpreadsheetViewer = memo(function SpreadsheetViewer({
     () => () => {
       if (saveScrollTimerRef.current) clearTimeout(saveScrollTimerRef.current)
       if (zoomHudTimerRef.current) clearTimeout(zoomHudTimerRef.current)
+      const scroll = scrollRef.current
+      if (scroll && restoredScrollRef.current) {
+        dispatch({
+          type: 'updatePaneUi',
+          paneId,
+          patch: {
+            documentScrollTop: Math.max(0, Math.round(scroll.scrollTop)),
+            documentScrollLeft: Math.max(0, Math.round(scroll.scrollLeft)),
+          },
+        })
+      }
     },
-    [],
+    [dispatch, paneId],
   )
 
   const selectSheet = (index: number) => {

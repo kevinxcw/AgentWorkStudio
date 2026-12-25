@@ -595,8 +595,19 @@ export const PdfViewer = memo(function PdfViewer({ base64, paneId }: { base64: s
       if (settleTimerRef.current) clearTimeout(settleTimerRef.current)
       if (saveScrollTimerRef.current) clearTimeout(saveScrollTimerRef.current)
       if (zoomHudTimerRef.current) clearTimeout(zoomHudTimerRef.current)
+      const stage = stageRef.current
+      if (stage && restoredScrollRef.current) {
+        dispatch({
+          type: 'updatePaneUi',
+          paneId,
+          patch: {
+            documentScrollTop: Math.max(0, Math.round(stage.scrollTop)),
+            documentScrollLeft: Math.max(0, Math.round(stage.scrollLeft)),
+          },
+        })
+      }
     },
-    [],
+    [dispatch, paneId],
   )
 
   if (error) {

@@ -17,6 +17,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Settings2,
   SquarePlus,
   Trash2,
   TriangleAlert,
@@ -31,6 +32,12 @@ import {
   largestPaneId,
   paneLeafTailPermissions,
 } from './state/layout'
+import {
+  detectShortcutPlatform,
+  matchShortcutAction,
+  type ShortcutActionId,
+} from '../../shared/shortcuts'
+import { directionalFocusPane, type FocusDirection } from './state/focusNavigation'
 import { isDocumentDirty, paneDirectory } from './state/workbench'
 import { automaticPaneTitle, workspaceLabel } from './state/windowPresentation'
 import { probeDropTarget, type DropTarget } from './dropTarget'
@@ -44,7 +51,9 @@ import { PageSurface } from './components/PageSurface'
 import { PaneView } from './components/PaneView'
 import { ContextMenu } from './components/ContextMenu'
 import { NewWindowDialog } from './components/NewWindowDialog'
+import { SettingsDialog } from './components/SettingsDialog'
 import { PaneHostRegistry } from './paneHosts'
+import { useDormantPageIds } from './runtime/useDormantPages'
 import {
   WorkspaceSessionStatusIndicator,
   workspaceSessionStatusLabelId,
@@ -62,6 +71,28 @@ interface WorkspaceDragState {
   y: number
   drop: DropTarget | null
   pendingPageId: string | null
+}
+
+interface PageTabDragState {
+  pageId: string
+  insertionIndex: number
+}
+
+function isTypingShortcutTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return Boolean(target.closest(
+    'input, textarea, select, [contenteditable=""], [contenteditable="true"], '
+    + '[contenteditable="plaintext-only"], [role="textbox"], .cm-editor, .monaco-editor, '
+    + '[data-workbench-keyboard-passthrough]',
+  ))
+}
+
+function focusDirectionForAction(action: ShortcutActionId): FocusDirection | null {
+  if (action === 'focus.up') return 'up'
+  if (action === 'focus.down') return 'down'
+  if (action === 'focus.left') return 'left'
+  if (action === 'focus.right') return 'right'
+  return null
 }
 
 const SNAP_LABEL: Record<SnapZone, string> = {
@@ -131,6 +162,10 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     blankTail: BlankTailTarget | null
   } | null>(null)
   const [pageMenu, setPageMenu] = useState<{ pageId: string; x: number; y: number } | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const closeSettings = useCallback(() => setSettingsOpen(false), [])
+  const [pageTabDrag, setPageTabDrag] = useState<PageTabDragState | null>(null)
+  const pageTabSuppressClickRef = useRef(false)
   const [renamingPageId, setRenamingPageId] = useState<string | null>(null)
   const [pageRenameDraft, setPageRenameDraft] = useState('')
   const pageRenameCancelRef = useRef(false)
@@ -143,6 +178,15 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const useTheme = typeof dsh?.useTheme === 'function' ? dsh.useTheme : undefined
   const state = snapshot.state
   const home = snapshot.home ?? '/'
+  const dormancyPageIds = useMemo(
+    () => (state?.pages ?? []).map((page) => page.id),
+    [state?.pages],
+  )
+  const dormantPageIds = useDormantPageIds(
+    dormancyPageIds,
+    state?.activePageId ?? '',
+    state?.settings?.idleUnloadSeconds ?? 300,
+  )
   const paneIds = useMemo(() => {
     const ids = new Set<string>()
     for (const page of state?.pages ?? []) {
@@ -195,6 +239,88 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
+  }, [controller])
+
+  useEffect(() => {
+    const platform = detectShortcutPlatform()
+    const onShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat) return
+      if (document.querySelector(
+        '.aws-settings-layer, .aws-dialog-layer, .aws-menu-layer, .editor-settings-layer',
+      )) {
+        return
+      }
+      const live = controller.getSnapshot().state
+      if (!live?.modeEnabled) return
+      const action = matchShortcutAction(event, live.settings.shortcuts, platform)
+      if (!action) return
+      const typing = isTypingShortcutTarget(event.target)
+      const windowOrFocus = action === 'pane.fullscreen'
+        || action === 'pane.collapse'
+        || action.startsWith('focus.')
+      if (typing && windowOrFocus) return
+      if (
+        typing
+        && action.startsWith('workspace.')
+        && !event.metaKey
+        && !event.ctrlKey
+      ) {
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      const focused = live.focusedPaneId && live.panes[live.focusedPaneId]
+        ? live.focusedPaneId
+        : null
+      const activePage = live.pages.find((page) => page.id === live.activePageId)
+
+      if (action.startsWith('workspace.')) {
+        if (action === 'workspace.previous' || action === 'workspace.next') {
+          const index = live.pages.findIndex((page) => page.id === live.activePageId)
+          if (index < 0) return
+          const targetIndex = index + (action === 'workspace.next' ? 1 : -1)
+          const target = live.pages[targetIndex]
+          if (target) controller.dispatch({ type: 'setActivePage', pageId: target.id })
+          return
+        }
+        const direct = Number(action.slice('workspace.'.length))
+        if (Number.isInteger(direct) && direct >= 1 && direct <= 9) {
+          const target = live.pages[direct - 1]
+          if (target) controller.dispatch({ type: 'setActivePage', pageId: target.id })
+        }
+        return
+      }
+      if (action === 'pane.fullscreen') {
+        if (focused && !live.collapsedPaneIds.includes(focused)) {
+          controller.dispatch({ type: 'toggleExpand', paneId: focused })
+        }
+        return
+      }
+      if (action === 'pane.collapse') {
+        if (focused && !live.collapsedPaneIds.includes(focused)) {
+          controller.dispatch({ type: 'toggleCollapsed', paneId: focused })
+        }
+        return
+      }
+      const direction = focusDirectionForAction(action)
+      if (!direction || !activePage?.layout) return
+      const canvas = document.querySelector<HTMLElement>('.aws-root .home-pages')
+      const rect = canvas?.getBoundingClientRect()
+      const next = directionalFocusPane(
+        activePage.layout,
+        new Set(live.collapsedPaneIds),
+        focused,
+        direction,
+        rect && rect.width > 0 && rect.height > 0
+          ? { width: rect.width, height: rect.height }
+          : undefined,
+      )
+      if (next && next !== focused) {
+        controller.dispatch({ type: 'focusPane', paneId: next, clearExpanded: true })
+      }
+    }
+    window.addEventListener('keydown', onShortcut)
+    return () => window.removeEventListener('keydown', onShortcut)
   }, [controller])
 
   const beginWindowDrag = useCallback(
@@ -441,6 +567,88 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     [controller],
   )
 
+  const beginPageTabDrag = useCallback((pageId: string, event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0 || event.isPrimary === false) return
+    const tabs = rootRef.current?.querySelector<HTMLElement>('.page-tabs')
+    const order = controller.getSnapshot().state?.pages.map((page) => page.id) ?? []
+    const fromIndex = order.indexOf(pageId)
+    if (!tabs || fromIndex < 0) return
+    const pointerId = event.pointerId
+    const startX = event.clientX
+    const startY = event.clientY
+    let lastX = startX
+    let active = false
+    let insertionIndex = fromIndex
+    let frame = 0
+
+    const computeInsertion = (clientX: number): number => {
+      const shells = [...tabs.querySelectorAll<HTMLElement>('[data-workspace-tab-id]')]
+      for (let index = 0; index < shells.length; index++) {
+        const rect = shells[index].getBoundingClientRect()
+        if (clientX < rect.left + rect.width / 2) return index
+      }
+      return shells.length
+    }
+    const cleanup = () => {
+      if (frame) cancelAnimationFrame(frame)
+      frame = 0
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('blur', cancel)
+      document.body.classList.remove('is-reordering-page')
+    }
+    const move = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return
+      lastX = moveEvent.clientX
+      if (!active) {
+        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 5) return
+        active = true
+        document.body.classList.add('is-reordering-page')
+      }
+      moveEvent.preventDefault()
+      const tabsRect = tabs.getBoundingClientRect()
+      if (lastX < tabsRect.left + 24) tabs.scrollLeft = Math.max(0, tabs.scrollLeft - 14)
+      else if (lastX > tabsRect.right - 24) tabs.scrollLeft += 14
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        if (!active) return
+        insertionIndex = computeInsertion(lastX)
+        setPageTabDrag({ pageId, insertionIndex })
+      })
+    }
+    const up = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return
+      cleanup()
+      if (!active) {
+        setPageTabDrag(null)
+        return
+      }
+      pageTabSuppressClickRef.current = true
+      window.setTimeout(() => {
+        pageTabSuppressClickRef.current = false
+      }, 0)
+      insertionIndex = computeInsertion(upEvent.clientX)
+      setPageTabDrag(null)
+      const targetIndex = Math.max(
+        0,
+        Math.min(order.length - 1, insertionIndex > fromIndex ? insertionIndex - 1 : insertionIndex),
+      )
+      if (targetIndex !== fromIndex) {
+        controller.dispatch({ type: 'reorderPage', pageId, toIndex: targetIndex })
+      }
+    }
+    const cancel = () => {
+      cleanup()
+      setPageTabDrag(null)
+    }
+    window.addEventListener('pointermove', move, { passive: false })
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
+    window.addEventListener('blur', cancel)
+  }, [controller])
+
   const renderSession = useMemo(
     () =>
       typeof renderSlot === 'function'
@@ -566,6 +774,15 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const pendingPage = drag?.pendingPageId
     ? state.pages.find((page) => page.id === drag.pendingPageId)
     : undefined
+  const pageDragFromIndex = pageTabDrag
+    ? state.pages.findIndex((page) => page.id === pageTabDrag.pageId)
+    : -1
+  const pageDragWouldMove = Boolean(
+    pageTabDrag
+    && pageDragFromIndex >= 0
+    && pageTabDrag.insertionIndex !== pageDragFromIndex
+    && pageTabDrag.insertionIndex !== pageDragFromIndex + 1,
+  )
 
   return (
     <WorkbenchContext.Provider value={contextValue}>
@@ -584,19 +801,30 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
               <span>工作台</span>
             </div>
             <nav className="page-tabs" aria-label="工作区" data-testid="page-tabs">
-              {state.pages.map((page) => {
+              {state.pages.map((page, index) => {
                 const selected = page.id === activePage.id
                 const label = workspaceLabel(page)
                 const name = page.name.trim() || '未命名工作区'
                 const dropPending = drag?.pendingPageId === page.id
+                const draggingThisPage = pageTabDrag?.pageId === page.id
+                const dropBefore = pageDragWouldMove && pageTabDrag?.insertionIndex === index
+                const dropAfter = pageDragWouldMove
+                  && index === state.pages.length - 1
+                  && pageTabDrag?.insertionIndex === state.pages.length
+                const dormant = dormantPageIds.has(page.id)
                 return (
                   <div
                     className={`page-tab-shell ${selected ? 'is-active' : ''} ${
                       dropPending ? 'is-drop-pending' : ''
-                    } ${renamingPageId === page.id ? 'is-renaming' : ''}`}
+                    } ${renamingPageId === page.id ? 'is-renaming' : ''} ${
+                      draggingThisPage ? 'is-tab-dragging' : ''
+                    } ${dropBefore ? 'is-reorder-before' : ''} ${
+                      dropAfter ? 'is-reorder-after' : ''
+                    }`}
                     data-window-id={page.id}
                     data-workspace-tab-id={page.id}
                     data-workspace-no={page.workspaceNo}
+                    data-dormant={dormant ? 'true' : undefined}
                     key={page.id}
                     onContextMenu={(event) => {
                       event.preventDefault()
@@ -639,14 +867,25 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
                         className="page-tab"
                         type="button"
                         aria-current={selected ? 'page' : undefined}
-                        aria-label={`${label}${selected ? '，当前工作区' : ''}${dropPending ? '，停留后切换' : ''}`}
+                        aria-label={`${label}${selected ? '，当前工作区' : ''}${
+                          dormant ? '，已休眠' : ''
+                        }${dropPending ? '，停留后切换' : ''}`}
                         aria-describedby={workspaceSessionStatusLabelId(page.id)}
-                        title="单击切换工作区，双击或右键重命名"
+                        title={dormant
+                          ? '工作区已休眠，单击恢复；拖动重排，双击或右键重命名'
+                          : '单击切换工作区，拖动重排，双击或右键重命名'}
                         data-testid={`page-tab-${page.id}`}
-                        onClick={() => controller.dispatch({ type: 'setActivePage', pageId: page.id })}
+                        onPointerDown={(event) => beginPageTabDrag(page.id, event)}
+                        onClick={(event) => {
+                          if (pageTabSuppressClickRef.current) {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            return
+                          }
+                          controller.dispatch({ type: 'setActivePage', pageId: page.id })
+                        }}
                         onDoubleClick={() => beginPageRename(page.id, page.name)}
                       >
-                        <span className="page-tab-number">#{page.workspaceNo}</span>
                         <span className="page-tab-label">{name}</span>
                         <WorkspaceSessionStatusIndicator
                           pageId={page.id}
@@ -691,6 +930,20 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
               <SquarePlus size={14} aria-hidden="true" />
               <span>新建窗口</span>
             </button>
+            <button
+              className="window-add-button workbench-settings-button"
+              type="button"
+              aria-label="打开工作台设置"
+              title="工作台设置：工作台、控制台、编辑器、文件窗口与快捷键"
+              data-testid="workbench-settings-button"
+              onClick={() => {
+                setPageMenu(null)
+                setSettingsOpen(true)
+              }}
+            >
+              <Settings2 size={14} aria-hidden="true" />
+              <span>设置</span>
+            </button>
             <span className="topbar-spacer" />
             <span
               className={`plugin-save-state ${snapshot.saveError ? 'is-error' : ''}`}
@@ -733,6 +986,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
             paneId={paneId}
             pageId={pageId}
             allowBlankTail={allowBlankTail}
+            dormant={dormantPageIds.has(pageId)}
           />,
           paneHosts.hostFor(paneId),
           paneId,
@@ -817,6 +1071,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
             onClose={() => setNewWindow(null)}
           />
         )}
+        {settingsOpen && <SettingsDialog onClose={closeSettings} />}
       </div>
       </WorkbenchUiContext.Provider>
     </WorkbenchContext.Provider>

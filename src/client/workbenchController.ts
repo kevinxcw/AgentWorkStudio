@@ -3,6 +3,8 @@ import { errorMessage, workbenchApi } from './api'
 import { PANEL_KEY } from './constants'
 import { normalizeAbsolutePath } from '../shared/paths'
 import { collectPaneIds, largestPaneId } from './ui/state/layout'
+import type { LayoutViewportSize } from './ui/state/layout'
+import { disposeAllPaneRuntimes, disposePaneRuntimes } from './ui/runtime/paneRuntimeRegistry'
 import {
   createInitialState,
   fromPersistedState,
@@ -137,8 +139,37 @@ export class WorkbenchController {
   dispatch = (action: WorkbenchAction): void => {
     const current = this.snapshot.state
     if (!current) return
-    const next = workbenchReducer(current, action)
+    const next = workbenchReducer(current, this.withAutoViewport(action))
     if (next !== current) this.commit(next)
+  }
+
+  private withAutoViewport(action: WorkbenchAction): WorkbenchAction {
+    if ('autoViewport' in action && action.autoViewport !== undefined) return action
+    if (action.type === 'addLocalWindow') {
+      const viewport = this.measureCanvas()
+      return viewport ? { ...action, autoViewport: viewport } : action
+    }
+    if (
+      (action.type === 'createWindow'
+        || action.type === 'openSessionWindow'
+        || action.type === 'openNativeWindow'
+        || action.type === 'openDshTerminalWindow')
+      && action.placement === undefined
+    ) {
+      const viewport = this.measureCanvas()
+      return viewport ? { ...action, autoViewport: viewport } : action
+    }
+    return action
+  }
+
+  /** Read only on window creation; never part of the layout hot path. */
+  private measureCanvas(): LayoutViewportSize | undefined {
+    if (typeof document === 'undefined') return undefined
+    const canvas = document.querySelector<HTMLElement>('.aws-root .home-pages')
+    if (!canvas) return undefined
+    const rect = canvas.getBoundingClientRect()
+    if (!(rect.width > 0) || !(rect.height > 0)) return undefined
+    return { width: rect.width, height: rect.height }
   }
 
   captureNative(panelId: string, component: (props: any) => any, props: Record<string, any>): void {
@@ -584,6 +615,7 @@ export class WorkbenchController {
     }
     this.sessionReferences.clear()
     this.referenceListeners.clear()
+    disposeAllPaneRuntimes()
   }
 
   private patch(patch: Partial<Omit<ControllerSnapshot, 'revision'>>): void {
@@ -616,6 +648,11 @@ export class WorkbenchController {
 
   private commit(next: WorkbenchState): void {
     const previous = this.snapshot.state
+    if (previous) {
+      for (const paneId of Object.keys(previous.panes)) {
+        if (!(paneId in next.panes)) disposePaneRuntimes(paneId)
+      }
+    }
     if (previous && this.sidebarBridge) {
       for (const [paneId, pane] of Object.entries(previous.panes)) {
         const app = previous.apps[pane.appId]
@@ -638,6 +675,7 @@ export class WorkbenchController {
       || previous.apps !== next.apps
       || previous.documents !== next.documents
       || previous.editorSettings !== next.editorSettings
+      || previous.settings !== next.settings
       || previous.paneUi !== next.paneUi
     ) {
       this.scheduleSave()

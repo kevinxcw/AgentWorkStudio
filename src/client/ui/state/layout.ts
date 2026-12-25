@@ -12,6 +12,13 @@ export const MAX_RATIO = 0.92
 export const COLLAPSED_PANE_HEIGHT = 36
 /** Must match `.split-handle.is-horizontal { height: ... }` in styles.css. */
 export const SPLIT_HANDLE_SIZE = 9
+/** Deterministic fallback for pure reducer calls without a mounted canvas. */
+export const DEFAULT_LAYOUT_VIEWPORT = { width: 1200, height: 900 } as const
+
+export interface LayoutViewportSize {
+  width: number
+  height: number
+}
 
 export function clampRatio(ratio: number): number {
   if (!Number.isFinite(ratio)) return 0.5
@@ -170,6 +177,140 @@ export function insertPaneInBlankTail(
   if (first) return { ...node, first }
   const second = insertPaneInBlankTail(node.second, target, incomingPaneId, newSplitId, collapsed)
   return second ? { ...node, second } : null
+}
+
+export interface BlankTailCandidate {
+  target: BlankTailTarget
+  /** Visible unused rectangle below the collapsed title-bar stack. */
+  rect: LayoutRect
+  area: number
+}
+
+interface PixelRect extends LayoutRect {
+  right: number
+  bottom: number
+}
+
+function pixelRect(x: number, y: number, width: number, height: number): PixelRect {
+  return {
+    x,
+    y,
+    width: Math.max(0, width),
+    height: Math.max(0, height),
+    right: x + Math.max(0, width),
+    bottom: y + Math.max(0, height),
+  }
+}
+
+/**
+ * Find every visible blank tail left by collapsed windows, measured with the
+ * same grid rules as PageSurface. A row keeps each column's width while its
+ * children may expose individual tails; a fully collapsed column stack
+ * exposes one tail below the entire stack. Areas use actual canvas pixels so
+ * the largest-gap choice matches what the user sees.
+ */
+export function collectBlankTailCandidates(
+  node: LayoutNode,
+  collapsed: ReadonlySet<string>,
+  viewport: LayoutViewportSize = DEFAULT_LAYOUT_VIEWPORT,
+): BlankTailCandidate[] {
+  const candidates: BlankTailCandidate[] = []
+  const root = pixelRect(0, 0, Math.max(1, viewport.width), Math.max(1, viewport.height))
+
+  const addTail = (target: BlankTailTarget, parent: PixelRect, fixedHeight: number) => {
+    const height = Math.max(0, parent.height - fixedHeight)
+    if (height <= 0.01 || parent.width <= 0.01) return
+    const rect = pixelRect(parent.x, parent.y + fixedHeight, parent.width, height)
+    candidates.push({ target, rect, area: rect.width * rect.height })
+  }
+
+  const visit = (current: LayoutNode, rect: PixelRect, allowTail: boolean): void => {
+    const fixed = fullyCollapsedHeight(current, collapsed)
+    if (current.type === 'pane') {
+      if (fixed !== null && allowTail) addTail({ kind: 'pane', id: current.paneId }, rect, fixed)
+      return
+    }
+    if (fixed !== null && current.direction === 'column') {
+      // Column splits host the single blank tail for a fully collapsed stack.
+      if (allowTail) {
+        addTail({ kind: 'split', id: current.id }, rect, fixed)
+        return
+      }
+    }
+    const contentHeight = Math.max(0, rect.height - SPLIT_HANDLE_SIZE)
+    if (current.direction === 'row') {
+      const contentWidth = Math.max(0, rect.width - SPLIT_HANDLE_SIZE)
+      const firstWidth = contentWidth * current.ratio
+      const first = pixelRect(rect.x, rect.y, firstWidth, rect.height)
+      const second = pixelRect(
+        rect.x + firstWidth + SPLIT_HANDLE_SIZE,
+        rect.y,
+        contentWidth - firstWidth,
+        rect.height,
+      )
+      // Every column remembers its full height, even when its own stack is
+      // collapsed, so tails remain as tall as the unused column space.
+      visit(current.first, first, true)
+      visit(current.second, second, true)
+      return
+    }
+
+    const firstFixed = fullyCollapsedHeight(current.first, collapsed)
+    const secondFixed = fullyCollapsedHeight(current.second, collapsed)
+    if (firstFixed !== null && secondFixed !== null) {
+      // The parent itself was handled above as a fully collapsed column.
+      // Still recurse when allowTail was false so zero-height inner tails are
+      // never reported as usable gaps.
+      visit(current.first, pixelRect(rect.x, rect.y, rect.width, firstFixed), false)
+      visit(
+        current.second,
+        pixelRect(rect.x, rect.y + firstFixed + SPLIT_HANDLE_SIZE, rect.width, secondFixed),
+        false,
+      )
+      return
+    }
+    let firstHeight: number
+    let secondHeight: number
+    let secondY: number
+    if (firstFixed !== null) {
+      firstHeight = firstFixed
+      secondHeight = Math.max(0, contentHeight - firstFixed)
+      secondY = rect.y + firstFixed + SPLIT_HANDLE_SIZE
+    } else if (secondFixed !== null) {
+      secondHeight = secondFixed
+      firstHeight = Math.max(0, contentHeight - secondFixed)
+      secondY = rect.y + firstHeight + SPLIT_HANDLE_SIZE
+    } else {
+      firstHeight = contentHeight * current.ratio
+      secondHeight = contentHeight - firstHeight
+      secondY = rect.y + firstHeight + SPLIT_HANDLE_SIZE
+    }
+    visit(current.first, pixelRect(rect.x, rect.y, rect.width, firstHeight), false)
+    visit(current.second, pixelRect(rect.x, secondY, rect.width, secondHeight), false)
+  }
+
+  visit(node, root, true)
+  return candidates.sort((left, right) =>
+    Math.abs(right.area - left.area) > 0.01
+      ? right.area - left.area
+      : Math.abs(left.rect.y - right.rect.y) > 0.01
+        ? left.rect.y - right.rect.y
+        : left.rect.x - right.rect.x
+        || left.target.id.localeCompare(right.target.id),
+  )
+}
+
+/**
+ * Preferred adaptive destination before geometric slot scoring. Callers must
+ * keep trying candidates if an insertion cannot be represented; this helper
+ * only ranks the visible gaps.
+ */
+export function chooseBlankTail(
+  node: LayoutNode,
+  collapsed: ReadonlySet<string>,
+  viewport: LayoutViewportSize = DEFAULT_LAYOUT_VIEWPORT,
+): BlankTailCandidate | null {
+  return collectBlankTailCandidates(node, collapsed, viewport)[0] ?? null
 }
 
 export function containsPane(node: LayoutNode, paneId: string): boolean {

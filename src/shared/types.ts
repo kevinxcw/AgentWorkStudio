@@ -1,8 +1,9 @@
 import type { EditorSettings } from './editorSettings.js'
 import type { ImageMime, ReadonlyDocumentKind } from './fileKinds.js'
+import type { WorkbenchSettings } from './workbenchSettings.js'
 
-export const SCHEMA_VERSION = 11
-export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const
+export const SCHEMA_VERSION = 12
+export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const
 
 export type LocalAppKind = 'files' | 'editor' | 'terminal'
 /** Session and native DSH-page windows are composed by the Client half. */
@@ -184,6 +185,8 @@ export interface WorkbenchState {
   documents: Record<string, DocumentState>
   /** Global, non-document presentation settings for every editor window. */
   editorSettings: EditorSettings
+  /** Workbench-wide preferences, terminal settings, window defaults and keymap. */
+  settings: WorkbenchSettings
   /** Durable per-window view state keyed by pane id. */
   paneUi: Record<string, PaneUiState>
   /** Temporary presentation state. Deliberately excluded from persistence. */
@@ -195,13 +198,15 @@ export interface WorkbenchState {
   collapsedPaneIds: string[]
   /** Last window the user interacted with on the visible workspace. */
   focusedPaneId: string | null
+  /** Runtime-only last focused window per workspace, restored on tab switches. */
+  pageFocusMemory: Record<string, string>
   /** Runtime directory reported by live local shells, keyed by pane id. */
   terminalCwds: Record<string, string>
 }
 
 export type PersistedWorkbenchState = Omit<
   WorkbenchState,
-  'expandedPaneId' | 'collapsedPaneIds' | 'focusedPaneId' | 'terminalCwds'
+  'expandedPaneId' | 'collapsedPaneIds' | 'focusedPaneId' | 'pageFocusMemory' | 'terminalCwds'
 >
 
 export interface FileEntry {

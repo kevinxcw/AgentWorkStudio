@@ -171,7 +171,11 @@ export const EditorPane = memo(function EditorPane({ appId, paneId }: { appId: s
         if (info.kind === 'directory') {
           dispatch({
             type: 'createWindow',
-            spec: { kind: 'files', fileRoot: info.path, showHidden: false },
+            spec: {
+              kind: 'files',
+              fileRoot: info.path,
+              showHidden: controller.getSnapshot().state?.settings.files.showHiddenByDefault ?? false,
+            },
             placement: { targetPaneId: paneId, zone: 'right' },
           })
           return
@@ -431,6 +435,7 @@ export const EditorPane = memo(function EditorPane({ appId, paneId }: { appId: s
         <div className="editor-source-layer" hidden={markdown && mode === 'read'}>
           <CodeEditor
             key={document.path}
+            paneId={paneId}
             path={document.path}
             value={document.content}
             mode={mode}
@@ -444,6 +449,7 @@ export const EditorPane = memo(function EditorPane({ appId, paneId }: { appId: s
             workspaceRoot={workspaceRoot}
             revealRequest={headingReveal}
             initialView={restoredView}
+            isPaneLive={() => controller.getSnapshot().state?.panes[paneId] !== undefined}
             onSelectionChange={rememberSelection}
             onScrollChange={rememberScroll}
           />

@@ -163,7 +163,7 @@ export function NewWindowDialog({
   const [direction, setDirection] = useState<PlacementDirection>('right')
 
   const [filesRoot, setFilesRoot] = useState(defaultDirectory)
-  const [showHidden, setShowHidden] = useState(false)
+  const [showHidden, setShowHidden] = useState(state.settings.files.showHiddenByDefault)
   const [editorMode, setEditorMode] = useState<'blank' | 'file'>('blank')
   const [editorDirectory, setEditorDirectory] = useState(defaultDirectory)
   const [editorFile, setEditorFile] = useState('')

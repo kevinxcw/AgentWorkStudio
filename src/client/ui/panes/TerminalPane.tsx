@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { FitAddon, Ghostty, Terminal } from 'ghostty-web'
 import ghosttyWasmUrl from '../../assets/ghostty-vt.wasm?url'
 import { AlertTriangle, LoaderCircle, RotateCcw } from 'lucide-react'
@@ -8,7 +8,14 @@ import {
   useWorkbenchState,
   useWorkbenchTheme,
 } from '../components/WorkbenchContext'
-import { workbenchApi } from '../../api'
+import {
+  terminalFontFamilyValue,
+  type TerminalSettings,
+} from '../../../shared/workbenchSettings'
+import {
+  decodeTerminalChunk,
+  getLocalTerminalRuntime,
+} from '../runtime/localTerminalRuntime'
 import { terminalThemeFor } from './terminalTheme'
 
 let ghosttyPromise: Promise<Ghostty> | null = null
@@ -16,8 +23,7 @@ let ghosttyPromise: Promise<Ghostty> | null = null
 /**
  * Prefer an installed Nerd Font Mono for stable single-cell Powerline and
  * icon glyphs, then let the browser's font fallback cover CJK and emoji.
- * JetBrainsMonoNL is the no-ligature variant shipped by the Nerd Fonts
- * installer; including both spellings keeps the workbench portable.
+ * The Console settings can instead select Menlo or generic monospace.
  */
 export const TERMINAL_FONT_FAMILY = [
   '"JetBrainsMono Nerd Font Mono"',
@@ -39,39 +45,147 @@ export function getGhostty(): Promise<Ghostty> {
   return ghosttyPromise
 }
 
-function decodeBase64(base64: string): Uint8Array {
-  const binary = atob(base64)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-  return bytes
-}
-
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-export const TerminalPane = memo(function TerminalPane({ appId, paneId }: { appId: string; paneId: string }) {
+interface ParkedTerminalView {
+  key: string
+  terminal: Terminal
+  owner: HTMLDivElement
+  fitAddon: FitAddon
+  inputSubscription: { dispose(): void }
+  unsubscribeRuntime: () => void
+  dispose: () => void
+}
+
+const parkedTerminalViews = new Map<string, ParkedTerminalView>()
+const themeIdentities = new WeakMap<object, number>()
+let nextThemeIdentity = 1
+let terminalParkingLot: HTMLDivElement | null = null
+
+/**
+ * A detached canvas can lose its painted backing / line-editor layout when a
+ * window is later reattached. Keep parked engines connected to the document in
+ * an inert, invisible 1px lot outside the workbench instead; the pane body is
+ * still genuinely unmounted and the layout tree never measures the lot.
+ */
+function getTerminalParkingLot(): HTMLDivElement {
+  if (terminalParkingLot?.isConnected) return terminalParkingLot
+  const lot = document.createElement('div')
+  lot.id = 'aws-terminal-parking'
+  lot.setAttribute('aria-hidden', 'true')
+  lot.style.cssText = [
+    'position:fixed',
+    'left:-100000px',
+    'top:0',
+    'width:1px',
+    'height:1px',
+    'overflow:hidden',
+    'visibility:hidden',
+    'pointer-events:none',
+    'contain:strict',
+  ].join(';')
+  document.body.appendChild(lot)
+  terminalParkingLot = lot
+  return lot
+}
+
+function identityForTheme(theme: unknown): string {
+  if ((typeof theme === 'object' && theme !== null) || typeof theme === 'function') {
+    const object = theme as object
+    let id = themeIdentities.get(object)
+    if (id === undefined) {
+      id = nextThemeIdentity++
+      themeIdentities.set(object, id)
+    }
+    return `object:${id}`
+  }
+  return `value:${String(theme)}`
+}
+
+function terminalViewKey(
+  theme: unknown,
+  settings: TerminalSettings,
+  generation: number,
+): string {
+  // Font size/family and cursor blink are mutable Terminal options applied in
+  // place on wake. Scrollback bounds are fixed when the VT is created, so the
+  // new value takes effect on the next fresh renderer without tearing down a
+  // live shell screen merely for changing a preference.
+  void settings.scrollback
+  return [generation, identityForTheme(theme)].join('|')
+}
+
+export const TerminalPane = memo(function TerminalPane({
+  appId,
+  paneId,
+  pageId,
+}: {
+  appId: string
+  paneId: string
+  pageId: string
+}) {
   const { dispatch } = useWorkbench()
   const app = useWorkbenchState((state) => state.apps[appId])
+  const pageActive = useWorkbenchState((state) => state.activePageId === pageId)
+  const terminalSettings = useWorkbenchState((state) => state.settings.terminal)
   const theme = useWorkbenchTheme()
   const startDirectory = app?.kind === 'terminal' ? app.directory : undefined
   const hostRef = useRef<HTMLDivElement>(null)
   const scrollTrackRef = useRef<HTMLDivElement>(null)
   const scrollThumbRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
-  const [attempt, setAttempt] = useState(0)
-  const [status, setStatus] = useState<'starting' | 'running' | 'exited' | 'failed'>('starting')
-  const [exitCode, setExitCode] = useState<number | null>(null)
-  const [shellName, setShellName] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [renderError, setRenderError] = useState<string | null>(null)
+  const [rendererAttempt, setRendererAttempt] = useState(0)
+  const autoRecoveryRef = useRef(0)
+  const [runtime] = useState(() => getLocalTerminalRuntime(paneId, startDirectory))
+  const runtimeState = useSyncExternalStore(
+    runtime.subscribe,
+    runtime.getSnapshot,
+    runtime.getSnapshot,
+  )
+  const { status, exitCode, shellName, error, cwd, generation } = runtimeState
+
+  useEffect(() => {
+    // If boot-time provisioning for an inactive workspace failed transiently,
+    // becoming the visible workspace is the natural place to retry it.
+    if (!pageActive) return
+    if (runtime.getSnapshot().status === 'failed') runtime.restart()
+    else runtime.ensureStarted()
+  }, [pageActive, runtime])
+
+  // A workspace that becomes visible shortly after an app/plugin reload can
+  // initially lose the race against the Host route becoming ready. Retry a
+  // small, bounded number of times while it stays active; persistent backend
+  // errors still settle on the manual retry state.
+  useEffect(() => {
+    autoRecoveryRef.current = 0
+  }, [pageActive, paneId])
+
+  useEffect(() => {
+    if (!pageActive || status !== 'failed' || autoRecoveryRef.current >= 3) return
+    const timer = window.setTimeout(() => {
+      autoRecoveryRef.current += 1
+      runtime.restart()
+    }, 5000)
+    return () => window.clearTimeout(timer)
+  }, [pageActive, runtime, status])
+
+  useEffect(() => {
+    if (!cwd || app?.kind !== 'terminal') return
+    dispatch({ type: 'setTerminalCwd', paneId, cwd })
+  }, [app?.kind, cwd, dispatch, paneId])
 
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
     let disposed = false
     let terminal: Terminal | null = null
+    let owner: HTMLDivElement | null = null
     let fitAddon: FitAddon | null = null
-    let dataSubscription: { dispose(): void } | undefined
+    let inputSubscription: { dispose(): void } | undefined
+    let unsubscribeRuntime: (() => void) | undefined
     let resizeSubscription: { dispose(): void } | undefined
     let scrollSubscription: { dispose(): void } | undefined
     let resizeObserver: ResizeObserver | undefined
@@ -79,11 +193,12 @@ export const TerminalPane = memo(function TerminalPane({ appId, paneId }: { appI
     let scrollbarTimer = 0
     let fitFrame = 0
     let fitRetryTimer = 0
-    let pollTimer = 0
-    let startRetryTimer = 0
-    let cursor = 0
-    let reportedCwd = ''
-    let writeChain: Promise<unknown> = Promise.resolve()
+    let needsFullRepaint = false
+
+    const viewKey = terminalViewKey(theme, terminalSettings, generation)
+    const canReuse = runtime.claimView(viewKey)
+    const parked = canReuse ? parkedTerminalViews.get(paneId) : undefined
+    if (parked) parkedTerminalViews.delete(paneId)
 
     const scrollTrack = scrollTrackRef.current
     const scrollThumb = scrollThumbRef.current
@@ -179,17 +294,7 @@ export const TerminalPane = memo(function TerminalPane({ appId, paneId }: { appI
     }
 
     scrollTrack?.addEventListener('pointerdown', onScrollPointerDown)
-
-    const reportCwd = (cwd: string | undefined) => {
-      if (!cwd || !cwd.startsWith('/') || cwd === reportedCwd) return
-      reportedCwd = cwd
-      dispatch({ type: 'setTerminalCwd', paneId, cwd })
-    }
-
-    setStatus('starting')
-    setExitCode(null)
-    setError(null)
-    host.replaceChildren()
+    setRenderError(null)
     if (scrollTrack) scrollTrack.hidden = true
 
     const fitNow = () => {
@@ -210,6 +315,16 @@ export const TerminalPane = memo(function TerminalPane({ appId, paneId }: { appI
           // the pane was hidden or disposed in between
         }
       }, 70)
+      if (needsFullRepaint && terminal?.renderer && terminal.wasmTerm) {
+        needsFullRepaint = false
+        terminal.renderer.clear()
+        terminal.renderer.render(
+          terminal.wasmTerm,
+          true,
+          terminal.getViewportY(),
+          terminal,
+        )
+      }
     }
 
     const scheduleFit = () => {
@@ -217,160 +332,211 @@ export const TerminalPane = memo(function TerminalPane({ appId, paneId }: { appI
       fitFrame = requestAnimationFrame(fitNow)
     }
 
-    const queueWrite = (data: string) => {
-      writeChain = writeChain
-        .then(() => workbenchApi.ptyWrite(paneId, data))
-        .catch(() => undefined)
-    }
-
-    const poll = async () => {
-      if (disposed) return
-      try {
-        const result = await workbenchApi.ptyRead(paneId, cursor)
-        if (disposed) return
-        cursor = result.next
-        reportCwd(result.cwd)
-        for (const chunk of result.chunks) terminal?.write(decodeBase64(chunk.data))
-        if (result.exited) {
-          setExitCode(result.code)
-          setStatus('exited')
-          if (terminal) {
-            terminal.write(`\r\n\x1b[38;5;244m[进程已退出，退出码 ${result.code ?? '未知'}]\x1b[0m\r\n`)
-          }
-          return
-        }
-        pollTimer = window.setTimeout(() => void poll(), 80)
-      } catch (caught) {
-        if (!disposed) {
-          setError(messageOf(caught))
-          setStatus('failed')
-        }
+    const attachDom = (activeTerminal: Terminal) => {
+      terminalRef.current = activeTerminal
+      runtime.resize(Math.max(2, activeTerminal.cols || 80), Math.max(1, activeTerminal.rows || 24))
+      resizeSubscription = activeTerminal.onResize(({ cols, rows }) => {
+        runtime.resize(cols, rows)
+        requestAnimationFrame(updateScrollbar)
+      })
+      scrollSubscription = activeTerminal.onScroll(updateScrollbar)
+      // ghostty-web's internal render loop does not emit onRender, so keep
+      // the DOM scrollbar synchronized with scrollback changes on a light
+      // interval. onScroll handles immediate wheel/thumb feedback.
+      scrollbarTimer = window.setInterval(updateScrollbar, 120)
+      updateScrollbar()
+      resizeObserver = new ResizeObserver(scheduleFit)
+      resizeObserver.observe(owner as HTMLDivElement)
+      if (typeof ResizeObserver !== 'undefined' && scrollTrack) {
+        scrollbarObserver = new ResizeObserver(updateScrollbar)
+        scrollbarObserver.observe(scrollTrack)
       }
+      if (typeof document !== 'undefined' && document.fonts) {
+        const remeasure = () => {
+          if (disposed || !terminal) return
+          try {
+            const options = terminal.options as any
+            options.fontFamily = 'monospace'
+            options.fontFamily = terminalFontFamilyValue(terminalSettings.fontFamily)
+            scheduleFit()
+          } catch {
+            // A disposed terminal or a library without mutable options.
+          }
+        }
+        void document.fonts.ready.then(remeasure).catch(() => undefined)
+      }
+      scheduleFit()
+      activeTerminal.focus()
     }
 
-    void (async () => {
+    if (parked) {
+      // Rewake the exact live engine: the same canvas, scrollback, cursor,
+      // alternate-screen state and running shell. Only React chrome remounted.
+      terminal = parked.terminal
+      owner = parked.owner
+      fitAddon = parked.fitAddon
+      inputSubscription = parked.inputSubscription
+      unsubscribeRuntime = parked.unsubscribeRuntime
+      needsFullRepaint = true
       try {
-        const ghostty = await getGhostty()
-        if (disposed) return
-        terminal = new Terminal({
-          ghostty,
-          cols: 80,
-          rows: 24,
-          cursorBlink: true,
-          fontSize: TERMINAL_FONT_SIZE,
-          fontFamily: TERMINAL_FONT_FAMILY,
-          scrollback: 8000,
-          allowTransparency: false,
-          theme: terminalThemeFor(host),
-        })
-        terminalRef.current = terminal
-        fitAddon = new FitAddon()
-        terminal.loadAddon(fitAddon)
-        terminal.open(host)
+        const options = terminal.options as any
+        options.cursorBlink = terminalSettings.cursorBlink
+        options.fontSize = terminalSettings.fontSize
+        options.fontFamily = terminalFontFamilyValue(terminalSettings.fontFamily)
+      } catch {
+        // Older/library-terminated option proxies fall back to fresh replay.
+      }
+      // A rebuilt owner frame receives the original interactive node again.
+      host.replaceChildren(owner)
+      try {
         fitAddon.fit()
-
-        const cols = Math.max(2, terminal.cols || 80)
-        const rows = Math.max(1, terminal.rows || 24)
-        const started = await workbenchApi.ptyStart({
-          key: paneId,
-          cols,
-          rows,
-          ...(startDirectory ? { cwd: startDirectory } : {}),
-        })
-        if (disposed) return
-        dispatch({ type: 'setTerminalCwd', paneId, cwd: started.cwd })
-        setShellName(started.shell)
-        setStatus('running')
-
-        dataSubscription = terminal.onData((data) => queueWrite(data))
-        resizeSubscription = terminal.onResize(({ cols: newCols, rows: newRows }) => {
-          void workbenchApi.ptyResize(paneId, newCols, newRows).catch(() => undefined)
-          requestAnimationFrame(updateScrollbar)
-        })
-        scrollSubscription = terminal.onScroll(updateScrollbar)
-        // ghostty-web's internal render loop does not emit onRender, so keep
-        // the DOM scrollbar synchronized with scrollback changes on a light
-        // interval. onScroll handles immediate wheel/thumb feedback.
-        scrollbarTimer = window.setInterval(updateScrollbar, 120)
-        updateScrollbar()
-        resizeObserver = new ResizeObserver(scheduleFit)
-        resizeObserver.observe(host)
-        if (typeof ResizeObserver !== 'undefined' && scrollTrack) {
-          scrollbarObserver = new ResizeObserver(updateScrollbar)
-          scrollbarObserver.observe(scrollTrack)
-        }
-        // Canvas metrics are measured before local fonts necessarily finish
-        // activating. Reconfigure once fonts are ready, then refit the PTY.
-        if (typeof document !== 'undefined' && document.fonts) {
-          const remeasure = () => {
-            if (disposed || !terminal) return
-            try {
-              const options = terminal.options as any
-              options.fontFamily = 'monospace'
-              options.fontFamily = TERMINAL_FONT_FAMILY
-              scheduleFit()
-            } catch {
-              // A disposed terminal or a library without mutable options.
-            }
-          }
-          void document.fonts.ready.then(remeasure).catch(() => undefined)
-        }
-        scheduleFit()
-        terminal.focus()
-        void poll()
-      } catch (caught) {
-        if (disposed) return
-        const message = messageOf(caught)
-        setError(message)
-        // A bundle can finish loading its Client half before its Host route is
-        // ready (especially when a local plugin is re-enabled). Keep the
-        // "starting" state through a short exponential backoff instead of
-        // making the user discover the manual retry button.
-        if (attempt < 8) {
-          startRetryTimer = window.setTimeout(() => {
-            if (!disposed) setAttempt((value) => value + 1)
-          }, Math.min(2000, 250 * 2 ** attempt))
-          return
-        }
-        setStatus('failed')
+      } catch {
+        // A layout tick will refit through ResizeObserver below.
       }
-    })()
+      attachDom(terminal)
+    } else {
+      owner = document.createElement('div')
+      owner.className = 'terminal-host'
+      owner.dataset.testid = 'ghostty-terminal'
+      owner.dataset.workbenchKeyboardPassthrough = 'true'
+      host.replaceChildren(owner)
+      void getGhostty()
+        .then((ghostty: Ghostty) => {
+          if (disposed || !owner) return
+          terminal = new Terminal({
+            ghostty,
+            cols: 80,
+            rows: 24,
+            cursorBlink: terminalSettings.cursorBlink,
+            fontSize: terminalSettings.fontSize,
+            fontFamily: terminalFontFamilyValue(terminalSettings.fontFamily),
+            scrollback: terminalSettings.scrollback,
+            allowTransparency: false,
+            theme: terminalThemeFor(owner),
+          })
+          fitAddon = new FitAddon()
+          terminal.loadAddon(fitAddon)
+          terminal.open(owner)
+          fitAddon.fit()
+
+          // First mount builds the screen from the raw byte cache. Normal
+          // collapse/idle hibernation instead parks and restores the live
+          // engine above, which also reproduces dynamic line-editor redraws.
+          const cached = runtime.getChunks()
+          for (const chunk of cached) terminal.write(decodeTerminalChunk(chunk))
+          unsubscribeRuntime = runtime.subscribeData((chunk) => {
+            // Deliberately independent of this React effect's `disposed` flag:
+            // while parked, output must keep updating the live Ghostty model so
+            // returning to the pane shows everything that ran meanwhile.
+            if (!runtime.isDisposed()) terminal?.write(decodeTerminalChunk(chunk))
+          })
+          inputSubscription = terminal.onData((data) => runtime.queueWrite(data))
+          attachDom(terminal)
+        })
+        .catch((caught) => {
+          if (!disposed) setRenderError(messageOf(caught))
+        })
+    }
 
     return () => {
       disposed = true
-      clearTimeout(pollTimer)
       clearTimeout(fitRetryTimer)
-      clearTimeout(startRetryTimer)
       clearInterval(scrollbarTimer)
       cancelAnimationFrame(fitFrame)
       resizeObserver?.disconnect()
       scrollbarObserver?.disconnect()
       scrollTrack?.removeEventListener('pointerdown', onScrollPointerDown)
-      dataSubscription?.dispose()
       resizeSubscription?.dispose()
       scrollSubscription?.dispose()
+      needsFullRepaint = false
+      scrollbarObserver = undefined
+      resizeObserver = undefined
       terminalRef.current = null
-      try {
-        terminal?.dispose()
-      } catch {
-        // already disposed
-      }
-      host.replaceChildren()
-    }
-  }, [attempt, dispatch, paneId, startDirectory, theme])
 
+      if (
+        runtime.isDisposed()
+        || !terminal
+        || !owner
+        || !fitAddon
+        || !inputSubscription
+        || !unsubscribeRuntime
+      ) {
+        unsubscribeRuntime?.()
+        inputSubscription?.dispose()
+        try {
+          terminal?.dispose()
+        } catch {
+          // already disposed
+        }
+        owner?.remove()
+        return
+      }
+
+      const parkedView: ParkedTerminalView = {
+        key: viewKey,
+        terminal,
+        owner,
+        fitAddon,
+        inputSubscription,
+        unsubscribeRuntime,
+        dispose: () => {
+          if (parkedTerminalViews.get(paneId) === parkedView) parkedTerminalViews.delete(paneId)
+          unsubscribeRuntime?.()
+          inputSubscription?.dispose()
+          try {
+            terminal?.dispose()
+          } catch {
+            // already disposed
+          }
+          owner?.remove()
+        },
+      }
+      parkedTerminalViews.set(paneId, parkedView)
+      runtime.parkView(viewKey, parkedView.dispose)
+      // Keep the live canvas connected for renderer fidelity while leaving the
+      // workbench layout and accessibility tree completely.
+      getTerminalParkingLot().append(owner)
+    }
+  }, [
+    runtime,
+    generation,
+    theme,
+    terminalSettings.cursorBlink,
+    terminalSettings.fontFamily,
+    terminalSettings.fontSize,
+    terminalSettings.scrollback,
+    rendererAttempt,
+    paneId,
+  ])
+
+  const displayError = renderError ?? error
+  const displayStatus = renderError && status !== 'running' ? 'failed' : status
   const statusText =
-    status === 'running'
+    displayStatus === 'running'
       ? '运行中'
-      : status === 'starting'
+      : displayStatus === 'starting'
         ? '正在启动'
-        : status === 'exited'
+        : displayStatus === 'exited'
           ? `已退出 · ${exitCode ?? '未知'}`
           : '启动失败'
+  const retry = () => {
+    setRenderError(null)
+    if (status === 'exited' || status === 'failed') {
+      runtime.restart()
+    } else {
+      setRendererAttempt((value) => value + 1)
+    }
+  }
 
   return (
-    <div className="terminal-pane" data-testid="terminal-pane" data-terminal-app-id={appId} data-terminal-status={status}>
-      <div ref={hostRef} className="terminal-host" data-testid="ghostty-terminal" />
+    <div
+      className="terminal-pane"
+      data-testid="terminal-pane"
+      data-terminal-app-id={appId}
+      data-terminal-status={displayStatus}
+      data-workbench-keyboard-passthrough="true"
+    >
+      <div ref={hostRef} className="terminal-host-frame" />
       <div
         ref={scrollTrackRef}
         className="terminal-scrollbar"
@@ -398,36 +564,36 @@ export const TerminalPane = memo(function TerminalPane({ appId, paneId }: { appI
       >
         <div ref={scrollThumbRef} className="terminal-scrollbar-thumb" />
       </div>
-      {status === 'starting' && (
+      {displayStatus === 'starting' && (
         <div className="terminal-overlay" role="status">
           <LoaderCircle size={17} className="spin" aria-hidden="true" />
           <span>正在启动 Ghostty 终端…</span>
         </div>
       )}
-      {status === 'failed' && (
+      {displayStatus === 'failed' && (
         <div className="terminal-overlay terminal-overlay-error" role="alert">
           <AlertTriangle size={22} aria-hidden="true" />
           <strong>终端启动失败</strong>
-          <p>{error}</p>
-          <button type="button" className="primary-button" onClick={() => setAttempt((value) => value + 1)}>
+          <p>{displayError}</p>
+          <button type="button" className="primary-button" onClick={retry}>
             <RotateCcw size={13} /> 重试启动
           </button>
         </div>
       )}
       <div className="terminal-statusbar">
         <span className="terminal-engine">Ghostty VT · WASM</span>
-        <span className={`terminal-status-text status-${status}`}>{statusText}</span>
+        <span className={`terminal-status-text status-${displayStatus}`}>{statusText}</span>
         <span className="terminal-spacer" />
         {shellName && (
           <span className="terminal-shell" title={shellName}>
             {baseName(shellName)}
           </span>
         )}
-        {(status === 'exited' || status === 'failed') && (
+        {(displayStatus === 'exited' || displayStatus === 'failed') && (
           <button
             className="terminal-restart-button"
             type="button"
-            onClick={() => setAttempt((value) => value + 1)}
+            onClick={retry}
             title="重启终端"
           >
             <RotateCcw size={11} aria-hidden="true" /> 重启

@@ -7,7 +7,8 @@ import {
   useWorkbenchState,
   useWorkbenchTheme,
 } from '../components/WorkbenchContext'
-import { getGhostty, TERMINAL_FONT_FAMILY, TERMINAL_FONT_SIZE } from './TerminalPane'
+import { getGhostty } from './TerminalPane'
+import { terminalFontFamilyValue } from '../../../shared/workbenchSettings'
 import { terminalThemeFor } from './terminalTheme'
 
 interface DshTerminalViewLike {
@@ -95,6 +96,7 @@ function DshTerminalContent({
 }) {
   const { controller } = useWorkbench()
   const theme = useWorkbenchTheme()
+  const terminalSettings = useWorkbenchState((state) => state.settings.terminal)
   const hostRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
@@ -168,10 +170,10 @@ function DshTerminalContent({
           ghostty,
           cols: 80,
           rows: 24,
-          cursorBlink: true,
-          fontSize: TERMINAL_FONT_SIZE,
-          fontFamily: TERMINAL_FONT_FAMILY,
-          scrollback: initial.environment?.scrollback ?? 1000,
+          cursorBlink: terminalSettings.cursorBlink,
+          fontSize: terminalSettings.fontSize,
+          fontFamily: terminalFontFamilyValue(terminalSettings.fontFamily),
+          scrollback: terminalSettings.scrollback,
           allowTransparency: false,
           theme: terminalThemeFor(host),
           disableStdin: !initial.writable,
@@ -207,7 +209,7 @@ function DshTerminalContent({
             try {
               const options = terminal.options as unknown as { fontFamily: string }
               options.fontFamily = 'monospace'
-              options.fontFamily = TERMINAL_FONT_FAMILY
+            options.fontFamily = terminalFontFamilyValue(terminalSettings.fontFamily)
             } catch {
               // A disposed terminal or a library without mutable options.
             }
@@ -247,7 +249,14 @@ function DshTerminalContent({
       }
       host.replaceChildren()
     }
-  }, [theme, view])
+  }, [
+    theme,
+    view,
+    terminalSettings.cursorBlink,
+    terminalSettings.fontFamily,
+    terminalSettings.fontSize,
+    terminalSettings.scrollback,
+  ])
 
   useEffect(() => {
     const terminal = terminalRef.current
@@ -322,6 +331,7 @@ function DshTerminalContent({
       data-testid="dsh-terminal-pane"
       data-dsh-terminal-id={app.dshTerminalId ?? ''}
       data-terminal-status={phase}
+      data-workbench-keyboard-passthrough="true"
     >
       <div ref={hostRef} className="terminal-host" data-testid="dsh-terminal-screen" />
       {!terminalReady && !terminalError && (

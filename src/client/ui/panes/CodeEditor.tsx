@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { basicSetup } from 'codemirror'
-import { Compartment, EditorSelection, EditorState, type Extension } from '@codemirror/state'
+import { Compartment, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { HighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
@@ -15,6 +15,7 @@ import type { MarkdownViewMode } from '../../../shared/types'
 import type { EditorSettings } from '../../../shared/editorSettings'
 import { markdownLivePreview } from './markdownLivePreview'
 import { findHeadingOffset } from '../../markdown/headings'
+import { parkEditorState, restoreParkedEditorState } from '../runtime/editorPark'
 
 function languageExtension(path: string): Extension[] {
   const extension = path.split('.').pop()?.toLowerCase() ?? ''
@@ -116,6 +117,8 @@ const workbenchHighlight = HighlightStyle.define([
 ])
 
 interface CodeEditorProps {
+  /** Stable workbench pane identity for in-memory EditorState parking. */
+  paneId: string
   path: string
   value: string
   /** Markdown view mode. Non-Markdown editors always pass `source`. */
@@ -131,11 +134,14 @@ interface CodeEditorProps {
   revealRequest?: { fragment: string; nonce: number } | null
   /** Restored CodeMirror selection/scroll for this exact document, if any. */
   initialView?: { anchor: number; head: number; scrollTop: number } | null
+  /** Only the close/delete path retires parked undo history. */
+  isPaneLive?: () => boolean
   onSelectionChange?: (anchor: number, head: number) => void
   onScrollChange?: (scrollTop: number) => void
 }
 
 export function CodeEditor({
+  paneId,
   path,
   value,
   mode = 'source',
@@ -149,6 +155,7 @@ export function CodeEditor({
   onLinkError,
   revealRequest,
   initialView,
+  isPaneLive,
   onSelectionChange,
   onScrollChange,
 }: CodeEditorProps) {
@@ -161,6 +168,8 @@ export function CodeEditor({
   const onLinkErrorRef = useRef(onLinkError)
   const onSelectionChangeRef = useRef(onSelectionChange)
   const onScrollChangeRef = useRef(onScrollChange)
+  const isPaneLiveRef = useRef(isPaneLive)
+  isPaneLiveRef.current = isPaneLive
   const homeRef = useRef(home)
   const lastValueRef = useRef(value)
   const applyingExternalRef = useRef(false)
@@ -222,10 +231,7 @@ export function CodeEditor({
     const docLength = value.length
     const initialAnchor = Math.max(0, Math.min(docLength, initialView?.anchor ?? 0))
     const initialHead = Math.max(0, Math.min(docLength, initialView?.head ?? initialAnchor))
-    const state = EditorState.create({
-      doc: value,
-      selection: EditorSelection.single(initialAnchor, initialHead),
-      extensions: [
+    const extensions: Extension[] = [
         saveKeymap,
         basicSetup,
         ...languageExtension(path),
@@ -257,8 +263,26 @@ export function CodeEditor({
             }, 120)
           }
         }),
-      ],
-    })
+      ]
+    const restored = restoreParkedEditorState(paneId, path, extensions)
+    let state: EditorState
+    if (restored) {
+      state = restored.state
+      const restoredContent = state.doc.toString()
+      if (restoredContent !== value) {
+        state = state.update({
+          changes: { from: 0, to: restoredContent.length, insert: value },
+          annotations: Transaction.addToHistory.of(false),
+        }).state
+      }
+      lastValueRef.current = value
+    } else {
+      state = EditorState.create({
+        doc: value,
+        selection: EditorSelection.single(initialAnchor, initialHead),
+        extensions,
+      })
+    }
     const view = new EditorView({ state, parent: host })
     viewRef.current = view
     let scrollTimer: ReturnType<typeof setTimeout> | undefined
@@ -271,15 +295,19 @@ export function CodeEditor({
     }
     view.scrollDOM.addEventListener('scroll', reportScroll, { passive: true })
     const restoreFrame = requestAnimationFrame(() => {
-      view.scrollDOM.scrollTop = Math.max(0, initialView?.scrollTop ?? 0)
+      view.scrollDOM.scrollTop = Math.max(0, restored?.scrollTop ?? initialView?.scrollTop ?? 0)
       view.requestMeasure()
-      onSelectionChangeRef.current?.(initialAnchor, initialHead)
+      const selection = view.state.selection.main
+      onSelectionChangeRef.current?.(selection.anchor, selection.head)
     })
     return () => {
       cancelAnimationFrame(restoreFrame)
       if (scrollTimer) clearTimeout(scrollTimer)
       if (selectionTimer) clearTimeout(selectionTimer)
       view.scrollDOM.removeEventListener('scroll', reportScroll)
+      if (!isPaneLiveRef.current || isPaneLiveRef.current()) {
+        parkEditorState(paneId, path, view.state, view.scrollDOM.scrollTop)
+      }
       view.destroy()
       viewRef.current = null
     }
