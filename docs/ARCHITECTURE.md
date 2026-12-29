@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-25。版本 `0.23.0`，DSH Desktop `0.3.0-rc.5`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见下文，0.18.0 的稳定窗格宿主与浏览位置保持见下文，0.18.1 的拖放命中修复见下文，0.19.0 的稳定工作区编号与窗口来源归属见下文，0.20.0 的新建 Session 侧边栏项目目录列表见下文，0.21.0 的全屏展开/收回窗口动画见下文，0.22.1 的原生侧栏会话导航协调见下文，**当前 0.23.0 的休眠/设置中心/快捷键见下一节**；早期版本保留为历史记录。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代；0.23.0 起「收起/非活动仍全量挂载」「显示编号」的旧描述只代表当时版本。
+更新：2026-12-29。版本 `0.24.0`，DSH Desktop `0.4.0-rc.1`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见下文，0.18.0 的稳定窗格宿主与浏览位置保持见下文，0.18.1 的拖放命中修复见下文，0.19.0 的稳定工作区编号与窗口来源归属见下文，0.20.0 的新建 Session 侧边栏项目目录列表见下文，0.21.0 的全屏展开/收回窗口动画见下文，0.22.1 的原生侧栏会话导航协调见下文，0.23.0 的休眠/设置中心/快捷键见下文，**当前 0.24.0 的 DSH 0.4 兼容迁移见下一节**；早期版本保留为历史记录。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代；0.23.0 起「收起/非活动仍全量挂载」「显示编号」的旧描述只代表当时版本。
 
 ## 总览
 
@@ -35,6 +35,14 @@ DSH Desktop / DSH Web Client
 ```
 
 仍然是单个纯 DSH Host + Client 插件：没有自己的 Electron 壳、第二套认证或另一个 DSH 实例。0.10.0 的浏览器窗口也不自己创建 Electron webview 容器，而是请求 DSH Desktop 主进程已有的、按 lease 审核的隔离 guest。
+
+## 0.24.0 DSH 0.4 兼容：工作区环境与 Workspace 身份
+
+1. **版本边界。** 插件运行要求从 `^0.3.0-rc.4` 升到 `^0.4.0-rc.1`，版本号升到 `0.24.0`；**schema 12、Host API、文档缓冲和快捷键存储均不变**。插件不读取 DSH 的 `workspace` 存储文件；Host 侧只有自有状态、文件、PTY、HTML 预览与浏览器 vault。
+2. **迁移范围按升级指南和实际接口确定。** 对照 DSH `0.4.0-rc.1` 自带 `docs/upgrade-guide`（从 `v0.4.0-alpha.1` 到 `v0.4.0-alpha.3`，以及 `v0.3.0-rc.4` 中涉及 surface 的条目）与安装包源码：真正涉及的变更是 `workspace` 存储/环境与 Workspace 身份。`workspace.path`/`WorkspaceView.path` 仍投影默认环境主目录；`uiWorkspace.connectWorkspace/openWorkspace/openSession/pickDirectory`、`layout`、keyed `main`/`sidebar.footer.action`、`SessionProvider` 和嵌入式 `conversation.content`、Session 摘要 `cwd`/`origin`、`useSessionStatus` 字段、侧栏右栏方法与 `webTerminals.retainTabs/watch/view/close` 都保留。`renameWorkspace`、会话目录 endpoint、Workspace Files 和 timer/agent/forge/LLM 等其他指南条目本插件不使用，未改对应不存在的调用。`clearMain` 仍是 `ui-workspace` 私有实现、仅作运行时能力检测，不能提升为公共稳定 API。
+3. **Workspace 身份按 id 传递，不再用目录代替。** `projectDirectoryChoices.ts` 不再按目录路径去重；同一目录可以有多个不同 `workspaceId` 的侧栏项目。列表 `key`、选中态和自动滚动使用 `workspaceId`。`NewWindowDialog` 保存用户点击行的 `selectedProjectWorkspaceId`；手动编辑或浏览目录会清除它。`selectedProjectDirectoryChoice` 优先返回与当前目录匹配的该 id，找不到才回退到首个同路径项目；`selectedProjectDirectoryPath` 仅保留路径兼容包装。
+4. **新建 Session 不走模糊路径解析。** `WorkbenchController.createNativeSession(directory, workspaceId?)` 在明确选择项目时直接 `uiWorkspace.connectWorkspace(workspaceId)`，不先 `workspaces.create`；只有未选项目（手输/浏览）时才 `workspaces.create({ path })` 然后用返回的 `workspaceId` 连接。提交时只在解析后的目录仍与明确选中的项目路径一致时传该 id，避免目录已被改写却沿用旧选择。DSH 参照指南将创建会话归入具体 Workspace 的位置由它自己的 `connectWorkspace` 处理，本插件不写 DSH workspace 存储，也不依赖 workspaceNo 与 DSH Workspace 的映射。
+5. **验证与边界。** 自动测试 34 文件 334/334 通过：`projectDirectoryChoices.test.ts` 新增同目录两个 Workspace 的保留/选择/输入清除/回退用例，`controller.test.ts` 验证显式 `workspaceId` 调用 `connectWorkspace` 且不调用 `workspaces.create`，`viewContracts.test.ts` 锁定 id 驱动的列表键/选中/滚动。真实 DSH Desktop `0.4.0-rc.1` 载入最终构建：Session 窗格与 DSH 持久终端窗格渲染、顶栏设置对话框打开/关闭、新建窗口与新建 Session 项目列表和当前目录选中态可用；没有实际提交新 Session、没有两个同路径 Workspace 的真实 UI 样本（该分支由纯函数/controller 回调用例覆盖）。未在 0.4 重新逐项实机回归浏览器 WebView、本地终端、快捷键或全部旧功能；源码核对显示其 DSH 接口仍在。`clearMain`、直接包装 `entry.component`、main loader 捕获和私有 `conversation.content` 仍属版本适配，后续 DSH 升级需复验。
 
 ## 0.23.0 自适应空白、休眠、设置中心与快捷键
 

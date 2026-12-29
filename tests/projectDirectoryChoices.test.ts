@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildProjectDirectoryChoices,
+  selectedProjectDirectoryChoice,
   selectedProjectDirectoryPath,
   type ProjectDirectoryChoice,
 } from '../src/client/ui/state/projectDirectoryChoices'
@@ -41,6 +42,11 @@ describe('new-window sidebar project directory choices', () => {
           title: 'Duplicate directory',
           path: '/Users/x/Projects/research',
         },
+        {
+          workspaceId: 'same-directory-second',
+          title: 'Another project in the same folder',
+          path: '/Users/x/Projects/research/',
+        },
       ],
     }
     expect(buildProjectDirectoryChoices(snapshot)).toEqual([
@@ -63,6 +69,16 @@ describe('new-window sidebar project directory choices', () => {
         workspaceId: 'root',
         title: '未命名工作区',
         path: '/',
+      },
+      {
+        workspaceId: 'same-directory',
+        title: 'Duplicate directory',
+        path: '/Users/x/Projects/research',
+      },
+      {
+        workspaceId: 'same-directory-second',
+        title: 'Another project in the same folder',
+        path: '/Users/x/Projects/research',
       },
     ])
   })
@@ -111,5 +127,34 @@ describe('new-window sidebar project directory choices', () => {
     expect(selected('')).toBeUndefined()
     expect(selected('   ')).toBeUndefined()
     expect(selected('~')).toBeUndefined()
+  })
+
+  it('keeps the chosen Workspace id when several projects share one directory', () => {
+    const choices: ProjectDirectoryChoice[] = [
+      { workspaceId: 'first', title: 'First', path: '/Users/x/Projects/shared' },
+      { workspaceId: 'second', title: 'Second', path: '/Users/x/Projects/shared' },
+    ]
+    const pick = (input: string, preferredWorkspaceId?: string) =>
+      selectedProjectDirectoryChoice(
+        choices,
+        input,
+        '/Users/x',
+        '/Users/x/Projects',
+        preferredWorkspaceId,
+      )
+
+    expect(pick('/Users/x/Projects/shared/')?.workspaceId).toBe('first')
+    expect(pick('/Users/x/Projects/shared', 'second')?.workspaceId).toBe('second')
+    // Editing the directory after selecting a row must not retain an unrelated id.
+    expect(pick('/Users/x/Projects/elsewhere', 'second')).toBeUndefined()
+    expect(pick('/Users/x/Projects/shared', 'missing')?.workspaceId).toBe('first')
+    // The path-only compatibility helper still resolves the same display value.
+    expect(selectedProjectDirectoryPath(
+      choices,
+      '/Users/x/Projects/shared',
+      '/Users/x',
+      '/Users/x/Projects',
+      'second',
+    )).toBe('/Users/x/Projects/shared')
   })
 })

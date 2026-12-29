@@ -251,6 +251,11 @@ describe('WorkbenchController', () => {
     expect(sessionId).toBe('session-new')
     expect(booted.workspaces.create).toHaveBeenCalledWith({ path: '/tmp/data' })
     expect(booted.uiWorkspace.connectWorkspace).toHaveBeenCalledWith('workspace-new')
+    // DSH 0.4 can have several Workspaces over one directory. An explicit
+    // chooser selection reuses its id instead of resolving by folder again.
+    expect(await booted.controller.createNativeSession('/tmp/data', 'workspace-same-folder')).toBe('session-new')
+    expect(booted.workspaces.create).toHaveBeenCalledTimes(1)
+    expect(booted.uiWorkspace.connectWorkspace).toHaveBeenLastCalledWith('workspace-same-folder')
     const state = booted.controller.getSnapshot().state!
     const target = Object.values(state.panes).find((pane) => state.apps[pane.appId].kind === 'editor')!
     booted.controller.dispatch({

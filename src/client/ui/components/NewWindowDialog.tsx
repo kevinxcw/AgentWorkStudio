@@ -40,7 +40,7 @@ import {
 } from '../state/sessionChoices'
 import {
   buildProjectDirectoryChoices,
-  selectedProjectDirectoryPath,
+  selectedProjectDirectoryChoice,
 } from '../state/projectDirectoryChoices'
 
 type NewWindowCategory = 'files' | 'editor' | 'terminal' | 'session' | 'browser' | 'dsh-page'
@@ -175,6 +175,7 @@ export function NewWindowDialog({
   const [sessionQuery, setSessionQuery] = useState('')
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())
   const [newSessionDirectory, setNewSessionDirectory] = useState(defaultDirectory)
+  const [selectedProjectWorkspaceId, setSelectedProjectWorkspaceId] = useState<string>()
   const [browserUrl, setBrowserUrl] = useState('')
   const [selectedPanelId, setSelectedPanelId] = useState(pages[0]?.panelId ?? '')
   const [chooserOpen, setChooserOpen] = useState(false)
@@ -186,11 +187,12 @@ export function NewWindowDialog({
   const projectPickerLabelId = useId()
   const projectDirectoryListRef = useRef<HTMLDivElement>(null)
   const normalizedSessionQuery = sessionQuery.trim().toLowerCase()
-  const selectedProjectDirectory = selectedProjectDirectoryPath(
+  const selectedProjectChoice = selectedProjectDirectoryChoice(
     projectDirectoryChoices,
     newSessionDirectory,
     home,
     defaultDirectory,
+    selectedProjectWorkspaceId,
   )
 
   useEffect(() => {
@@ -204,12 +206,12 @@ export function NewWindowDialog({
   }, [availableSessionIds.length, sessionMode])
 
   useEffect(() => {
-    if (category !== 'session' || sessionMode !== 'new' || !selectedProjectDirectory) return
+    if (category !== 'session' || sessionMode !== 'new' || !selectedProjectChoice) return
     const list = projectDirectoryListRef.current
     if (!list) return
     const option = Array.from(
       list.querySelectorAll<HTMLElement>('[role="option"]'),
-    ).find((candidate) => candidate.dataset.projectDirectory === selectedProjectDirectory)
+    ).find((candidate) => candidate.dataset.workspaceId === selectedProjectChoice.workspaceId)
     if (!option) return
     const listRect = list.getBoundingClientRect()
     const optionRect = option.getBoundingClientRect()
@@ -218,7 +220,7 @@ export function NewWindowDialog({
     } else if (optionRect.bottom > listRect.bottom) {
       list.scrollTop += optionRect.bottom - listRect.bottom
     }
-  }, [category, sessionMode, selectedProjectDirectory, projectDirectoryChoices])
+  }, [category, sessionMode, selectedProjectChoice, projectDirectoryChoices])
 
   const filteredSessionGroups = useMemo(() => {
     if (!normalizedSessionQuery) return sessionGroups
@@ -324,9 +326,11 @@ export function NewWindowDialog({
         spec = { kind: 'terminal', directory }
       } else if (category === 'session') {
         if (sessionMode === 'new') {
-          const directory = resolveDirectory(newSessionDirectory)
-          await checkDirectory(directory)
-          const sessionId = await controller.createNativeSession(directory)
+          const directory = await checkDirectory(resolveDirectory(newSessionDirectory))
+          const workspaceId = selectedProjectChoice?.path === directory
+            ? selectedProjectChoice.workspaceId
+            : undefined
+          const sessionId = await controller.createNativeSession(directory, workspaceId)
           spec = {
             kind: 'session',
             sessionId,
@@ -692,8 +696,14 @@ export function NewWindowDialog({
                         <PathRow
                           label="工作目录"
                           value={newSessionDirectory}
-                          onChange={setNewSessionDirectory}
-                          onBrowse={() => void pickDirectory(setNewSessionDirectory)}
+                          onChange={(value) => {
+                            setNewSessionDirectory(value)
+                            setSelectedProjectWorkspaceId(undefined)
+                          }}
+                          onBrowse={() => void pickDirectory((value) => {
+                            setNewSessionDirectory(value)
+                            setSelectedProjectWorkspaceId(undefined)
+                          })}
                           testId="new-window-session-directory"
                         />
                         <p className="aws-form-hint">
@@ -719,7 +729,7 @@ export function NewWindowDialog({
                               ref={projectDirectoryListRef}
                             >
                               {projectDirectoryChoices.map((choice) => {
-                                const selected = choice.path === selectedProjectDirectory
+                                const selected = choice.workspaceId === selectedProjectChoice?.workspaceId
                                 return (
                                   <button
                                     key={choice.workspaceId}
@@ -733,6 +743,7 @@ export function NewWindowDialog({
                                     data-workspace-id={choice.workspaceId}
                                     data-project-directory={choice.path}
                                     onClick={() => {
+                                      setSelectedProjectWorkspaceId(choice.workspaceId)
                                       setNewSessionDirectory(choice.path)
                                       setError(null)
                                     }}

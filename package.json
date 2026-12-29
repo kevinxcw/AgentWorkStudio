@@ -1,6 +1,6 @@
 {
   "name": "@local/agent-work-studio",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "private": true,
   "type": "module",
   "description": "A DeepSeek Harness plugin that turns the main area into a tiled workbench with real session/plugin views, a managing file tree, inline Markdown Live Preview and LaTeX, read-only PDF/Office/image viewers and global editor settings.",
@@ -21,7 +21,7 @@
     "README.md"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.4"
+    "dsh": "^0.4.0-rc.1"
   },
   "scripts": {
     "build": "npm run build:host && npm run build:client",

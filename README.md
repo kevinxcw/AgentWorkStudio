@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.23.0`，DSH Desktop `0.3.0-rc.5`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.24.0`，DSH Desktop `0.4.0-rc.1`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -27,6 +27,14 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
   - 也可在同一工作区内拖到另一个窗口的一侧重新排列。
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。0.23.0 起，同一次 DSH 运行内受管理的折叠/空闲卸载会保留 CodeMirror 完整撤销/重做栈；退出 DSH 进程后仍只恢复持久化内容和选区。
+
+### 0.24.0：兼容 DSH 0.4 的工作区环境与身份
+
+- **运行要求**：`engines.dsh` 更新为 `^0.4.0-rc.1`，当前在 DSH Desktop `0.4.0-rc.1` 实测载入；**schema 仍为 12**，没有新增持久字段或数据迁移。
+- **按 Workspace 身份而不是目录选择项目**：DSH 0.4 的工作区拥有环境，多个 Workspace 可以共享同一主目录。新建 Session 的项目列表不再按路径去重，列表键、选中态和滚动定位都改用 `workspaceId`；点击某一行后保留其身份，手动编辑或浏览目录后清除该选中身份。
+- **新建 Session 的归属更准确**：`createNativeSession(directory, workspaceId?)` 在已有项目被明确选择时直接 `connectWorkspace(workspaceId)`，不再用目录重新解析可能歧义的 Workspace；手输或浏览的新目录仍经 `workspaces.create({ path })` 注册/复用后再连接。实际提交后的回载和行为未在本轮 0.4 实机重新逐项验证，回归由自动测试覆盖。
+- **DSH 0.4 接口核对**：工作区存储 v3、客户端 `WorkspaceView.path`、`connectWorkspace/openWorkspace/openSession`、主区域 keyed slot、`SessionProvider`/嵌入式 `conversation.content`、Session 列表 `cwd`、状态 hook 与终端 roster 字段均保留；未改用已移除的 `renameWorkspace`、会话目录 endpoint 或 Workspace Files 旧签名。`clearMain` 仍是 DSH 内部方法，仅保留能力检测。
+- **验证**：自动测试 **34 文件、334/334 通过**（新增“同目录多 Workspace”选择和显式 `workspaceId` 复用回归）。`typecheck`、Client+Host strict、build、`git diff --check`、audit（0）与 pack 通过。真实 DSH `0.4.0-rc.1` 中载入构建、现有 Session 窗格、DSH 持久终端窗格、顶栏设置中心、新建窗口和新建 Session 项目列表均正常；随后恢复原工作台状态，见 [STATUS.md](docs/STATUS.md) 0.24.0。
 
 ### 0.23.0：折叠/空闲休眠、统一设置与可录制快捷键
 
@@ -253,7 +261,7 @@ npm run build
 
 - Host：`tsc -p tsconfig.host.json` → `out/host/*.js`、`out/shared/*.js`（ESM）。
 - Client：Vite → `out/client/client.cjs` → `scripts/wrap-client.mjs` 包装为 DSH 的 `window.__ModuleLoader__.load({ id, factory })` 模块，写到 `out/client/client.js`。React 由 DSH 的模块表提供；Ghostty wasm 内联。
-- 插件清单是根 `package.json`：`main`、`exports["./client"]`、`dsh.client`、`dsh.bundle.patch`、`engines.dsh: ^0.3.0-rc.4`；`cordis.patch.yml` 插入 Host 行。
+- 插件清单是根 `package.json`：`main`、`exports["./client"]`、`dsh.client`、`dsh.bundle.patch`、`engines.dsh: ^0.4.0-rc.1`；`cordis.patch.yml` 插入 Host 行。
 - 本地目录安装会链接本仓库。改代码后重新运行构建，并刷新/重新启用 bundle 让 DSH 重新装载 Client 模块。没有后台 watch 进程。
 
 ### 本地覆盖变量
@@ -269,7 +277,7 @@ npm run build
 ## 明确边界
 
 - **不是独立 App**：没有自己的 Electron 主进程、BrowserWindow 或第二个 DSH 连接。没有独立操作系统窗口；工作区和窗口全部位于 DSH 右侧主区域内。浏览器窗口复用 DSH Desktop 自己创建的 webview guest，插件不直接开启 webview/Node 权限。
-- **浏览器边界**：内嵌浏览器不是另一个浏览器内核或 Edge profile。它依赖 DSH Desktop `0.3.0-rc.4` 的 `window.dshDesktop.browser` guest lease/preload 契约与主进程导航策略（升级 DSH 需复验）；分区是 DSH 进程内按 cwd 共享的临时分区，不读取或导入 Edge 账号、Cookie、历史、收藏或密码。权限请求、下载、扩展、摄像头/麦克风/定位/通知和 DSH/Edge 的密码管理器不提供；0.12.0 只提供工作台自己的历史与密码库，以及顶层普通登录表单的显式填充（`<webview>.executeJavaScript` 的能力依赖 Electron/DSH 版本）。DSH Web 或没有兼容 bridge 时显示不可用。`browserUrl` 只恢复地址，不恢复 SPA 表单、标签页、后退/前进历史或登录态；「在 Edge 打开」只把 URL 交给 Edge。
+- **浏览器边界**：内嵌浏览器不是另一个浏览器内核或 Edge profile。它依赖 DSH Desktop 的 `window.dshDesktop.browser` guest lease/preload 契约与主进程导航策略；0.24.0 已对照 `0.4.0-rc.1` 主进程/preload 源码确认 lease/acquire/release/onOpenRequested 与隔离策略仍在，但本轮未重新实机打开浏览器页面（升级 DSH 或需要确认浏览器功能时应再复验）。分区是 DSH 进程内按 cwd 共享的临时分区，不读取或导入 Edge 账号、Cookie、历史、收藏或密码。权限请求、下载、扩展、摄像头/麦克风/定位/通知和 DSH/Edge 的密码管理器不提供；0.12.0 只提供工作台自己的历史与密码库，以及顶层普通登录表单的显式填充（`<webview>.executeJavaScript` 的能力依赖 Electron/DSH 版本）。DSH Web 或没有兼容 bridge 时显示不可用。`browserUrl` 只恢复地址，不恢复 SPA 表单、标签页、后退/前进历史或登录态；「在 Edge 打开」只把 URL 交给 Edge。
 - **HTML 预览边界**：本地 HTML 预览只从 HTML 所在目录（含子目录）通过随机回环地址读取非隐藏文件，不支持 POST/服务端脚本、根绝对路径 `/assets` 或自动热更新；脚本与普通浏览器一样可运行、联网并读取同目录内非隐藏资源，所以只打开可信或愿意运行的本地 HTML。预览不持久 URL/页面状态；`target=_blank` 在本地预览中打开另一个工作台预览或普通浏览器窗口。默认浏览器按钮交本机 HTML 文件或校验过的 HTTP(S) URL，不读取外部浏览器 profile/Cookie/密码。
 - **主题一致不等于复制 DSH**：插件使用 DSH 的 token；DSH 原生插件页、会话页仍是原生组件。无权限时不读取/改写 DSH 的内部状态。
 - **视图复用依赖当前 DSH client slot 实现**：会话通过 DSH 自己的 `conversation.content` 工厂装入每个窗口的 `SessionProvider`；其它原生 `main` 页面通过按版本适配的 live slot bridge 复用真实组件与授权 props。升级 DSH 后需复验；不是稳定的跨版本公共 SDK。
@@ -278,7 +286,7 @@ npm run build
 - **多 Session 并发**：多个 Session 窗口可同时打开并平铺在同一工作区或不同工作区，各自保留真实会话/滚动/输入状态；仍不是独立 OS 窗口。
 - **拖动是布局移动，不是 React 实例保活**：移动后持久文档、Session/PTY 与主题/原生捕获保留；文件树展开/滚动、编辑器选区/滚动、查看器缩放/滚动等常用视图状态由 `paneUi` 恢复。CodeMirror 撤销栈、弹窗草稿、输入法组合态和未列出的本地瞬态仍可能因重新挂载重置；不是 React 实例级保活。
 - **终端生命周期**：DSH Host 运行期间，切换模式/面板卸载/拖动不杀终端；关闭最后一个终端窗口、删除工作区、停用插件或 DSH 退出会释放进程。DSH 整进程重启后旧 shell 不跨重启保留，终端窗口会按需启动新 shell。
-- **平台/版本**：只在 macOS 验证；历史功能在 DSH Desktop `0.3.0-rc.4`，当前 `0.22.1` 在 `0.3.0-rc.5` 实测。DSH Web profile、Windows/Linux、其他版本未验证。
+- **平台/版本**：只在 macOS 验证；历史功能在 DSH Desktop `0.3.0-rc.4`/`0.3.0-rc.5`，当前 `0.24.0` 在 `0.4.0-rc.1` 实测。DSH Web profile、Windows/Linux、其他版本未验证。
 - **文件管理与 Office**：没有 Word/Excel 级编辑、协同编辑或完整 IDE；Word/Excel/PPT 仅做只读预览，需要本机应用或默认应用完成编辑。XLSX 只读网格不执行或重算公式、不显示图表/宏，超大表会截断并提示；DOCX/PPTX 的版式由本机 LibreOffice 转换决定，缺字体或复杂对象可能不同。
 - **Obsidian/Markdown**：支持常用 Markdown、`[[双链]]`/`![[嵌入]]`、标题锚点、Mermaid 和 MathJax TeX；不是完整 Obsidian 兼容层（不支持插件生态、Callout、块引用 `^id`、frontmatter、标签、库索引/重命名联动、`![[PDF 页面]]` 等），wikilink 全库搜索有目录/时间上限。Mermaid 仅支持 mermaid 围栏，严格安全模式不执行 Mermaid 的 click 回调。PDF 仍无文本选择、搜索、书签和加密输入；终端仍不是原生 Ghostty GUI，也无 Kitty/Sixel 图形协议。
 

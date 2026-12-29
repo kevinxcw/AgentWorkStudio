@@ -457,17 +457,26 @@ export class WorkbenchController {
    * id. No prompt is sent here: the regular conversation view owns the draft.
    * A missing DSH Workspace registration for the chosen directory is created
    * through the public workspace controller, keeping sidebar membership real.
+   * When the chooser selected an existing Workspace, reuse its id instead of
+   * resolving the folder again: DSH 0.4 allows multiple Workspaces to share
+   * one directory, and only the id identifies the chosen one.
    */
-  async createNativeSession(directory: string): Promise<string> {
+  async createNativeSession(directory: string, workspaceId?: string): Promise<string> {
     const path = normalizeAbsolutePath(directory)
     const workspaces = this.ctx.workspaces
     const uiWorkspace = this.ctx.uiWorkspace
-    if (!workspaces || typeof workspaces.create !== 'function'
-      || !uiWorkspace || typeof uiWorkspace.connectWorkspace !== 'function') {
+    if (!uiWorkspace || typeof uiWorkspace.connectWorkspace !== 'function') {
       throw new Error('当前 DSH 版本不支持原生新建 Session。')
     }
-    const workspace = await workspaces.create({ path })
-    const sessionId = await uiWorkspace.connectWorkspace(workspace.workspaceId)
+    let targetWorkspaceId = typeof workspaceId === 'string' && workspaceId ? workspaceId : undefined
+    if (!targetWorkspaceId) {
+      if (!workspaces || typeof workspaces.create !== 'function') {
+        throw new Error('当前 DSH 版本不支持原生新建 Session。')
+      }
+      const workspace = await workspaces.create({ path })
+      targetWorkspaceId = workspace.workspaceId
+    }
+    const sessionId = await uiWorkspace.connectWorkspace(targetWorkspaceId)
     if (typeof sessionId !== 'string' || !sessionId) throw new Error('DSH 没有返回新的会话。')
     return sessionId
   }

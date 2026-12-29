@@ -1,6 +1,15 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-25。版本 `0.23.0`，DSH Desktop `0.3.0-rc.5`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-29。版本 `0.24.0`，DSH Desktop `0.4.0-rc.1`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.24.0 兼容 DSH 0.4.0-rc.1
+
+- **范围与依据**：运行版本 `0.4.0-rc.1`（用户称 4.0，实际安装为 RC 1）。旧 `engines.dsh: ^0.3.0-rc.4` 被 DSH 以 `incompatible-version` 拒绝载入。按安装版 `docs/upgrade-guide` 检查 `v0.4.0-alpha.1`–`v0.4.0-alpha.3` 与 `v0.3.0-rc.4` 涉及项，并对照安装包源码；实际影响为 `workspace` 存储 v3/环境拆分和 Workspace 身份/界面注入变化。读取 `WorkspaceView.path`（默认环境主目录）、使用 `workspaceId`、`connectWorkspace`、Session `cwd` 等接口仍存在；没有使用指南中移除的 `renameWorkspace`、`/client/directories`、Workspace Files 旧签名或 `timer`/`forge`/LLM 类型映射等与本插件无关的接口。`clearMain` 仍是 `ui-workspace` 私有方法、已有能力检测保留。**schema 12 不变**，无插件状态迁移、无 DSH 存储改写。
+- **修复内容**：`engines.dsh` → `^0.4.0-rc.1`，包版本 → `0.24.0`。新建 Session 项目列表不再按目录去重（DSH 0.4 允许同目录多个 Workspace），改以 `workspaceId` 为键/选中/滚动身份；显式选中项目在提交时保留其 id，手输/浏览会清除旧 id。`createNativeSession(directory, workspaceId?)` 对明确选中的项目直接 `uiWorkspace.connectWorkspace(workspaceId)`，只有手输/浏览未选项目时才 `workspaces.create({path})` 再连接。README、ARCHITECTURE、HANDOFF、PROJECT_GOAL 已同步。
+- **自动验证（最终构建）**：**34 文件、334/334 通过**（0.23.0 为 333，增加“同目录多 Workspace 选择/身份保留”用例，controller 显式 id 分支及 view contract 断言）。`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check`、`npm audit --omit=dev --cache .npm-cache`（0 vulnerabilities）、`npm pack --dry-run --json --cache .npm-cache`（37 files）全部通过。最终 Client **5,731.12 kB / gzip 1,808.46 kB**；只有既有 PDF.js `import.meta` warning。自动测试覆盖 `workspaceId` 去重、同路径两项、点击身份、输入清除、回退、controller 直接连接/仅手输创建等；`npm test` 其余旧用例均通过。
+- **真实 DSH Desktop `0.4.0-rc.1`（macOS）**：先通过 `plugin_manager` 禁用/启用 `include:agent-work-studio` 载入 0.24.0 构建；新鲜 `list_bundles` 显示 `@local/agent-work-studio` version 0.24.0、enabled=true **无 error**（0.23.0 在旧运行版本显示 incompatible-version）。真实窗口中现有 Session 窗格及 DSH 持久终端窗格成功渲染真实 DSH 内容；顶栏「工作台模式」开关 on、设置按钮存在。用 AX 打开「工作台设置」确认五类设置内容出现并关闭；打开「新建窗口」→ Session → 新建 Session，项目列表与当前目录选中态出现，随后取消，未提交新窗口/Session/工作区。检查 0.4 `main.js`/`preload-app.cjs`：`window.dshDesktop.browser` 仍暴露 acquire/release/onOpenRequested，guest lease/partition/will-attach-webview 隔离策略仍在；**本轮未实际打开浏览器窗口或重做网页交互**，浏览器边界仍按 0.23.0 的未变化契约记录。工作区 `workspace.json` 为 v3，实际 9 个 Workspace/环境读取正常（本轮未新建验证工作区）。
+- **重载副作用与恢复**：停启插件时观察到一个插件重载/自动捕获会打开当前 DSH mainView Session，并在其已有运行中 Agent terminal 时按既有 roster 自动打开 DSH 终端窗口（不是本轮新增功能）。首次重载后测试期间窗口数从 5 增到 8；没有发送消息、提交新 Session、关闭或杀死该后台终端。最终**先禁用插件、等待 teardown，逐字节写回测试前备份再完整启用**，避免通过关闭终端窗口中止后台进程；启用后磁盘状态保持备份内容（schema 12、3 工作区、5 apps：files1/editor1/session3、active 原 示例工作区 B 工作区、workspaceNo [1,3,9]、nextWorkspaceNo 13），新 UI AX 只显示原活动页 2 个 Session 窗格。`.tmp/workbench-before-0.24.0.json` 在核对后删除；未改用户文档/会话内容，未留下测试工作区或文件。
+- **未验证边界**：没有在 0.4 实机提交“新建 Session”（包括两个 Workspace 指向同一目录的真实样本，只有自动纯函数/控制器回调覆盖）；没有重做浏览器 WebView、本地编辑器/终端、快捷键、休眠等全部旧功能的 0.4 真实交互，也未在 Windows/Linux/DSH Web 验证。DSH 0.4 的 `clearMain`、`entry.component` 包装、嵌入式 `conversation.content` 和私有 `window.dshDesktop.browser` 仍是版本适配边界，下一个 DSH 版本需复验。
 
 ## 0.23.0 自适应空白、前端休眠、设置中心与可录制快捷键
 
