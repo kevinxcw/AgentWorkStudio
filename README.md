@@ -1,8 +1,8 @@
-# @local/agent-work-studio
+# dsh-agent-work-studio
 
 Agent Work Studio 给 DSH 加上平铺式工作台，让你在同一个主区域里并排使用真实会话、文件、编辑器、终端和网页，不必在多个窗口间来回切换。
 
-> 当前版本 `0.25.2`，已在 macOS + DSH Desktop `0.4.0-rc.1` 实测。包为 `private`，尚未发布 npm，许可证也尚未选择。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)、[STATUS.md](docs/STATUS.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本 `0.25.2`，已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证。npm 首次发布尚未完成；上线前请使用源码方式安装。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)、[STATUS.md](docs/STATUS.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 为什么需要它
 
@@ -24,11 +24,13 @@ DSH 原生侧栏和会话体验保持不变，但主区域一次只显示一个�
 
 ## 快速开始
 
-### 1. 构建并安装
+### 1. 安装
 
-要求：macOS 上的 DSH Desktop 与可用的 Node.js/npm。本仓库是本地目录插件，先构建再安装：
+**从本仓库源码安装（当前可用）**。要求：macOS 上的 DSH Desktop、Node.js/npm 和 Git。先克隆并构建：
 
 ```sh
+git clone https://github.com/kevinxcw/AgentWorkStudio.git
+cd AgentWorkStudio
 npm install
 npm run build
 ```
@@ -41,7 +43,15 @@ npm run build
 dsh plugin --profile <profile> add link:/absolute/path/to/AgentWorkStudio
 ```
 
-`private: true` 的包没有 npm 发布版；`link:` 指向本仓库，重新构建后刷新或重新启用插件即可生效。仓库没有 `prepare` 脚本，不推荐用 git 地址安装；如需分发归档，可先 `npm pack`，再把生成的本地 tarball 交给 `dsh plugin --profile <profile> add <tarball>`。若 `dsh` 不在 `PATH`，可用 Desktop 自带 CLI，或固定版本运行 `npx @deepseek-ai/dsh@0.4.0-rc.1 plugin ...`。
+`link:` 指向本仓库，重新构建后刷新或重新启用插件即可生效。仓库没有 `prepare` 脚本，不推荐用 git 地址安装；如需分发归档，可先 `npm pack`，再运行 `dsh plugin --profile <profile> add ./dsh-agent-work-studio-0.25.2.tgz`。
+
+**从 npm 安装（首次发布后）**：
+
+```sh
+dsh plugin --profile <profile> add dsh-agent-work-studio
+```
+
+> `dsh-agent-work-studio` 的首次 npm 发布尚待完成；如果命令暂时返回 404，请使用上面的源码方式。若 `dsh` 不在 `PATH`，可用 Desktop 自带 CLI，或固定版本运行 `npx @deepseek-ai/dsh@0.4.0-rc.1 plugin ...`。
 
 ### 2. 启用并确认
 
@@ -51,7 +61,7 @@ Host 改动需要重启 DSH；Client 改动刷新页面，或停用后重新启�
 dsh --profile <profile> --dump-config | grep -n -A3 agent-work-studio
 ```
 
-应看到 `id: agent-work-studio` 和 `name: '@local/agent-work-studio'`。DSH Desktop 的 `desktop` profile 由应用独占管理，CLI 会报 `profile "desktop" is managed exclusively by the Electron application`；请在「插件」页面确认已启用，不要用 `--dump-config` 检查它。
+应看到 `id: agent-work-studio` 和 `name: dsh-agent-work-studio`。DSH Desktop 的 `desktop` profile 由应用独占管理，CLI 会报 `profile "desktop" is managed exclusively by the Electron application`；请在「插件」页面确认已启用，不要用 `--dump-config` 检查它。
 
 ### 3. 试一下
 
@@ -73,7 +83,7 @@ dsh --profile <profile> --dump-config | grep -n -A3 agent-work-studio
 ```yaml
 - insert:
     - id: agent-work-studio
-      name: '@local/agent-work-studio'
+      name: dsh-agent-work-studio
 ```
 
 | 设置字段 | 类型 | 默认值 | 范围/说明 |
@@ -101,7 +111,7 @@ dsh --profile <profile> --dump-config | grep -n -A3 agent-work-studio
 
 | 项 | 值 |
 | --- | --- |
-| 插件版本 | `0.25.2`（`package.json`；当前为私有本地包） |
+| 插件版本 | `0.25.2`（`package.json`；MIT 许可证） |
 | DSH | 已在 DSH Desktop `0.4.0-rc.1` 实测；`engines.dsh` 为 `^0.4.0-rc.1`。 |
 | 组成 | Host + Client（`exports["./client"]`、`dsh.client.platform: web`、`dsh.bundle.patch`）。 |
 | 已验证系统 | macOS；Windows、Linux 和 DSH Web 未实机验证。 |
@@ -116,7 +126,7 @@ DSH 升级后，会话嵌入、原生页面捕获、终端帧桥接、`window.ds
 - 终端是内嵌 xterm.js，不是原生 Ghostty GUI，不支持 Kitty/Sixel 图形协议；仅自动读取 Ghostty 的配色配置，其他终端回退 DSH 配色。
 - 密码库只在 macOS 可用，不导入 Edge 或其他浏览器的密码/Cookie，不提供自动保存或自动提交。
 - Markdown 不是完整 Obsidian 兼容层；PDF 无文本选择/搜索；DOCX/PPTX 为只读预览且依赖本机 LibreOffice；XLSX 不计算公式、不显示图表或宏。
-- 当前是 `private` 本地包，未发布 npm，许可证尚未选择。
+- npm 首次发布尚未完成；当前可从本仓库源码构建安装。
 
 ## 权限与安全
 
@@ -132,7 +142,7 @@ DSH 升级后，会话嵌入、原生页面捕获、终端帧桥接、`window.ds
 卸载（Desktop 用户也可在插件页面卸载）：
 
 ```sh
-dsh plugin --profile <profile> remove @local/agent-work-studio
+dsh plugin --profile <profile> remove dsh-agent-work-studio
 ```
 
 卸载后，`~/.dsh/agent-work-studio/` 中的状态、浏览历史和密码库文件仍会保留，Keychain 项也不会自动删除；需要时可手动清理该目录并删除对应 Keychain 项。确认不再需要旧数据后再执行。
@@ -159,10 +169,10 @@ npm run build
 npm pack --dry-run
 ```
 
-当前验证为 **35 个测试文件、339/339 通过**；`npm run typecheck`、Client/Host strict 检查、构建和打包均通过。测试覆盖布局/放置/状态迁移、文件操作、文档与 HTML 预览、Host 路由、终端生命周期、Markdown/Mermaid、样式和视图契约。构建产物在 `out/`；本地 `link:` 安装后需重新运行 `npm run build`，并刷新/重新启用插件。`npm pack --dry-run` 应包含 `out/`、`cordis.patch.yml`、`README.md`、`locale/`、`resources/` 与 `docs/`，不包含 `node_modules/`、测试或本地 `.tmp/`。
+当前验证为 **35 个测试文件、339/339 通过**；`npm run typecheck`、Client/Host strict 检查、构建和打包均通过。测试覆盖布局/放置/状态迁移、文件操作、文档与 HTML 预览、Host 路由、终端生命周期、Markdown/Mermaid、样式和视图契约。构建产物在 `out/`；本地 `link:` 安装后需重新运行 `npm run build`，并刷新/重新启用插件。`npm pack --dry-run` 应包含 `out/`、`cordis.patch.yml`、`LICENSE`、`README.md`、`locale/`、`resources/` 与 `docs/`，不包含 `node_modules/`、测试或本地 `.tmp/`。
 
 更长的设计、状态 schema、真实验证记录和已知限制见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/STATUS.md](docs/STATUS.md)、[docs/HANDOFF.md](docs/HANDOFF.md) 与 [docs/PROJECT_GOAL.md](docs/PROJECT_GOAL.md)。
 
 ## 许可证
 
-尚未选择。仓库当前没有 `LICENSE` 文件，`package.json` 也未声明许可证；在公开分发前请由维护者补充明确的许可证。
+采用 MIT 许可证，Copyright (c) 2026 Agent Work Studio contributors。见 [LICENSE](LICENSE)。

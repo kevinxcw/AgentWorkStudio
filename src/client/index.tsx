@@ -15,7 +15,7 @@ export function apply(ctx: any): void {
 
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.dataset.plugin = '@local/agent-work-studio'
+    style.dataset.plugin = 'dsh-agent-work-studio'
     style.textContent = `${xtermStyles}\n${rawStyles}`
     document.head.append(style)
     controller.start()

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Work Studio",
-    "description": "Turns DSH's main area into a tiled workbench with real session/plugin windows, persistent per-window view state, inline Markdown Live Preview with LaTeX, wikilinks/embeds and Mermaid, PDF/Office/image viewers with Ctrl+wheel zoom, editable CSV, global editor settings, terminal glyph fallbacks/scrollbar and dynamic directories."
+      "description": "Turns DSH's main area into a tiled workbench with real Session and plugin windows, multiple workspaces, file management, CodeMirror editing, inline Markdown preview with LaTeX and Mermaid, read-only documents and images, embedded xterm terminals, an isolated browser, local HTML previews, a local password vault and global settings."
   }
 }
