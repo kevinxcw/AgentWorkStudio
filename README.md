@@ -2,7 +2,7 @@
 
 Agent Work Studio 给 DSH 加上平铺式工作台，让你在同一个主区域里并排使用真实会话、文件、编辑器、终端和网页，不必在多个窗口间来回切换。
 
-> 当前版本 `0.25.2`，已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证。npm 首次发布尚未完成；上线前请使用源码方式安装。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)、[STATUS.md](docs/STATUS.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本 `0.25.2`，已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证，并已发布到 [npm](https://www.npmjs.com/package/dsh-agent-work-studio)。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)、[STATUS.md](docs/STATUS.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 为什么需要它
 
@@ -26,7 +26,15 @@ DSH 原生侧栏和会话体验保持不变，但主区域一次只显示一个�
 
 ### 1. 安装
 
-**从本仓库源码安装（当前可用）**。要求：macOS 上的 DSH Desktop、Node.js/npm 和 Git。先克隆并构建：
+**从 npm 安装（推荐）**。要求：macOS 上的 DSH Desktop。将 `<profile>` 换成你的 profile 名（例如 `desktop` 或 `web`）：
+
+```sh
+dsh plugin --profile <profile> add dsh-agent-work-studio
+```
+
+若 `dsh` 不在 `PATH`，可用 Desktop 自带 CLI，或固定版本运行 `npx @deepseek-ai/dsh@0.4.0-rc.1 plugin ...`。
+
+**从本仓库源码安装（开发者）**。额外要求 Node.js/npm 和 Git；先克隆并构建：
 
 ```sh
 git clone https://github.com/kevinxcw/AgentWorkStudio.git
@@ -44,14 +52,6 @@ dsh plugin --profile <profile> add link:/absolute/path/to/AgentWorkStudio
 ```
 
 `link:` 指向本仓库，重新构建后刷新或重新启用插件即可生效。仓库没有 `prepare` 脚本，不推荐用 git 地址安装；如需分发归档，可先 `npm pack`，再运行 `dsh plugin --profile <profile> add ./dsh-agent-work-studio-0.25.2.tgz`。
-
-**从 npm 安装（首次发布后）**：
-
-```sh
-dsh plugin --profile <profile> add dsh-agent-work-studio
-```
-
-> `dsh-agent-work-studio` 的首次 npm 发布尚待完成；如果命令暂时返回 404，请使用上面的源码方式。若 `dsh` 不在 `PATH`，可用 Desktop 自带 CLI，或固定版本运行 `npx @deepseek-ai/dsh@0.4.0-rc.1 plugin ...`。
 
 ### 2. 启用并确认
 
@@ -126,7 +126,6 @@ DSH 升级后，会话嵌入、原生页面捕获、终端帧桥接、`window.ds
 - 终端是内嵌 xterm.js，不是原生 Ghostty GUI，不支持 Kitty/Sixel 图形协议；仅自动读取 Ghostty 的配色配置，其他终端回退 DSH 配色。
 - 密码库只在 macOS 可用，不导入 Edge 或其他浏览器的密码/Cookie，不提供自动保存或自动提交。
 - Markdown 不是完整 Obsidian 兼容层；PDF 无文本选择/搜索；DOCX/PPTX 为只读预览且依赖本机 LibreOffice；XLSX 不计算公式、不显示图表或宏。
-- npm 首次发布尚未完成；当前可从本仓库源码构建安装。
 
 ## 权限与安全
 
