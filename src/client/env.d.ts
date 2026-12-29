@@ -3,11 +3,6 @@ declare module '*.css?raw' {
   export default content
 }
 
-declare module '*.wasm?url' {
-  const dataUrl: string
-  export default dataUrl
-}
-
 declare module 'react-dom' {
   import type { ReactNode, ReactPortal } from 'react'
   export function createPortal(

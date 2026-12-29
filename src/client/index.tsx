@@ -1,4 +1,5 @@
 import rawStyles from './ui/styles.css?raw'
+import xtermStyles from '@xterm/xterm/css/xterm.css?raw'
 import { PANEL_KEY, SESSION_SLOT } from './constants'
 import { installNativeBridge } from './nativeBridge'
 import { installSidebarRightBridge } from './sidebarRightBridge'
@@ -15,7 +16,7 @@ export function apply(ctx: any): void {
   ctx.effect(() => {
     const style = document.createElement('style')
     style.dataset.plugin = '@local/agent-work-studio'
-    style.textContent = rawStyles
+    style.textContent = `${xtermStyles}\n${rawStyles}`
     document.head.append(style)
     controller.start()
     const disposeBridge = installNativeBridge(ctx, controller)

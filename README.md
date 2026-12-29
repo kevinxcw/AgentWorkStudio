@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Electron 应用，也不提供第二套 DSH 客户端：**DSH 的侧栏、会话、插件、技能、模型和工具审批全部保留**。在工作台模式下，插件接管 DSH 右侧主区域，把真实 Session、插件页面和本地文件/编辑/终端窗口组织进多个可切换的工作区。
 
-> 当前版本：`0.24.0`，DSH Desktop `0.4.0-rc.1`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本：`0.25.2`，DSH Desktop `0.4.0-rc.1`。方向见 [PROJECT_GOAL.md](docs/PROJECT_GOAL.md)，实现见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实测记录与边界见 [STATUS.md](docs/STATUS.md)，维护者请看 [HANDOFF.md](docs/HANDOFF.md)。
 
 ## 使用
 
@@ -28,6 +28,13 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
 - 拖动层显示跟随指针的窗口题名浮签与四向预览；拖动中按 `Esc` 或取消指针会放弃移动，不改变布局。松开后目标窗口自身及其内容仍在，只是让出一半位置；源工作区少一个窗口，空了就保留为空白工作区。
 - **0.8.0 窗口视图状态持久化**：文件树展开路径/滚动、编辑器选区与滚动、Markdown 阅读滚动、PDF/Office 缩放与滚动、XLSX 活动工作表与滚动、图片缩放与滚动都存入按 `paneId` 的 `paneUi`（schema 7）。拖动或 DSH 重挂载窗口后这些视图状态保留；目录列表/PDF 字节/终端输出等再生数据不落盘，目录列表保留在内存缓存中，后台重新读取。0.23.0 起，同一次 DSH 运行内受管理的折叠/空闲卸载会保留 CodeMirror 完整撤销/重做栈；退出 DSH 进程后仍只恢复持久化内容和选区。
 
+### 0.25.2：通用内嵌终端、正确尺寸拟合与终端配置配色
+
+- **移除 Ghostty 绑定**：本地终端和 DSH 持久终端都改用 `@xterm/xterm` + `@xterm/addon-fit` 渲染，删除 `ghostty-web` 依赖、WASM 资源和「Ghostty 终端」名称。终端仍是工作台内嵌窗格，继续支持平铺、折叠/空闲保活、输入输出、重启与 Host PTY 生命周期；不需要安装 Ghostty，也不启动外部终端窗口。
+- **尺寸拟合**：xterm 直接测量窗格实际可用宽高和字体单元，用 `FitAddon`/`proposeDimensions` 计算并同步终端与 PTY 的 `cols × rows`；DSH 持久终端仍以 DSH 返回的 `maxCols/maxRows` 封顶。本地终端以宿主的实际像素宽高设置 xterm 容器框并观察宿主尺寸，避免 flex 百分比高度让初次拟合失败、停在默认 `80×24`；字号、字体或窗格变化后重新拟合，供 yazi 等全屏 TUI 正常铺满。
+- **终端配置配色**：Host 新增 `terminal/theme`，尽力读取本机 Ghostty 配置生效的主题预设、`background/foreground/cursor/selection` 与 ANSI 16 色（支持 `config-file` 引入与 light/dark 主题选择）；本地与 DSH 持久终端都优先使用这些颜色，未找到配置或其他终端回退到 DSH token 配色。程序通过 OSC 4/10–12 设置的临时颜色继续保留并在重置时恢复终端默认。
+- **验证**：自动测试 **35 文件、339/339 通过**；typecheck、Client+Host strict、build、审计（0）与 pack 通过。真实 DSH Desktop `0.4.0-rc.1` 的验证和边界见 [STATUS.md](docs/STATUS.md) 0.25.2。**schema 仍为 12**，无新增持久字段或迁移。
+
 ### 0.24.0：兼容 DSH 0.4 的工作区环境与身份
 
 - **运行要求**：`engines.dsh` 更新为 `^0.4.0-rc.1`，当前在 DSH Desktop `0.4.0-rc.1` 实测载入；**schema 仍为 12**，没有新增持久字段或数据迁移。
@@ -39,7 +46,7 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
 ### 0.23.0：折叠/空闲休眠、统一设置与可录制快捷键
 
 - **自适应统一优先填空白**：所有自动决定位置的创建路径（新建窗口的「自适应」、侧栏/后台自动打开的 Session/插件/DSH 终端/本地窗口）先收集折叠标题栏留下的实际可见空白矩形，按面积从大到小、同面积从上到下/从左到右填入；无空白才走原几何评分。手动上下左右、拖放落点和空工作区逻辑不变；后台自动打开填空白也不抢焦点。
-- **折叠/空闲卸载的是前端**：收起窗口立即卸载正文（只留 36px 标题栏）；非活动工作区在设置阈值（默认 5 分钟，可关闭）后同理休眠，标签提示「已休眠」。编辑器在内存保留完整 CodeMirror `EditorState`（含撤销/重做和选区），恢复后继续撤销；未保存文档缓冲不变。本地终端的 Host PTY 和前端 Ghostty 引擎都保留：折叠期间继续接收输出，展开时直接接回原屏幕/历史，不重放 ANSI、不重启 shell；DSH Session 与 Agent 后台继续运行。浏览器窗口按此前确认的边界卸载后从最后保存地址重载；DSH 原生窗口内部临时 UI 状态以 DSH 自身为准。
+- **折叠/空闲卸载的是前端**：收起窗口立即卸载正文（只留 36px 标题栏）；非活动工作区在设置阈值（默认 5 分钟，可关闭）后同理休眠，标签提示「已休眠」。编辑器在内存保留完整 CodeMirror `EditorState`（含撤销/重做和选区），恢复后继续撤销；未保存文档缓冲不变。本地终端的 Host PTY 和前端内嵌终端引擎都保留：折叠期间继续接收输出，展开时直接接回原屏幕/历史，不重放 ANSI、不重启 shell；DSH Session 与 Agent 后台继续运行。浏览器窗口按此前确认的边界卸载后从最后保存地址重载；DSH 原生窗口内部临时 UI 状态以 DSH 自身为准。
 - **顶栏「设置」中心**：新增工作台、控制台（终端字号/字体/光标闪烁/回滚缓冲）、编辑器、文件窗口和快捷键分区；编辑器设置与工具栏旧「设置」按钮共用一个状态字段。文件窗口的「新文件窗口默认显示隐藏文件」仅作用于新窗口，不覆盖现有窗口。设置随状态保存，schema 12。
 - **可配置快捷键**：macOS 默认 `⌘1…9` 按当前显示顺序切工作区、`⌥↑↓←→` 同工作区按可见几何移动焦点、`⌥⌘←/→` 切相邻工作区；Windows/Linux 默认 `Ctrl+1…9`、`Alt+方向`、`Ctrl+Alt+←/→`。`+` 同全屏按钮切换焦点窗口全屏，`-` 收起焦点窗口。设置内可录制新组合、单条启用/禁用、恢复单条或全部默认，并检测启用动作间冲突；在文字输入、编辑器、终端、会话输入框等内容内不抢键。
 - **验证**：自动测试最终见 [STATUS.md](docs/STATUS.md) 0.23.0；真实 DSH `0.3.0-rc.5` 验证了迁移与设置保存、控制台选项、录制冲突、拖拽重排与数字快捷键顺序、全屏/收起/焦点/跨工作区快捷键、编辑器未保存内容与撤销跨折叠卸载保留、终端输出在折叠期间持续累计且唤醒可继续输入，以及空闲 30 秒后标签休眠。测试临时工作区、文件、后台进程和设置已清理，原 4 个工作区/8 个窗口恢复。
@@ -164,7 +171,7 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
 ### 0.9.0：Session 链接与侧栏窗口桥、PDF 缩放流畅度、多行引用修复
 
 - **Session 本地链接**：DSH 会话消息里的本地文件链接、文件引用和“在侧边栏预览”等入口，在工作台模式下直接打开工作台窗口：已有同文件窗口则聚焦，否则在来源窗口旁新建分屏；不再因为 DSH 没有“屏幕上的 Session”而报 `sidebarRight: no session surface is mounted`。
-- **通用 `sidebarRight` 打开/关闭桥**：在工作台模式下，文件资源走工作台编辑器/图片/文档窗口；子智能体聊天打开为带父子/模式路由的真实 Session 窗口；DSH 持久终端标签打开为绑定同一 Host 进程的工作台终端窗口（使用 ghostty-web 渲染 DSH `TerminalView` 的帧）。其他从会话触发、尚未有工作台窗口适配的侧栏内容（例如压缩摘要/变更审查）回退到默认 DSH：退出工作台模式并让原生主区域/右侧栏接管。文件路由失败时同样回退；用户明确选择的外部应用不受桥接影响。后台任务自然结束保留窗口中输出，只有显式关闭窗口或 DSH Agent 终止且离开 roster 的控制终端才同步关闭；关闭窗口会结束对应持久终端进程。
+- **通用 `sidebarRight` 打开/关闭桥**：在工作台模式下，文件资源走工作台编辑器/图片/文档窗口；子智能体聊天打开为带父子/模式路由的真实 Session 窗口；DSH 持久终端标签打开为绑定同一 Host 进程的工作台终端窗口（使用 xterm.js 渲染 DSH `TerminalView` 的帧）。其他从会话触发、尚未有工作台窗口适配的侧栏内容（例如压缩摘要/变更审查）回退到默认 DSH：退出工作台模式并让原生主区域/右侧栏接管。文件路由失败时同样回退；用户明确选择的外部应用不受桥接影响。后台任务自然结束保留窗口中输出，只有显式关闭窗口或 DSH Agent 终止且离开 roster 的控制终端才同步关闭；关闭窗口会结束对应持久终端进程。
 - **多行 Markdown 引用**：行内 Live Preview 递归隐藏引用块中每一行的 `QuoteMark`（含嵌套引用），光标进入引用块后恢复可编辑原文；其他块/行内装饰与安全边界不变。
 - **PDF 缩放**：交互缩放变为预览 + 静止后栅格化。wheel 每帧只更新 CSS 预览比例并把指针下的页面点固定住，不 dispatch 全局 state；停止后再用 rAF/节流后的一个 `renderScale` 重绘。每个页面有两块 React 管理的 canvas，新比例只画到隐藏画布，成功后才切换，旧图在等待期间保持可见并随预览缩放，消除变白闪烁；只对进入视口的页面重绘，缩放/滚动/缩放模式仍在静止后持久化，文档不重新加载。
 - **schema 8**：在 schema 7 上允许 `dsh-terminal` 窗口、子智能体会话的 `sessionParentId/sessionMode` 和持久终端字段 `dshTerminalId/dshShellPath`；合法 schema 1–7 自动迁移，旧布局/apps/documents 不变。
@@ -177,7 +184,7 @@ DeepSeek Harness 的用户级平铺式工作台插件。它不是独立的 Elect
 - **链接优先在当前工作区新窗口打开**：阅读模式点本地 Markdown 链接/双链，或行内预览 Cmd/Ctrl+点击时，先在当前工作区找已经显示同一文件的窗口并聚焦；否则在来源窗口旁新建分屏窗口，不覆盖已有编辑器、未保存文档或源文档。普通本地链接支持 `file.md#标题`；`#标题` 在当前窗口按标题跳转（阅读模式滚动，编辑模式落光标）。外部 HTTP/mailto 交给系统浏览器。
 - **Mermaid**：本地 ` ```mermaid ` 围栏在阅读模式与行内预览非活动块中渲染；进入编辑时显示原文。Mermaid 13.0.0 仅在首次遇到图表时从 Host 同源路由 `/agent-work-studio/assets/mermaid/mermaid.min.js` 懒加载（不联网、不增加初始 Client bundle），`securityLevel: 'strict'`、`htmlLabels: false`、`suppressErrorRendering: true`；渲染错误显示原因并保留源码，不执行脚本。
 - **查看器缩放**：PDF/DOCX/PPTX、XLSX、图片窗口支持 Ctrl+滚轮缩放（触控板捏合产生的 Ctrl+wheel 同样捕获），阻止浏览器整页缩放；每个窗口独立记住缩放值，重启恢复；显示临时百分比 HUD，Ctrl+0 恢复 PDF 宽度/图片适应/XLSX 100%。PDF/Office 按真实渲染 scale 重绘，XLSX 缩放表格字号/行高/列宽，图片以光标为锚。文本/Markdown/CSV 仍只由全局编辑器设置控制；终端和 Session 不参与 Ctrl+滚轮缩放。
-- **终端**：Canvas 终端优先使用 `JetBrainsMono Nerd Font Mono` / `JetBrainsMonoNL Nerd Font Mono`，并回退到 `Sarasa Mono SC`、SFMono、Apple Symbols/Color Emoji 等（本机已验证 Nerd 图标、Powerline、box drawing、CJK、emoji）。新增可拖动、可聚焦的 DOM 滚动条（滚轮仍由终端处理），有 scrollback 时显示并随输出/滚动/尺寸变化同步；不暴露原生 Ghostty 桌面 GUI（当前仍是 ghostty-web Canvas 渲染器）。
+- **终端**：内嵌 xterm.js 终端优先使用 `JetBrainsMono Nerd Font Mono` / `JetBrainsMonoNL Nerd Font Mono`，并回退到 `Sarasa Mono SC`、SFMono、Apple Symbols/Color Emoji 等（本机已验证 Nerd 图标、Powerline、box drawing、CJK、emoji）。滚动条、滚轮、选区与屏幕重绘由 xterm 处理；不启动也不依赖原生 Ghostty，配色优先取本机 Ghostty 配置，缺失时回退 DSH token。
 - **schema 7**：在当前 schema 6 上增加 `paneUi`（每 pane 的持久化视图状态）；schema 1–6 合法状态自动迁移并保留布局、文档、窗口和设置。`expandedPaneId / focusedPaneId / terminalCwds` 仍为运行时状态。
 
 ### 0.7.0（历史）：行内 Live Preview、公式与只读文档
@@ -227,7 +234,7 @@ widthFit/heightFit 重罚低于 19% 宽 / 27% 高的候选
 
 - 工作台外壳、顶部标签、窗口头、编辑器、终端和 DSH 原生页面都使用 DSH 当前主题的 `--dsw-alias-*` / `--dsh-*` token，跟随浅色/深色。
 - 原生文字不只对颜色：0.4.0 去掉了高特异性 `.aws-root button { font: inherit }` 对 DSH 自己按钮排版的覆盖，通用控制样式改为零特异性 `:where(...)`，字体族直接用 DSH 解析后的 `--dsw-font-family` / `--ds-font-family-code`。模型选择、权限选择、任务区「展开」等 DSH 原生控件的字号、字重、行高不再被工作台带偏。
-- CodeMirror 语法高亮与 Ghostty 调色板在运行时从 DSH token 解析；没有固定 light/dark palette 或 one-dark。
+- CodeMirror 语法高亮从 DSH token 解析；终端内部优先使用本机 Ghostty 配置的颜色（读不到才回退 DSH token），不固定 one-dark 或某一套 light/dark 调色板。
 
 ### 文件、编辑器与终端
 
@@ -237,7 +244,7 @@ widthFit/heightFit 重罚低于 19% 宽 / 27% 高的候选
 - **只读文档**：`.pdf`、`.docx`、`.pptx`、`.xlsx` 进入独立只读文档窗口，不进入文本缓冲区。文件窗口单击或新建弹窗按类型分流；同页复用已有的只读文档窗口。PDF 经 PDF.js 本地渲染；DOCX/PPTX 经本机 LibreOffice 临时转换为 PDF；XLSX 解析为可切工作表的只读网格。CSV/TSV 不在只读查看器内，保持可编辑文本。
 - **默认应用打开**：编辑器、图片和文档窗口的「默认应用」按钮调用 Host；Host 校验该路径是普通文件后通过系统默认应用打开，不通过 shell，不改变编辑器缓冲或磁盘内容。
 - **HTML 文件**：`.html/.htm` 不走「默认应用」；单击默认进入工作台内只读 HTML 预览窗口，预览工具栏的「用默认浏览器打开」再把当前 HTML 交给系统默认应用。预览只读取磁盘上已保存文件，编辑器里「保存并预览」先写盘；完整限制见 0.16.0 与 [STATUS.md](docs/STATUS.md)。
-- **终端**：Ghostty VT/WASM 渲染真实 Host PTY，支持输入输出、尺寸变化、重启和独立 DOM 滚动条；优先 Nerd Font Mono/CJK/emoji 字体回退。终端由插件 Host 管理，以窗口的稳定 pane id 识别；模式关/开、拖动/重排只卸载和重挂 UI，不杀终端进程；重新打开后接管同一 shell 并回放输出。每个终端的起始目录独立，`cd` 后实时 cwd 会更新标题与默认目录。关闭对应窗口或删除工作区才释放 PTY。
+- **终端**：xterm.js + FitAddon 渲染真实 Host PTY，按窗格实际可用宽高拟合 `cols × rows` 并同步 Host PTY，支持输入输出、重启、xterm 滚动条和 OSC 应用配色；优先 Nerd Font Mono/CJK/emoji 字体回退。终端由插件 Host 管理，以窗口的稳定 pane id 识别；模式关/开、拖动/重排只卸载和重挂 UI，不杀终端进程；折叠期间 live engine 保留在 parking lot，重新打开后接管同一 shell 与屏幕，不重放 ANSI、不重启。每个终端的起始目录独立，`cd` 后实时 cwd 会更新标题与默认目录。关闭对应窗口或删除工作区才释放 PTY。
 - **状态保存**：工作区、窗口布局/比例、Session 目标、原生页面标识、文件路径、未保存文档缓冲以及每窗口视图状态（`paneUi`）持久化；临时展开仍不持久化。状态由插件 Host 原子写入文件。
 - **版本迁移**：状态 schema 为 11。schema 1/2/3 合法旧状态按原规则把路径升为绝对路径并初始化每窗口目录上下文，再统一升级；schema 4/5 补 `editorSettings`，schema 6 保留文档与设置并补 `paneUi`，schema 7–10 保留窗口/文档并补稳定工作区编号与下一个编号计数器到 11（0.16.0 的 `htmlPath` 为可选字段，不丢旧窗口）。原布局/文档/窗口全部保留。`expandedPaneId/focusedPaneId/terminalCwds` 仍不持久化。
 
@@ -260,7 +267,7 @@ npm run build
 ```
 
 - Host：`tsc -p tsconfig.host.json` → `out/host/*.js`、`out/shared/*.js`（ESM）。
-- Client：Vite → `out/client/client.cjs` → `scripts/wrap-client.mjs` 包装为 DSH 的 `window.__ModuleLoader__.load({ id, factory })` 模块，写到 `out/client/client.js`。React 由 DSH 的模块表提供；Ghostty wasm 内联。
+- Client：Vite → `out/client/client.cjs` → `scripts/wrap-client.mjs` 包装为 DSH 的 `window.__ModuleLoader__.load({ id, factory })` 模块，写到 `out/client/client.js`。React 由 DSH 的模块表提供；xterm.js、xterm 样式与既有 PDF.js 等资源内联，Ghostty WASM 已移除。
 - 插件清单是根 `package.json`：`main`、`exports["./client"]`、`dsh.client`、`dsh.bundle.patch`、`engines.dsh: ^0.4.0-rc.1`；`cordis.patch.yml` 插入 Host 行。
 - 本地目录安装会链接本仓库。改代码后重新运行构建，并刷新/重新启用 bundle 让 DSH 重新装载 Client 模块。没有后台 watch 进程。
 
@@ -286,9 +293,9 @@ npm run build
 - **多 Session 并发**：多个 Session 窗口可同时打开并平铺在同一工作区或不同工作区，各自保留真实会话/滚动/输入状态；仍不是独立 OS 窗口。
 - **拖动是布局移动，不是 React 实例保活**：移动后持久文档、Session/PTY 与主题/原生捕获保留；文件树展开/滚动、编辑器选区/滚动、查看器缩放/滚动等常用视图状态由 `paneUi` 恢复。CodeMirror 撤销栈、弹窗草稿、输入法组合态和未列出的本地瞬态仍可能因重新挂载重置；不是 React 实例级保活。
 - **终端生命周期**：DSH Host 运行期间，切换模式/面板卸载/拖动不杀终端；关闭最后一个终端窗口、删除工作区、停用插件或 DSH 退出会释放进程。DSH 整进程重启后旧 shell 不跨重启保留，终端窗口会按需启动新 shell。
-- **平台/版本**：只在 macOS 验证；历史功能在 DSH Desktop `0.3.0-rc.4`/`0.3.0-rc.5`，当前 `0.24.0` 在 `0.4.0-rc.1` 实测。DSH Web profile、Windows/Linux、其他版本未验证。
+- **平台/版本**：只在 macOS 验证；历史功能在 DSH Desktop `0.3.0-rc.4`/`0.3.0-rc.5`，当前 `0.25.2` 在 `0.4.0-rc.1` 实测。DSH Web profile、Windows/Linux、其他版本未验证。
 - **文件管理与 Office**：没有 Word/Excel 级编辑、协同编辑或完整 IDE；Word/Excel/PPT 仅做只读预览，需要本机应用或默认应用完成编辑。XLSX 只读网格不执行或重算公式、不显示图表/宏，超大表会截断并提示；DOCX/PPTX 的版式由本机 LibreOffice 转换决定，缺字体或复杂对象可能不同。
-- **Obsidian/Markdown**：支持常用 Markdown、`[[双链]]`/`![[嵌入]]`、标题锚点、Mermaid 和 MathJax TeX；不是完整 Obsidian 兼容层（不支持插件生态、Callout、块引用 `^id`、frontmatter、标签、库索引/重命名联动、`![[PDF 页面]]` 等），wikilink 全库搜索有目录/时间上限。Mermaid 仅支持 mermaid 围栏，严格安全模式不执行 Mermaid 的 click 回调。PDF 仍无文本选择、搜索、书签和加密输入；终端仍不是原生 Ghostty GUI，也无 Kitty/Sixel 图形协议。
+- **Obsidian/Markdown**：支持常用 Markdown、`[[双链]]`/`![[嵌入]]`、标题锚点、Mermaid 和 MathJax TeX；不是完整 Obsidian 兼容层（不支持插件生态、Callout、块引用 `^id`、frontmatter、标签、库索引/重命名联动、`![[PDF 页面]]` 等），wikilink 全库搜索有目录/时间上限。Mermaid 仅支持 mermaid 围栏，严格安全模式不执行 Mermaid 的 click 回调。PDF 仍无文本选择、搜索、书签和加密输入；终端是内嵌 xterm.js 而不是原生 Ghostty GUI，也不支持 Kitty/Sixel 图形协议；终端配色读取当前支持本机 Ghostty 配置，其他终端回退 DSH token。
 
 ## 代码布局
 
@@ -344,7 +351,7 @@ src/host/documents.ts                  只读文档读取、Office 转换缓存�
 src/host/office.ts                     LibreOffice 检测、隔离临时目录、系统字体与转换
 src/host/spreadsheets.ts               XLSX → 只读显示字符串
 src/host/openDefault.ts                各平台默认应用命令（无 shell）
-src/client/ui/panes/...                文件、Markdown 行内预览、文档/表格查看、图片、CodeMirror、Ghostty
+src/client/ui/panes/...                文件、Markdown 行内预览、文档/表格查看、图片、CodeMirror、xterm 终端
 src/client/ui/styles.css               全量 DSH token 样式 + 零特异性原生排版隔离
 tests/                                 状态、布局算法、样式、控制器、Host、文件、终端协议测试
 docs/                                  目标、架构、状态、交接

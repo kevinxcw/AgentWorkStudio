@@ -1,6 +1,15 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-29。版本 `0.24.0`，DSH Desktop `0.4.0-rc.1`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-29。版本 `0.25.2`，DSH Desktop `0.4.0-rc.1`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.25.2 通用内嵌终端、尺寸拟合与终端配色
+
+- **范围**：按用户确认，终端仍留在工作台平铺窗格内，不再绑定 Ghostty 名称/特性。`terminal` 和 `dsh-terminal` 都改用 `@xterm/xterm` + `@xterm/addon-fit`；删除 `ghostty-web` 依赖、`src/client/assets/ghostty-vt.wasm`、`getGhostty`、旧 DOM 滚动条接线与用户可见「Ghostty 终端」名称。终端仍保留折叠/空闲 park、Host PTY 生命周期、DSH 持久终端绑定、输入/退出/重启和设置。**schema 仍为 12，无迁移。**
+- **尺寸根因与修复**：真实 yazi 中先复现：本地终端初次创建后 `stty size` 为 `24 80`，yazi 只占窗格顶部的约 1/3，即使窗格可见且已显示运行中。xterm 的 `FitAddon` 读取父元素计算宽高，额外 `terminal-host` 层的百分比高度在该 flex 列里没有得到稳定像素值；折叠再展开碰巧让后续拟合算出了 `74×69`，但初次创建仍保留构造时的 `80×24`。最终修复：`TerminalPane.fitNow()` 读取 `.terminal-host-frame` 的 `clientWidth/clientHeight` 并写入 owner 的显式像素宽高，`ResizeObserver` 改为观察 frame，初次再加 120ms 有界重拟合；`FitAddon.fit()` 通过 `onResize → runtime.resize → ptyResize` 同步 PTY。DSH 持久终端使用 `proposeDimensions()` 后按 `maxCols/maxRows` 封顶并调用 `view.resize`，且主题/字体/滚动选项更新不再重建 terminal。
+- **配色来源**：Host 新增只读 `terminal/theme`，`src/host/terminalConfigTheme.ts` 解析本机 Ghostty 配置和主题预设（XDG 与 macOS/Windows 路径、配置顺序覆盖、`config-file` 可选 include、`theme=light:…,dark:…`、背景/前景/光标/选区与 ANSI 0–15）。真实本机配置解析结果为 `Ghostty · Catppuccin Mocha`、22 个颜色键，背景/前景等来自配置。Client `loadSystemTerminalTheme(dark)` 按 DSH 深浅色缓存一次，叠加在 `terminalThemeFor` 的 DSH token 回退之上；`WorkbenchTerminalTheme` 保留程序 OSC 4/10–12 颜色覆盖与重置。无配置/其他终端返回 null 并回退 DSH token；未读取终端透明度和字体配置。
+- **自动验证（最终构建）**：**35 文件、339/339 通过**（0.24.0 为 34/334；新增 `tests/terminalTheme.test.ts` 5 项，更新 `viewContracts`/`styles` 锁定 xterm、像素尺寸路径、palette 读取与 Host 路由）。`npm run typecheck`、Client+Host strict `--noUnusedLocals --noUnusedParameters`、`npm run build`、`git diff --check`、`npm audit --omit=dev --cache .npm-cache`（0 vulnerabilities）与 pack 通过。最终 Client **4,870.02 kB / gzip 1,538.79 kB**（0.24.0 为 5,731.12 / 1,808.46，移除 Ghostty WASM 后下降），pack **39 files**；仅有既有 PDF.js `import.meta` warning。
+- **真实 DSH Desktop `0.4.0-rc.1`（macOS）**：通过 `plugin_manager` 启用并载入 **0.25.2**；窗口状态栏显示「内嵌终端 · xterm.js」，当前本地终端正常显示 Catppuccin 深色背景（截图像素采样 `(31,30,46)`，近似配置 `#1e1e2e`，差异来自 JPEG），提示符与彩色段正常。用隔离的 `.tmp/yazi-live-fixture` 创建临时终端，`stty size` 首次为 `24 80`；修复后 yazi 文件列表、预览区与底部状态行完整铺到窗格底部，不再只占上方一小块。折叠再展开（中间构建）留下的同一 shell 与命令历史仍在，验证 live xterm park/restore 路径；最终像素修复不改变该路径。测试用临时窗口已通过 UI 关闭；最终磁盘 `workbench-state.json` 与操作前备份逐字节一致（4 工作区、7 apps：files1/editor1/session4/terminal1、原 active 工作区不变）。重载期间既有本地终端有一次已知的短暂 `ptyStart` 405，点击重试后恢复；没有向用户已有终端发送测试命令，也没有创建新 Session/工作区或修改文档。临时 yazi 夹具、截图裁片、日志与备份已删除。
+- **未验证边界**：未在真实 UI 重新打开一个 DSH 持久终端（`dsh-terminal`）验证配色/尺寸，只由代码、类型与契约测试覆盖；未实际验证其他终端应用（iTerm2/Terminal.app/Windows Terminal 等）的配置自动读取，它们回退 DSH token；未测 Windows/Linux/DSH Web、真实滚轮/选区/复制粘贴的回归或 xterm 下所有旧终端符号字形。无手动终端配色 UI，schema 不变。
 
 ## 0.24.0 兼容 DSH 0.4.0-rc.1
 

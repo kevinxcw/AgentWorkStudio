@@ -52,7 +52,7 @@ function encodeTerminalText(text: string): string {
 /**
  * Client-side lifetime of one local terminal. It is intentionally independent
  * of React: collapsing a window, hibernating a workspace or leaving workbench
- * mode only detaches the Ghostty renderer. The runtime keeps polling the Host
+ * mode only detaches the xterm renderer. The runtime keeps polling the Host
  * PTY into its replay cache so the process and output survive a remount.
  */
 export class LocalTerminalRuntime {
@@ -219,7 +219,7 @@ export class LocalTerminalRuntime {
   }
 
   /**
-   * Keep the live Ghostty engine (and its DOM node) parked while a window is
+   * Keep the live xterm engine (and its DOM node) parked while a window is
    * collapsed or hibernated. Output keeps flowing into that exact terminal
    * state, so waking reattaches the existing canvas instead of replaying ANSI.
    */

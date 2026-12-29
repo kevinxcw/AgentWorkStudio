@@ -3457,7 +3457,7 @@
   }
 }
 
-/* Ghostty terminal */
+/* Embedded xterm terminal */
 .aws-root .terminal-pane {
   position: relative;
   display: flex;
@@ -3489,52 +3489,30 @@
   height: 100%;
 }
 
+.aws-root .terminal-host-frame > .terminal-host {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+}
+
 .aws-root .terminal-host > div {
   width: 100%;
   height: 100%;
 }
 
+.aws-root .terminal-host .xterm {
+  width: 100%;
+  height: 100%;
+  background-color: inherit;
+}
+
+.aws-root .terminal-host .xterm-viewport {
+  background-color: transparent !important;
+}
+
 .aws-root .terminal-host canvas {
   display: block;
-}
-
-.aws-root .terminal-scrollbar {
-  position: absolute;
-  top: 4px;
-  right: 2px;
-  bottom: 30px;
-  z-index: 4;
-  width: 10px;
-  border-radius: 6px;
-  outline: none;
-  touch-action: none;
-  cursor: pointer;
-}
-
-.aws-root .terminal-scrollbar[hidden] {
-  display: none;
-}
-
-.aws-root .terminal-scrollbar:hover,
-.aws-root .terminal-scrollbar:focus-visible {
-  background: color-mix(in srgb, var(--aws-text-soft) 10%, transparent);
-}
-
-.aws-root .terminal-scrollbar-thumb {
-  position: absolute;
-  top: 0;
-  left: 2px;
-  right: 2px;
-  min-height: 24px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--aws-text-soft) 48%, transparent);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--aws-border) 55%, transparent);
-  pointer-events: none;
-}
-
-.aws-root .terminal-scrollbar:hover .terminal-scrollbar-thumb,
-.aws-root .terminal-scrollbar:focus-visible .terminal-scrollbar-thumb {
-  background: color-mix(in srgb, var(--aws-text-soft) 74%, transparent);
 }
 
 .aws-root .terminal-overlay {

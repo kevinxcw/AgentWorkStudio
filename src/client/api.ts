@@ -16,6 +16,7 @@ import type {
   BrowserCredentialSummary,
   BrowserHistoryEntry,
 } from '../shared/browserData'
+import type { TerminalThemeResponse } from '../shared/terminalTheme'
 
 export class WorkbenchApiError extends Error {}
 
@@ -121,6 +122,8 @@ export const workbenchApi = {
   ptyWrite: (key: string, data: string): Promise<unknown> => call('pty/write', { key, data }),
   ptyResize: (key: string, cols: number, rows: number): Promise<unknown> => call('pty/resize', { key, cols, rows }),
   ptyKill: (key: string): Promise<unknown> => call('pty/kill', { key }),
+  terminalTheme: (dark: boolean): Promise<TerminalThemeResponse | null> =>
+    call('terminal/theme', { dark }),
 }
 
 export function errorMessage(error: unknown): string {

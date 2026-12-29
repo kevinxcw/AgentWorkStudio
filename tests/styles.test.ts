@@ -30,10 +30,12 @@ describe('DSH typography compatibility', () => {
     expect(narrow).not.toContain('exit-workbench-button span')
   })
 
-  it('styles a visible terminal scrollbar and viewer zoom HUD', () => {
-    expect(css).toContain('.aws-root .terminal-scrollbar {')
-    expect(css).toContain('.aws-root .terminal-scrollbar[hidden]')
-    expect(css).toContain('.aws-root .terminal-scrollbar-thumb')
+  it('fills the terminal host with xterm and styles the viewer zoom HUD', () => {
+    expect(css).toContain('.aws-root .terminal-host .xterm {')
+    expect(css).toContain('.aws-root .terminal-host .xterm-viewport {')
+    expect(css).toContain('.aws-root .terminal-host-frame > .terminal-host {')
+    expect(css).toContain('position: absolute;')
+    expect(css).not.toContain('.aws-root .terminal-scrollbar')
     expect(css).toContain('.aws-root .viewer-zoom-hud')
     expect(css).toContain('--aws-sheet-zoom')
   })

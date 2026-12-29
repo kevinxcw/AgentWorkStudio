@@ -4,6 +4,7 @@ import { StateStore } from './stateStore.js'
 import { WorkbenchFiles } from './files.js'
 import { WorkbenchDocuments, type WorkbenchDocumentsOptions } from './documents.js'
 import { TerminalManager, type TerminalManagerOptions } from './terminals.js'
+import { readTerminalThemeFromSystem } from './terminalConfigTheme.js'
 import { openBrowserHandoff, type BrowserHandoffTarget } from './openUrl.js'
 import { isSafeBrowserUrl, safeBrowserUrl } from '../shared/browserAddress.js'
 import { browserCredentialOrigin } from '../shared/browserData.js'
@@ -231,6 +232,13 @@ export class WorkbenchHost {
       case 'pty/kill':
         this.terminals.kill(body.key)
         return { killed: true }
+      case 'terminal/theme':
+        return readTerminalThemeFromSystem({
+          home: this.home,
+          env: process.env,
+          platform: process.platform,
+          dark: body.dark === true,
+        })
       default:
         throw new Error('未知的工作台接口。')
     }

@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { FitAddon, Ghostty, Terminal } from 'ghostty-web'
+import { FitAddon } from '@xterm/addon-fit'
+import { Terminal } from '@xterm/xterm'
 import { AlertTriangle, LoaderCircle, RotateCcw } from 'lucide-react'
 import type { AppInstance } from '../../../shared/types'
 import {
@@ -7,9 +8,14 @@ import {
   useWorkbenchState,
   useWorkbenchTheme,
 } from '../components/WorkbenchContext'
-import { getGhostty } from './TerminalPane'
 import { terminalFontFamilyValue } from '../../../shared/workbenchSettings'
-import { terminalThemeFor } from './terminalTheme'
+import {
+  loadSystemTerminalTheme,
+  mergeTerminalTheme,
+  terminalThemeFor,
+  WorkbenchTerminalTheme,
+  workbenchThemeIsDark,
+} from './terminalTheme'
 
 interface DshTerminalViewLike {
   state: {
@@ -60,7 +66,7 @@ function messageOf(error: unknown): string {
 /**
  * A Workbench window over DSH's own persistent TerminalView model. It renders
  * the same Host process and bounded screen as the native Sidebar terminal,
- * using the workbench's bundled Ghostty VT renderer instead of xterm.js.
+ * using the workbench's bundled xterm.js renderer.
  * Closing this window follows the DSH terminal close handler (the process is
  * ended); an exited process keeps the window visible, like the native tab.
  */
@@ -100,6 +106,7 @@ function DshTerminalContent({
   const hostRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
+  const themeControllerRef = useRef<WorkbenchTerminalTheme | null>(null)
   const scheduleFitRef = useRef<() => void>(() => undefined)
   const lastRevisionRef = useRef(0)
   const [terminalReady, setTerminalReady] = useState(0)
@@ -141,16 +148,19 @@ function DshTerminalContent({
       if (disposed || !terminal || !fitAddon) return
       const hostElement = hostRef.current
       if (!hostElement || hostElement.clientWidth === 0 || hostElement.clientHeight === 0) return
+      const live = stateRef.current
+      if (!live.writable) return
+      let dimensions
       try {
-        fitAddon.fit()
+        dimensions = fitAddon.proposeDimensions()
       } catch {
         return
       }
-      const live = stateRef.current
-      if (!live.writable) return
+      if (!dimensions) return
       const environment = live.environment
-      const cols = environment ? Math.min(terminal.cols, environment.maxCols) : terminal.cols
-      const rows = environment ? Math.min(terminal.rows, environment.maxRows) : terminal.rows
+      const cols = Math.max(2, Math.min(dimensions.cols, environment?.maxCols ?? 500))
+      const rows = Math.max(1, Math.min(dimensions.rows, environment?.maxRows ?? 300))
+      if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows)
       if (cols >= 2 && rows >= 1 && live.info) {
         const info = live.info
         if (info.cols !== cols || info.rows !== rows) view.resize(cols, rows)
@@ -162,73 +172,65 @@ function DshTerminalContent({
     }
     scheduleFitRef.current = scheduleFit
 
-    void getGhostty()
-      .then((ghostty: Ghostty) => {
-        if (disposed) return
-        const initial = stateRef.current
-        terminal = new Terminal({
-          ghostty,
-          cols: 80,
-          rows: 24,
-          cursorBlink: terminalSettings.cursorBlink,
-          fontSize: terminalSettings.fontSize,
-          fontFamily: terminalFontFamilyValue(terminalSettings.fontFamily),
-          scrollback: terminalSettings.scrollback,
-          allowTransparency: false,
-          theme: terminalThemeFor(host),
-          disableStdin: !initial.writable,
-        })
-        fitAddon = new FitAddon()
-        terminal.loadAddon(fitAddon)
-        terminal.open(host)
-        dataSubscription = terminal.onData((data) => {
-          const live = stateRef.current
-          if (!live.writable) return
-          try {
-            view.write(
-              data,
-              performance.now() - gestureAt < TYPED_INPUT_WINDOW_MS && !FOCUS_REPORTS.has(data),
-            )
-          } catch (error) {
-            setTerminalError(messageOf(error))
-          }
-        })
-        titleSubscription = terminal.onTitleChange((title) => {
-          if (!title) return
-          // Keep the pane title useful while the DSH title update is in flight.
-          host.title = title
-        })
-        terminalRef.current = terminal
-        fitAddonRef.current = fitAddon
-        setTerminalReady((value) => value + 1)
-        resizeObserver = new ResizeObserver(scheduleFit)
-        resizeObserver.observe(host)
-        if (typeof document !== 'undefined' && document.fonts) {
-          void document.fonts.ready.then(() => {
-            if (disposed || !terminal) return
-            try {
-              const options = terminal.options as unknown as { fontFamily: string }
-              options.fontFamily = 'monospace'
-            options.fontFamily = terminalFontFamilyValue(terminalSettings.fontFamily)
-            } catch {
-              // A disposed terminal or a library without mutable options.
-            }
-            scheduleFit()
-          }).catch(() => undefined)
+    const initial = stateRef.current
+    terminal = new Terminal({
+      cols: 80,
+      rows: 24,
+      cursorBlink: terminalSettings.cursorBlink,
+      fontSize: terminalSettings.fontSize,
+      fontFamily: terminalFontFamilyValue(terminalSettings.fontFamily),
+      scrollback: terminalSettings.scrollback,
+      allowTransparency: false,
+      theme: terminalThemeFor(host),
+      disableStdin: !initial.writable,
+    })
+    fitAddon = new FitAddon()
+    terminal.loadAddon(fitAddon)
+    terminal.open(host)
+    terminal.textarea?.setAttribute('aria-label', 'DSH 终端输入')
+    themeControllerRef.current = new WorkbenchTerminalTheme(terminal)
+    themeControllerRef.current.update(terminalThemeFor(host))
+    dataSubscription = terminal.onData((data) => {
+      const live = stateRef.current
+      if (!live.writable) return
+      try {
+        view.write(
+          data,
+          performance.now() - gestureAt < TYPED_INPUT_WINDOW_MS && !FOCUS_REPORTS.has(data),
+        )
+      } catch (error) {
+        setTerminalError(messageOf(error))
+      }
+    })
+    titleSubscription = terminal.onTitleChange((title) => {
+      if (!title) return
+      // Keep the pane title useful while the DSH title update is in flight.
+      host.title = title
+    })
+    terminalRef.current = terminal
+    fitAddonRef.current = fitAddon
+    setTerminalReady((value) => value + 1)
+    resizeObserver = new ResizeObserver(scheduleFit)
+    resizeObserver.observe(host)
+    if (typeof document !== 'undefined' && document.fonts) {
+      void document.fonts.ready.then(() => {
+        if (disposed || !terminal) return
+        try {
+          const options = terminal.options
+          options.fontFamily = 'monospace'
+          options.fontFamily = terminalFontFamilyValue(terminalSettings.fontFamily)
+        } catch {
+          // A disposed terminal can reject option updates.
         }
         scheduleFit()
-        if (host.clientWidth > 0 && host.clientHeight > 0 && initial.writable) {
-          requestAnimationFrame(() => {
-            if (!disposed) terminal?.focus()
-          })
-        }
+      }).catch(() => undefined)
+    }
+    scheduleFit()
+    if (host.clientWidth > 0 && host.clientHeight > 0 && initial.writable) {
+      requestAnimationFrame(() => {
+        if (!disposed) terminal?.focus()
       })
-      .catch((error: unknown) => {
-        if (!disposed) {
-          setTerminalError(messageOf(error))
-          setTerminalReady((value) => value + 1)
-        }
-      })
+    }
 
     return () => {
       disposed = true
@@ -239,9 +241,12 @@ function DshTerminalContent({
       }
       dataSubscription?.dispose()
       titleSubscription?.dispose()
+      themeControllerRef.current?.dispose()
+      themeControllerRef.current = null
       terminalRef.current = null
       fitAddonRef.current = null
       scheduleFitRef.current = () => undefined
+      host.style.backgroundColor = ''
       try {
         terminal?.dispose()
       } catch {
@@ -249,13 +254,47 @@ function DshTerminalContent({
       }
       host.replaceChildren()
     }
+  }, [view])
+
+  useEffect(() => {
+    const host = hostRef.current
+    const controller = themeControllerRef.current
+    if (!host || !controller) return
+    let cancelled = false
+    const fallback = terminalThemeFor(host)
+    const apply = (next: ReturnType<typeof terminalThemeFor>) => {
+      if (cancelled) return
+      controller.update(next)
+      host.style.backgroundColor = next.background ?? ''
+    }
+    apply(fallback)
+    void loadSystemTerminalTheme(workbenchThemeIsDark(theme)).then((local) => {
+      apply(mergeTerminalTheme(fallback, local))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [theme, terminalReady, view])
+
+  useEffect(() => {
+    const terminal = terminalRef.current
+    if (!terminal) return
+    try {
+      terminal.options.cursorBlink = terminalSettings.cursorBlink
+      terminal.options.fontSize = terminalSettings.fontSize
+      terminal.options.fontFamily = terminalFontFamilyValue(terminalSettings.fontFamily)
+      terminal.options.scrollback = terminalSettings.scrollback
+    } catch {
+      return
+    }
+    scheduleFitRef.current()
   }, [
-    theme,
-    view,
+    terminalReady,
     terminalSettings.cursorBlink,
     terminalSettings.fontFamily,
     terminalSettings.fontSize,
     terminalSettings.scrollback,
+    view,
   ])
 
   useEffect(() => {
@@ -280,13 +319,13 @@ function DshTerminalContent({
     }
     const payload = render.frame.type === 'snapshot' ? render.frame.screen : render.frame.data
     if (payload.length === 0) {
-      // Ghostty's WASM writer cannot allocate a zero-byte slice. A fresh
-      // background terminal legitimately opens with an empty snapshot; the
-      // acknowledgement is still required before DSH will stream output.
+      // A fresh background terminal legitimately opens with an empty snapshot;
+      // the acknowledgement is still required before DSH will stream output.
       view.acknowledge(render.revision)
     } else {
       terminal.write(payload, () => { view.acknowledge(render.revision) })
     }
+    if (render.frame.type === 'snapshot') scheduleFitRef.current()
   }, [state.render, terminalReady, view])
 
   const phase = state.phase

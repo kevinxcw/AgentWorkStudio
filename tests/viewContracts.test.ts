@@ -22,16 +22,27 @@ describe('view interaction contracts', () => {
     expect(read('src/client/ui/panes/TerminalPane.tsx')).not.toContain('event.ctrlKey')
   })
 
-  it('uses a Nerd Font / CJK terminal fallback stack and renders a DOM scrollbar', () => {
-    const source = read('src/client/ui/panes/TerminalPane.tsx')
-    expect(source).toContain('JetBrainsMono Nerd Font Mono')
-    expect(source).toContain('JetBrainsMonoNL Nerd Font Mono')
-    expect(source).toContain('Sarasa Mono SC')
-    expect(source).toContain('data-testid="terminal-scrollbar"')
-    expect(source).toContain('activeTerminal.scrollToLine')
-    expect(source).toContain('window.setInterval(updateScrollbar')
-    expect(source).toContain('role="scrollbar"')
-    expect(source).not.toContain('onRender(updateScrollbar)')
+  it('uses xterm.js with FitAddon and a terminal-configured palette instead of Ghostty', () => {
+    const local = read('src/client/ui/panes/TerminalPane.tsx')
+    const dsh = read('src/client/ui/panes/DshTerminalPane.tsx')
+    for (const source of [local, dsh]) {
+      expect(source).toContain("from '@xterm/xterm'")
+      expect(source).toContain("from '@xterm/addon-fit'")
+      expect(source).not.toContain('ghostty-web')
+      expect(source).toContain('loadSystemTerminalTheme')
+    }
+    expect(local).toContain('JetBrainsMono Nerd Font Mono')
+    expect(local).toContain('JetBrainsMonoNL Nerd Font Mono')
+    expect(local).toContain('Sarasa Mono SC')
+    expect(local).toContain("'terminal-xterm'")
+    expect(local).toContain('fitAddon.fit()')
+    expect(local).toContain('owner.style.width = `${width}px`')
+    expect(local).toContain('owner.style.height = `${height}px`')
+    expect(local).toContain('resizeObserver.observe(host)')
+    expect(local).not.toContain('terminal-scrollbar')
+    expect(read('src/client/ui/panes/terminalTheme.ts')).toContain('workbenchApi.terminalTheme')
+    expect(read('package.json')).not.toContain('ghostty-web')
+    expect(read('src/client/index.tsx')).toContain("@xterm/xterm/css/xterm.css?raw")
   })
 
   it('keeps PDF zoom off the global-state hot path and swaps finished canvases', () => {

@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { FitAddon, Ghostty, Terminal } from 'ghostty-web'
-import ghosttyWasmUrl from '../../assets/ghostty-vt.wasm?url'
+import { FitAddon } from '@xterm/addon-fit'
+import { Terminal } from '@xterm/xterm'
 import { AlertTriangle, LoaderCircle, RotateCcw } from 'lucide-react'
 import { baseName } from '../state/workbench'
 import {
@@ -10,15 +10,18 @@ import {
 } from '../components/WorkbenchContext'
 import {
   terminalFontFamilyValue,
-  type TerminalSettings,
 } from '../../../shared/workbenchSettings'
 import {
   decodeTerminalChunk,
   getLocalTerminalRuntime,
 } from '../runtime/localTerminalRuntime'
-import { terminalThemeFor } from './terminalTheme'
-
-let ghosttyPromise: Promise<Ghostty> | null = null
+import {
+  loadSystemTerminalTheme,
+  mergeTerminalTheme,
+  terminalThemeFor,
+  WorkbenchTerminalTheme,
+  workbenchThemeIsDark,
+} from './terminalTheme'
 
 /**
  * Prefer an installed Nerd Font Mono for stable single-cell Powerline and
@@ -40,11 +43,6 @@ export const TERMINAL_FONT_FAMILY = [
 
 export const TERMINAL_FONT_SIZE = 13
 
-export function getGhostty(): Promise<Ghostty> {
-  if (!ghosttyPromise) ghosttyPromise = Ghostty.load(ghosttyWasmUrl)
-  return ghosttyPromise
-}
-
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -54,21 +52,19 @@ interface ParkedTerminalView {
   terminal: Terminal
   owner: HTMLDivElement
   fitAddon: FitAddon
+  theme: WorkbenchTerminalTheme
   inputSubscription: { dispose(): void }
   unsubscribeRuntime: () => void
   dispose: () => void
 }
 
 const parkedTerminalViews = new Map<string, ParkedTerminalView>()
-const themeIdentities = new WeakMap<object, number>()
-let nextThemeIdentity = 1
 let terminalParkingLot: HTMLDivElement | null = null
 
 /**
- * A detached canvas can lose its painted backing / line-editor layout when a
- * window is later reattached. Keep parked engines connected to the document in
- * an inert, invisible 1px lot outside the workbench instead; the pane body is
- * still genuinely unmounted and the layout tree never measures the lot.
+ * Keep parked xterm engines connected to the document in an inert, invisible
+ * 1px lot outside the workbench instead. The pane body is still genuinely
+ * unmounted and the layout tree never measures the lot.
  */
 function getTerminalParkingLot(): HTMLDivElement {
   if (terminalParkingLot?.isConnected) return terminalParkingLot
@@ -91,30 +87,10 @@ function getTerminalParkingLot(): HTMLDivElement {
   return lot
 }
 
-function identityForTheme(theme: unknown): string {
-  if ((typeof theme === 'object' && theme !== null) || typeof theme === 'function') {
-    const object = theme as object
-    let id = themeIdentities.get(object)
-    if (id === undefined) {
-      id = nextThemeIdentity++
-      themeIdentities.set(object, id)
-    }
-    return `object:${id}`
-  }
-  return `value:${String(theme)}`
-}
-
-function terminalViewKey(
-  theme: unknown,
-  settings: TerminalSettings,
-  generation: number,
-): string {
-  // Font size/family and cursor blink are mutable Terminal options applied in
-  // place on wake. Scrollback bounds are fixed when the VT is created, so the
-  // new value takes effect on the next fresh renderer without tearing down a
-  // live shell screen merely for changing a preference.
-  void settings.scrollback
-  return [generation, identityForTheme(theme)].join('|')
+function terminalViewKey(generation: number): string {
+  // xterm applies palette/font/scrollback changes in place on the live engine.
+  // Only a restart of the underlying shell requires a fresh renderer.
+  return String(generation)
 }
 
 export const TerminalPane = memo(function TerminalPane({
@@ -133,8 +109,6 @@ export const TerminalPane = memo(function TerminalPane({
   const theme = useWorkbenchTheme()
   const startDirectory = app?.kind === 'terminal' ? app.directory : undefined
   const hostRef = useRef<HTMLDivElement>(null)
-  const scrollTrackRef = useRef<HTMLDivElement>(null)
-  const scrollThumbRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const [renderError, setRenderError] = useState<string | null>(null)
   const [rendererAttempt, setRendererAttempt] = useState(0)
@@ -184,146 +158,61 @@ export const TerminalPane = memo(function TerminalPane({
     let terminal: Terminal | null = null
     let owner: HTMLDivElement | null = null
     let fitAddon: FitAddon | null = null
+    let themeController: WorkbenchTerminalTheme | null = null
     let inputSubscription: { dispose(): void } | undefined
     let unsubscribeRuntime: (() => void) | undefined
     let resizeSubscription: { dispose(): void } | undefined
-    let scrollSubscription: { dispose(): void } | undefined
     let resizeObserver: ResizeObserver | undefined
-    let scrollbarObserver: ResizeObserver | undefined
-    let scrollbarTimer = 0
     let fitFrame = 0
     let fitRetryTimer = 0
-    let needsFullRepaint = false
 
-    const viewKey = terminalViewKey(theme, terminalSettings, generation)
+    const viewKey = terminalViewKey(generation)
     const canReuse = runtime.claimView(viewKey)
     const parked = canReuse ? parkedTerminalViews.get(paneId) : undefined
     if (parked) parkedTerminalViews.delete(paneId)
 
-    const scrollTrack = scrollTrackRef.current
-    const scrollThumb = scrollThumbRef.current
-
-    const updateScrollbar = () => {
-      if (!scrollTrack || !scrollThumb) return
-      const activeTerminal = terminal
-      if (!activeTerminal) {
-        scrollTrack.hidden = true
-        return
+    const applyTheme = () => {
+      if (!terminal || !themeController || !owner) return
+      const fallback = terminalThemeFor(host)
+      const apply = (next: ReturnType<typeof terminalThemeFor>) => {
+        themeController?.update(next)
+        host.style.backgroundColor = next.background ?? ''
+        if (owner) owner.style.backgroundColor = next.background ?? ''
       }
-      let scrollback = 0
-      let viewportY = 0
+      apply(fallback)
+      void loadSystemTerminalTheme(workbenchThemeIsDark(theme)).then((local) => {
+        if (disposed) return
+        apply(mergeTerminalTheme(fallback, local))
+      })
+    }
+
+    const applyOptions = () => {
+      if (!terminal) return
       try {
-        scrollback = activeTerminal.getScrollbackLength()
-        viewportY = activeTerminal.getViewportY()
+        terminal.options.cursorBlink = terminalSettings.cursorBlink
+        terminal.options.fontSize = terminalSettings.fontSize
+        terminal.options.fontFamily = terminalFontFamilyValue(terminalSettings.fontFamily)
+        terminal.options.scrollback = terminalSettings.scrollback
       } catch {
-        scrollTrack.hidden = true
-        return
+        // A disposed terminal can reject option updates during teardown.
       }
-      if (scrollback <= 0) {
-        scrollTrack.hidden = true
-        return
-      }
-      // Hidden elements report clientHeight 0; reveal before measuring so a
-      // terminal that gains scrollback later can leave the hidden state.
-      scrollTrack.hidden = false
-      const rows = Math.max(1, activeTerminal.rows)
-      const total = scrollback + rows
-      const trackHeight = scrollTrack.clientHeight
-      if (trackHeight <= 0) return
-      const thumbHeight = Math.max(24, Math.min(trackHeight, (rows / total) * trackHeight))
-      const maxTop = Math.max(0, trackHeight - thumbHeight)
-      const offset = Math.max(0, Math.min(scrollback, scrollback - viewportY))
-      const top = scrollback > 0 ? (offset / scrollback) * maxTop : 0
-      scrollThumb.style.height = `${thumbHeight}px`
-      scrollThumb.style.transform = `translateY(${top}px)`
-      scrollTrack.style.setProperty('--aws-terminal-thumb-max', `${maxTop}px`)
-      scrollTrack.dataset.scrollback = String(scrollback)
-      scrollTrack.dataset.viewportY = String(Math.round(viewportY))
-      scrollTrack.setAttribute('aria-valuemax', String(scrollback))
-      scrollTrack.setAttribute('aria-valuenow', String(Math.round(offset)))
-      scrollTrack.setAttribute(
-        'aria-valuetext',
-        `${Math.round(offset)} / ${scrollback} 行`,
-      )
     }
-
-    const scrollFromPointer = (clientY: number, grabOffset: number) => {
-      const activeTerminal = terminal
-      if (!activeTerminal || !scrollTrack || !scrollThumb) return
-      const trackHeight = scrollTrack.clientHeight
-      const thumbHeight = scrollThumb.getBoundingClientRect().height
-      const maxTop = Math.max(0, trackHeight - thumbHeight)
-      const top = Math.max(0, Math.min(maxTop, clientY - scrollTrack.getBoundingClientRect().top - grabOffset))
-      const ratio = maxTop > 0 ? top / maxTop : 0
-      const scrollback = activeTerminal.getScrollbackLength()
-      activeTerminal.scrollToLine(Math.round(scrollback * (1 - ratio)))
-      updateScrollbar()
-    }
-
-    const onScrollPointerDown = (event: PointerEvent) => {
-      if (event.button !== 0 || !scrollTrack || !scrollThumb || !terminal) return
-      if (scrollTrack.hidden) return
-      event.preventDefault()
-      event.stopPropagation()
-      const thumbRect = scrollThumb.getBoundingClientRect()
-      const clickedThumb = event.clientY >= thumbRect.top && event.clientY <= thumbRect.bottom
-      const grabOffset = clickedThumb ? event.clientY - thumbRect.top : thumbRect.height / 2
-      if (!clickedThumb) scrollFromPointer(event.clientY, grabOffset)
-      const pointerId = event.pointerId
-      try {
-        scrollTrack.setPointerCapture(pointerId)
-      } catch {
-        // capture is an enhancement; pointer move still works while inside
-      }
-      const move = (moveEvent: PointerEvent) => {
-        if (moveEvent.pointerId === pointerId) scrollFromPointer(moveEvent.clientY, grabOffset)
-      }
-      const finish = () => {
-        scrollTrack.removeEventListener('pointermove', move)
-        scrollTrack.removeEventListener('pointerup', finish)
-        scrollTrack.removeEventListener('pointercancel', finish)
-        try {
-          scrollTrack.releasePointerCapture(pointerId)
-        } catch {
-          // already released
-        }
-      }
-      scrollTrack.addEventListener('pointermove', move)
-      scrollTrack.addEventListener('pointerup', finish)
-      scrollTrack.addEventListener('pointercancel', finish)
-    }
-
-    scrollTrack?.addEventListener('pointerdown', onScrollPointerDown)
-    setRenderError(null)
-    if (scrollTrack) scrollTrack.hidden = true
 
     const fitNow = () => {
-      if (disposed) return
+      if (disposed || !terminal || !fitAddon || !owner) return
+      const width = host.clientWidth
+      const height = host.clientHeight
+      if (width === 0 || height === 0) return
+      // FitAddon reads the computed height/width of xterm's parent element.
+      // Give the extra frame wrapper an explicit pixel box first so that a
+      // percentage height in the flex column can never collapse to the
+      // terminal's initial 80x24 content height.
+      owner.style.width = `${width}px`
+      owner.style.height = `${height}px`
       try {
-        fitAddon?.fit()
+        fitAddon.fit()
       } catch {
-        // The host can briefly have zero size while a panel is hidden.
-      }
-      // FitAddon ignores fits for ~50ms after a resize. A visible initial mount
-      // can hit that guard, so re-check once after it has settled.
-      clearTimeout(fitRetryTimer)
-      fitRetryTimer = window.setTimeout(() => {
-        if (disposed) return
-        try {
-          fitAddon?.fit()
-        } catch {
-          // the pane was hidden or disposed in between
-        }
-      }, 70)
-      if (needsFullRepaint && terminal?.renderer && terminal.wasmTerm) {
-        needsFullRepaint = false
-        terminal.renderer.clear()
-        terminal.renderer.render(
-          terminal.wasmTerm,
-          true,
-          terminal.getViewportY(),
-          terminal,
-        )
+        // The pane can briefly have zero size while hidden.
       }
     }
 
@@ -337,119 +226,96 @@ export const TerminalPane = memo(function TerminalPane({
       runtime.resize(Math.max(2, activeTerminal.cols || 80), Math.max(1, activeTerminal.rows || 24))
       resizeSubscription = activeTerminal.onResize(({ cols, rows }) => {
         runtime.resize(cols, rows)
-        requestAnimationFrame(updateScrollbar)
       })
-      scrollSubscription = activeTerminal.onScroll(updateScrollbar)
-      // ghostty-web's internal render loop does not emit onRender, so keep
-      // the DOM scrollbar synchronized with scrollback changes on a light
-      // interval. onScroll handles immediate wheel/thumb feedback.
-      scrollbarTimer = window.setInterval(updateScrollbar, 120)
-      updateScrollbar()
       resizeObserver = new ResizeObserver(scheduleFit)
-      resizeObserver.observe(owner as HTMLDivElement)
-      if (typeof ResizeObserver !== 'undefined' && scrollTrack) {
-        scrollbarObserver = new ResizeObserver(updateScrollbar)
-        scrollbarObserver.observe(scrollTrack)
-      }
+      resizeObserver.observe(host)
       if (typeof document !== 'undefined' && document.fonts) {
         const remeasure = () => {
           if (disposed || !terminal) return
           try {
-            const options = terminal.options as any
+            const options = terminal.options
             options.fontFamily = 'monospace'
             options.fontFamily = terminalFontFamilyValue(terminalSettings.fontFamily)
-            scheduleFit()
           } catch {
-            // A disposed terminal or a library without mutable options.
+            // A disposed terminal can reject option updates.
           }
+          scheduleFit()
         }
         void document.fonts.ready.then(remeasure).catch(() => undefined)
       }
       scheduleFit()
+      // xterm can finish its first font/render measurement just after the
+      // initial animation frame. Re-run one bounded fit so a freshly opened
+      // pane never keeps the 80x24 constructor grid until a manual resize.
+      window.clearTimeout(fitRetryTimer)
+      fitRetryTimer = window.setTimeout(scheduleFit, 120)
       activeTerminal.focus()
     }
 
     if (parked) {
-      // Rewake the exact live engine: the same canvas, scrollback, cursor,
+      // Rewake the exact live engine: the same buffer, scrollback, cursor,
       // alternate-screen state and running shell. Only React chrome remounted.
       terminal = parked.terminal
       owner = parked.owner
       fitAddon = parked.fitAddon
+      themeController = parked.theme
       inputSubscription = parked.inputSubscription
       unsubscribeRuntime = parked.unsubscribeRuntime
-      needsFullRepaint = true
-      try {
-        const options = terminal.options as any
-        options.cursorBlink = terminalSettings.cursorBlink
-        options.fontSize = terminalSettings.fontSize
-        options.fontFamily = terminalFontFamilyValue(terminalSettings.fontFamily)
-      } catch {
-        // Older/library-terminated option proxies fall back to fresh replay.
-      }
-      // A rebuilt owner frame receives the original interactive node again.
       host.replaceChildren(owner)
-      try {
-        fitAddon.fit()
-      } catch {
-        // A layout tick will refit through ResizeObserver below.
-      }
+      applyOptions()
+      applyTheme()
       attachDom(terminal)
+      terminal.refresh(0, Math.max(0, terminal.rows - 1))
     } else {
       owner = document.createElement('div')
       owner.className = 'terminal-host'
-      owner.dataset.testid = 'ghostty-terminal'
+      owner.dataset.testid = 'terminal-xterm'
       owner.dataset.workbenchKeyboardPassthrough = 'true'
       host.replaceChildren(owner)
-      void getGhostty()
-        .then((ghostty: Ghostty) => {
-          if (disposed || !owner) return
-          terminal = new Terminal({
-            ghostty,
-            cols: 80,
-            rows: 24,
-            cursorBlink: terminalSettings.cursorBlink,
-            fontSize: terminalSettings.fontSize,
-            fontFamily: terminalFontFamilyValue(terminalSettings.fontFamily),
-            scrollback: terminalSettings.scrollback,
-            allowTransparency: false,
-            theme: terminalThemeFor(owner),
-          })
-          fitAddon = new FitAddon()
-          terminal.loadAddon(fitAddon)
-          terminal.open(owner)
-          fitAddon.fit()
+      const initialTheme = terminalThemeFor(host)
+      try {
+        terminal = new Terminal({
+          cols: 80,
+          rows: 24,
+          cursorBlink: terminalSettings.cursorBlink,
+          fontSize: terminalSettings.fontSize,
+          fontFamily: terminalFontFamilyValue(terminalSettings.fontFamily),
+          scrollback: terminalSettings.scrollback,
+          allowTransparency: false,
+          theme: initialTheme,
+        })
+      } catch (caught) {
+        setRenderError(messageOf(caught))
+        return
+      }
+      fitAddon = new FitAddon()
+      terminal.loadAddon(fitAddon)
+      terminal.open(owner)
+      terminal.textarea?.setAttribute('aria-label', '终端输入')
+      themeController = new WorkbenchTerminalTheme(terminal)
+      terminalRef.current = terminal
 
-          // First mount builds the screen from the raw byte cache. Normal
-          // collapse/idle hibernation instead parks and restores the live
-          // engine above, which also reproduces dynamic line-editor redraws.
-          const cached = runtime.getChunks()
-          for (const chunk of cached) terminal.write(decodeTerminalChunk(chunk))
-          unsubscribeRuntime = runtime.subscribeData((chunk) => {
-            // Deliberately independent of this React effect's `disposed` flag:
-            // while parked, output must keep updating the live Ghostty model so
-            // returning to the pane shows everything that ran meanwhile.
-            if (!runtime.isDisposed()) terminal?.write(decodeTerminalChunk(chunk))
-          })
-          inputSubscription = terminal.onData((data) => runtime.queueWrite(data))
-          attachDom(terminal)
-        })
-        .catch((caught) => {
-          if (!disposed) setRenderError(messageOf(caught))
-        })
+      // First mount builds the screen from the raw byte cache. Normal
+      // collapse/idle hibernation instead parks and restores the live engine.
+      const cached = runtime.getChunks()
+      for (const chunk of cached) terminal.write(decodeTerminalChunk(chunk))
+      unsubscribeRuntime = runtime.subscribeData((chunk) => {
+        // Deliberately independent of this React effect's `disposed` flag:
+        // while parked, output must keep updating the live terminal so
+        // returning to the pane shows everything that ran meanwhile.
+        if (!runtime.isDisposed()) terminal?.write(decodeTerminalChunk(chunk))
+      })
+      inputSubscription = terminal.onData((data) => runtime.queueWrite(data))
+      applyTheme()
+      attachDom(terminal)
     }
 
     return () => {
       disposed = true
-      clearTimeout(fitRetryTimer)
-      clearInterval(scrollbarTimer)
       cancelAnimationFrame(fitFrame)
+      window.clearTimeout(fitRetryTimer)
       resizeObserver?.disconnect()
-      scrollbarObserver?.disconnect()
-      scrollTrack?.removeEventListener('pointerdown', onScrollPointerDown)
       resizeSubscription?.dispose()
-      scrollSubscription?.dispose()
-      needsFullRepaint = false
-      scrollbarObserver = undefined
       resizeObserver = undefined
       terminalRef.current = null
 
@@ -458,11 +324,13 @@ export const TerminalPane = memo(function TerminalPane({
         || !terminal
         || !owner
         || !fitAddon
+        || !themeController
         || !inputSubscription
         || !unsubscribeRuntime
       ) {
         unsubscribeRuntime?.()
         inputSubscription?.dispose()
+        themeController?.dispose()
         try {
           terminal?.dispose()
         } catch {
@@ -477,12 +345,14 @@ export const TerminalPane = memo(function TerminalPane({
         terminal,
         owner,
         fitAddon,
+        theme: themeController,
         inputSubscription,
         unsubscribeRuntime,
         dispose: () => {
           if (parkedTerminalViews.get(paneId) === parkedView) parkedTerminalViews.delete(paneId)
           unsubscribeRuntime?.()
           inputSubscription?.dispose()
+          themeController?.dispose()
           try {
             terminal?.dispose()
           } catch {
@@ -493,7 +363,7 @@ export const TerminalPane = memo(function TerminalPane({
       }
       parkedTerminalViews.set(paneId, parkedView)
       runtime.parkView(viewKey, parkedView.dispose)
-      // Keep the live canvas connected for renderer fidelity while leaving the
+      // Keep the live engine connected for renderer fidelity while leaving the
       // workbench layout and accessibility tree completely.
       getTerminalParkingLot().append(owner)
     }
@@ -537,37 +407,10 @@ export const TerminalPane = memo(function TerminalPane({
       data-workbench-keyboard-passthrough="true"
     >
       <div ref={hostRef} className="terminal-host-frame" />
-      <div
-        ref={scrollTrackRef}
-        className="terminal-scrollbar"
-        role="scrollbar"
-        aria-label="终端滚动条"
-        aria-orientation="vertical"
-        aria-valuemin={0}
-        aria-valuemax={0}
-        aria-valuenow={0}
-        tabIndex={0}
-        hidden
-        data-testid="terminal-scrollbar"
-        onKeyDown={(event) => {
-          const activeTerminal = terminalRef.current
-          if (!activeTerminal) return
-          if (event.key === 'ArrowUp') activeTerminal.scrollLines(-1)
-          else if (event.key === 'ArrowDown') activeTerminal.scrollLines(1)
-          else if (event.key === 'PageUp') activeTerminal.scrollLines(-activeTerminal.rows)
-          else if (event.key === 'PageDown') activeTerminal.scrollLines(activeTerminal.rows)
-          else if (event.key === 'Home') activeTerminal.scrollToTop()
-          else if (event.key === 'End') activeTerminal.scrollToBottom()
-          else return
-          event.preventDefault()
-        }}
-      >
-        <div ref={scrollThumbRef} className="terminal-scrollbar-thumb" />
-      </div>
       {displayStatus === 'starting' && (
         <div className="terminal-overlay" role="status">
           <LoaderCircle size={17} className="spin" aria-hidden="true" />
-          <span>正在启动 Ghostty 终端…</span>
+          <span>正在启动终端…</span>
         </div>
       )}
       {displayStatus === 'failed' && (
@@ -581,7 +424,7 @@ export const TerminalPane = memo(function TerminalPane({
         </div>
       )}
       <div className="terminal-statusbar">
-        <span className="terminal-engine">Ghostty VT · WASM</span>
+        <span className="terminal-engine">内嵌终端 · xterm.js</span>
         <span className={`terminal-status-text status-${displayStatus}`}>{statusText}</span>
         <span className="terminal-spacer" />
         {shellName && (

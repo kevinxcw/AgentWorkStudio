@@ -6,7 +6,7 @@ const KIND_LABEL: Record<AppKind, string> = {
   editor: '文本编辑器',
   image: '图片',
   document: '文档',
-  terminal: 'Ghostty 终端',
+  terminal: '终端',
   'dsh-terminal': 'DSH 终端',
   browser: '浏览器',
   session: 'DSH 会话',
