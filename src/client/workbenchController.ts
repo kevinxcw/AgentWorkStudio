@@ -1,5 +1,6 @@
 import type { WindowPlacement, WorkbenchState } from '../shared/types'
 import { errorMessage, workbenchApi } from './api'
+import { createServiceContext } from './services'
 import { PANEL_KEY } from './constants'
 import { normalizeAbsolutePath } from '../shared/paths'
 import { collectPaneIds, largestPaneId } from './ui/state/layout'
@@ -103,7 +104,11 @@ export class WorkbenchController {
   private lastViewedSession: ViewedSessionTarget | undefined
   private readonly viewedSessionWarnings = new Set<string>()
 
-  constructor(private readonly ctx: any) {}
+  private readonly ctx: any
+
+  constructor(ctx: any) {
+    this.ctx = createServiceContext(ctx)
+  }
 
   getSnapshot = (): ControllerSnapshot => this.snapshot
 

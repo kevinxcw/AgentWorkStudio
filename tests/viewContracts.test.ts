@@ -433,6 +433,24 @@ describe('view interaction contracts', () => {
     expect(css).not.toContain('.aws-root .aws-snap-preview')
   })
 
+  it('resolves long-lived DSH services without relying on an active shadow context', () => {
+    const services = read('src/client/services.ts')
+    const controller = read('src/client/workbenchController.ts')
+    const sidebar = read('src/client/sidebarRightBridge.ts')
+    const native = read('src/client/nativeBridge.ts')
+    const index = read('src/client/index.tsx')
+    expect(services).toContain('export function readService')
+    expect(services).toContain('export function createServiceContext')
+    expect(services).toContain('ctx.get(name)')
+    expect(controller).toContain("import { createServiceContext } from './services'")
+    expect(controller).toContain('this.ctx = createServiceContext(ctx)')
+    expect(sidebar).toContain('new SidebarRightBridge(services, controller, sidebar)')
+    expect(native).toContain('const services = createServiceContext(ctx)')
+    expect(index).toContain("readService<any>(ctx, 'uiWorkspace')?.openWorkspace?.(workspaceId, adopt)")
+    expect(index).not.toContain('ctx.slots.')
+    expect(index).not.toContain('ctx.uiWorkspace.')
+  })
+
   it('keeps durable workspace numbers internal and hides them from visible titles', () => {
     const panel = read('src/client/ui/WorkbenchPanel.tsx')
     const surface = read('src/client/ui/components/PageSurface.tsx')

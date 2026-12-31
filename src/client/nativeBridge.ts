@@ -1,6 +1,7 @@
 import { createElement, useEffect, useSyncExternalStore } from 'react'
 import { PANEL_KEY } from './constants'
 import type { WorkbenchController } from './workbenchController'
+import { createServiceContext } from './services'
 
 interface BridgeRecord {
   original: (props: any) => any
@@ -33,6 +34,7 @@ export function installNativeBridge(
   controller: WorkbenchController,
 ): () => void {
   const records = new Map<any, BridgeRecord>()
+  const services = createServiceContext(ctx)
 
   const wrapEntry = (entry: any): void => {
     const panelId = entry?.options?.key
@@ -74,14 +76,14 @@ export function installNativeBridge(
 
   const wrapActiveEntries = (): void => {
     const entries =
-      typeof ctx.slots.entriesOfSlot === 'function'
-        ? ctx.slots.entriesOfSlot('main')
-        : ctx.slots.entries('main')
+      typeof services.slots.entriesOfSlot === 'function'
+        ? services.slots.entriesOfSlot('main')
+        : services.slots.entries('main')
     for (const entry of entries) wrapEntry(entry)
   }
 
   wrapActiveEntries()
-  const unsubscribe = ctx.slots.subscribe('main', () => wrapActiveEntries())
+  const unsubscribe = services.slots.subscribe('main', () => wrapActiveEntries())
   return () => {
     unsubscribe?.()
     for (const [entry, record] of records) {

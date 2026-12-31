@@ -2,7 +2,7 @@
 
 Agent Work Studio 给 DSH 加上平铺式工作台，让你在同一个主区域里并排使用真实会话、文件、编辑器、终端和网页，不必在多个窗口间来回切换。
 
-> 当前发布版本 `0.25.3`（文档更新，运行时代码与 `0.25.2` 相同），已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证，并已发布到 [npm](https://www.npmjs.com/package/dsh-agent-work-studio)。本地工作树另有尚未发布的界面与动效优化，详见 [STATUS.md](docs/STATUS.md)。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前发布版本 `0.25.3`（文档更新，运行时代码与 `0.25.2` 相同），已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证，并已发布到 [npm](https://www.npmjs.com/package/dsh-agent-work-studio)。本地工作树另有尚未发布的界面、动效与 DSH `0.4.0-rc.2` 兼容更新（修复 Cordis 4.3 的服务上下文读取），详见 [STATUS.md](docs/STATUS.md)。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
 
 ![Agent Work Studio 工作台功能示意图：DSH 左侧栏开启工作台模式后，右侧并排显示真实 Session、文件与编辑器、内嵌终端和浏览器与文档预览窗口](https://raw.githubusercontent.com/kevinxcw/AgentWorkStudio/main/docs/assets/workbench-overview.png)
 
@@ -36,7 +36,7 @@ DSH 原生侧栏和会话体验保持不变，但主区域一次只显示一个�
 dsh plugin --profile <profile> add dsh-agent-work-studio
 ```
 
-若 `dsh` 不在 `PATH`，可用 Desktop 自带 CLI，或固定版本运行 `npx @deepseek-ai/dsh@0.4.0-rc.1 plugin ...`。
+若 `dsh` 不在 `PATH`，可用 Desktop 自带 CLI，或固定版本运行 `npx @deepseek-ai/dsh@0.4.0-rc.2 plugin ...`（本地工作树已兼容 `0.4.0-rc.2`，`engines.dsh` 仍为 `^0.4.0-rc.1`）。
 
 **从本仓库源码安装（开发者）**。额外要求 Node.js/npm 和 Git；先克隆并构建：
 
@@ -116,7 +116,7 @@ dsh --profile <profile> --dump-config | grep -n -A3 agent-work-studio
 | 项 | 值 |
 | --- | --- |
 | 插件版本 | `0.25.3`（`package.json`；MIT 许可证） |
-| DSH | 已在 DSH Desktop `0.4.0-rc.1` 实测；`engines.dsh` 为 `^0.4.0-rc.1`。 |
+| DSH | 当前本地工作树已在 `0.4.0-rc.2` 隔离实测（历史发布版在 `0.4.0-rc.1` 实测）；`engines.dsh` 为 `^0.4.0-rc.1`，SemVer 范围同时接受 `0.4.0-rc.2`。 |
 | 组成 | Host + Client（`exports["./client"]`、`dsh.client.platform: web`、`dsh.bundle.patch`）。 |
 | 已验证系统 | macOS；Windows、Linux 和 DSH Web 未实机验证。 |
 | 构建/测试环境 | Node `v26.8.2`、npm `11.19.1`；包未声明 `engines.node`。 |

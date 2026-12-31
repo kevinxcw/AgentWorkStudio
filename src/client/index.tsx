@@ -7,11 +7,13 @@ import { WorkbenchController } from './workbenchController'
 import { WorkbenchPanel } from './ui/WorkbenchPanel'
 import { WorkbenchModeToggle } from './ui/components/WorkbenchModeToggle'
 import { SessionConversationView } from './ui/windows/SessionConversationView'
+import { readService } from './services'
 
 export const inject = ['slots', 'layout', 'sessions', 'uiWorkspace', 'workspaces']
 
 export function apply(ctx: any): void {
   const controller = new WorkbenchController(ctx)
+  const slots = readService<any>(ctx, 'slots')
 
   ctx.effect(() => {
     const style = document.createElement('style')
@@ -29,8 +31,10 @@ export function apply(ctx: any): void {
     }
   }, 'agent-work-studio: mode, native bridge and styles')
 
-  ctx.slots.inject('sidebar.footer.action', () =>
-    ctx.slots.register(
+  if (!slots) throw new Error('[agent-work-studio] slots service is unavailable')
+
+  slots.inject('sidebar.footer.action', () =>
+    slots.register(
       {
         name: 'sidebar.footer.action',
         id: 'agent-work-studio.mode',
@@ -41,8 +45,8 @@ export function apply(ctx: any): void {
     ),
   )
 
-  ctx.slots.inject('main', () => {
-    const disposeMain = ctx.slots.register(
+  slots.inject('main', () => {
+    const disposeMain = slots.register(
       {
         name: 'main',
         key: PANEL_KEY,
@@ -52,13 +56,13 @@ export function apply(ctx: any): void {
       },
       (props: any) => <WorkbenchPanel controller={controller} dsh={props} />,
     )
-    const disposeSession = ctx.slots.register(
+    const disposeSession = slots.register(
       { name: SESSION_SLOT },
       (props: any) => (
         <SessionConversationView
           {...props}
           openWorkspace={(workspaceId: string, adopt?: (sessionId: string) => void) =>
-            ctx.uiWorkspace.openWorkspace(workspaceId, adopt)
+            readService<any>(ctx, 'uiWorkspace')?.openWorkspace?.(workspaceId, adopt)
           }
         />
       ),

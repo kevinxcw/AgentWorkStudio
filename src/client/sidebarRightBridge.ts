@@ -15,6 +15,7 @@ import { safeBrowserUrl } from '../shared/browserAddress'
 import { requestHeadingReveal } from './markdown/navigation'
 import { requestHtmlPreviewRefresh } from './ui/state/htmlPreviewRefresh'
 import { errorMessage, workbenchApi } from './api'
+import { createServiceContext } from './services'
 import type { WorkbenchController } from './workbenchController'
 
 type ParsedFileAddress =
@@ -111,9 +112,10 @@ function sessionTitle(summary: any, fallback: string): string {
 }
 
 export function installSidebarRightBridge(ctx: any, controller: WorkbenchController): () => void {
-  const sidebar = ctx.get?.('sidebarRight') ?? ctx.sidebarRight
+  const services = createServiceContext(ctx)
+  const sidebar = services.get?.('sidebarRight') ?? services.sidebarRight
   if (!sidebar) return () => undefined
-  return new SidebarRightBridge(ctx, controller, sidebar).install()
+  return new SidebarRightBridge(services, controller, sidebar).install()
 }
 
 class SidebarRightBridge {
