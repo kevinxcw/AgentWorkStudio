@@ -8,7 +8,7 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { PanelsTopLeft } from 'lucide-react'
-import type { LayoutNode } from '../../../shared/types'
+import type { LayoutNode, WorkPage } from '../../../shared/types'
 import {
   clampRatio,
   collectPaneIds,
@@ -16,32 +16,30 @@ import {
   fullyCollapsedHeight,
   splitGridTracks,
 } from '../state/layout'
-import { useWorkbench, useWorkbenchState } from './WorkbenchContext'
+import { useWorkbench } from './WorkbenchContext'
 import { BlankTail } from './BlankTail'
 import type { PaneHostRegistry } from '../paneHosts'
 
 export const PageSurface = memo(function PageSurface({
-  pageId,
+  page,
+  collapsedPaneIds,
   active,
   hostRegistry,
 }: {
-  pageId: string
+  page: WorkPage
+  collapsedPaneIds: readonly string[]
   active: boolean
   hostRegistry: PaneHostRegistry
 }) {
-  const page = useWorkbenchState((state) => state.pages.find((candidate) => candidate.id === pageId))
-  const collapsedKey = useWorkbenchState((state) => {
-    if (!page?.layout) return ''
-    return collectPaneIds(page.layout)
-      .filter((paneId) => state.collapsedPaneIds.includes(paneId))
-      .join('\n')
-  })
   const collapsed = useMemo(
-    () => new Set(collapsedKey ? collapsedKey.split('\n') : []),
-    [collapsedKey],
+    () => new Set(
+      page.layout
+        ? collectPaneIds(page.layout).filter((paneId) => collapsedPaneIds.includes(paneId))
+        : [],
+    ),
+    [collapsedPaneIds, page.layout],
   )
 
-  if (!page) return null
   return (
     <section
       className={`page-surface ${active ? 'is-active' : ''}`}

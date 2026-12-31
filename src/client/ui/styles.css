@@ -844,58 +844,6 @@ html[data-fullscreen] .aws-root .workbench-topbar {
   pointer-events: none;
 }
 
-.aws-root .aws-snap-preview {
-  position: absolute;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid color-mix(in srgb, var(--aws-accent) 86%, var(--aws-jelly-amber));
-  border-radius: 17px;
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--aws-accent) 22%, var(--aws-bg)),
-    color-mix(in srgb, var(--aws-accent) 10%, var(--aws-bg))
-  );
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--aws-accent) 36%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--aws-text) 10%, transparent),
-    0 18px 42px -14px color-mix(in srgb, var(--aws-accent) 42%, transparent);
-  transition:
-    left 180ms var(--aws-ease-soft),
-    top 180ms var(--aws-ease-soft),
-    width 180ms var(--aws-ease-soft),
-    height 180ms var(--aws-ease-soft),
-    background 160ms ease,
-    border-color 160ms ease;
-}
-
-.aws-root .aws-snap-preview > span {
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--aws-accent) 92%, white),
-    var(--aws-accent)
-  );
-  color: var(--aws-accent-invert);
-  font-size: 11.5px;
-  font-weight: 650;
-  line-height: 16px;
-  white-space: nowrap;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 28%, transparent),
-    0 5px 12px -5px color-mix(in srgb, var(--aws-accent) 60%, transparent);
-  animation: aws-snap-label-in 220ms var(--aws-ease-jelly);
-}
-
-@keyframes aws-snap-label-in {
-  from {
-    opacity: 0.65;
-    transform: scale(0.9);
-  }
-}
-
 .aws-root .aws-drag-ghost {
   position: absolute;
   z-index: 2;
@@ -1251,6 +1199,19 @@ html[data-fullscreen] .aws-root .workbench-topbar {
   transition:
     border-color 180ms ease,
     box-shadow 220ms ease;
+}
+
+.aws-root .pane-host[data-pane-dragging='true'] {
+  z-index: 16;
+}
+
+.aws-root .pane-host[data-pane-dragging='true'] .pane-slot {
+  border-color: color-mix(in srgb, var(--aws-accent) 46%, var(--aws-border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--aws-text) 10%, transparent),
+    0 26px 52px -22px color-mix(in srgb, var(--aws-text) 52%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--aws-accent) 22%, transparent),
+    0 12px 30px -18px color-mix(in srgb, var(--aws-accent) 48%, transparent);
 }
 
 @container aws-pane (max-width: 430px) {
@@ -5144,7 +5105,6 @@ body.is-reordering-page * {
   .aws-root .aws-context-menu,
   .aws-root .aws-dialog,
   .aws-root .aws-dialog-layer,
-  .aws-root .aws-snap-preview > span,
   .aws-root .aws-drag-ghost,
   .aws-root .workspace-empty,
   .aws-root .page-tab-shell.is-active .page-tab {
@@ -5159,7 +5119,6 @@ body.is-reordering-page * {
   .aws-root .icon-button,
   .aws-root .pane-drag-grip,
   .aws-root .pane-icon-badge,
-  .aws-root .aws-snap-preview,
   .aws-root .pane-blank-tail-action,
   .aws-root .primary-button,
   .aws-root .aws-primary-button,

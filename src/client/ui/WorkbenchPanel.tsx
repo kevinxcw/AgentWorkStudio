@@ -40,7 +40,14 @@ import {
 import { directionalFocusPane, type FocusDirection } from './state/focusNavigation'
 import { isDocumentDirty, paneDirectory } from './state/workbench'
 import { automaticPaneTitle, workspaceLabel } from './state/windowPresentation'
-import { probeDropTarget, type DropTarget } from './dropTarget'
+import {
+  captureDropGeometry,
+  previewStateForDrop,
+  probeDropTarget,
+  sameDropTarget,
+  type DropGeometry,
+  type DropTarget,
+} from './dropTarget'
 import {
   WorkbenchContext,
   WorkbenchUiContext,
@@ -71,6 +78,8 @@ interface WorkspaceDragState {
   y: number
   drop: DropTarget | null
   pendingPageId: string | null
+  /** Temporary layout shown while dragging; never committed until release. */
+  previewState: WorkbenchState | null
 }
 
 interface PageTabDragState {
@@ -187,16 +196,17 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const useSessionStatus = typeof dsh?.useSessionStatus === 'function' ? dsh.useSessionStatus : undefined
   const useWorkspaces = typeof dsh?.useWorkspaces === 'function' ? dsh.useWorkspaces : undefined
   const useTheme = typeof dsh?.useTheme === 'function' ? dsh.useTheme : undefined
-  const state = snapshot.state
+  const liveState = snapshot.state
+  const state = drag?.previewState ?? liveState
   const home = snapshot.home ?? '/'
   const dormancyPageIds = useMemo(
-    () => (state?.pages ?? []).map((page) => page.id),
-    [state?.pages],
+    () => (liveState?.pages ?? []).map((page) => page.id),
+    [liveState?.pages],
   )
   const dormantPageIds = useDormantPageIds(
     dormancyPageIds,
-    state?.activePageId ?? '',
-    state?.settings?.idleUnloadSeconds ?? 300,
+    liveState?.activePageId ?? '',
+    liveState?.settings?.idleUnloadSeconds ?? 300,
   )
   const paneIds = useMemo(() => {
     const ids = new Set<string>()
@@ -224,6 +234,16 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   useEffect(() => {
     paneHosts.retain(paneIds)
   }, [paneHosts, paneIds])
+
+  useEffect(() => {
+    const paneId = drag?.paneId
+    if (!paneId) return
+    const host = paneHosts.hostFor(paneId)
+    host.setAttribute('data-pane-dragging', 'true')
+    return () => {
+      host.removeAttribute('data-pane-dragging')
+    }
+  }, [drag?.paneId, paneHosts])
 
   useLayoutEffect(() => {
     const previous = layoutMotionRef.current
@@ -368,6 +388,8 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       let hoverTimer: number | undefined
       let pendingPageId: string | null = null
       let publishFrame = 0
+      let baseState: WorkbenchState | null = null
+      let geometry: DropGeometry | null = null
 
       const clearHoverTimer = () => {
         if (hoverTimer !== undefined) {
@@ -401,13 +423,40 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
         if (stopped || !dragState) return
         const liveState = controller.getSnapshot().state
         if (!liveState) return cleanup()
-        const result = probeDropTarget(liveState, clientX, clientY, paneId)
+        let resetGeometry = false
+        if (
+          baseState === null
+          || baseState.activePageId !== liveState.activePageId
+          || baseState.pages !== liveState.pages
+        ) {
+          baseState = liveState
+          geometry = rootRef.current ? captureDropGeometry(rootRef.current, liveState) : null
+          resetGeometry = true
+        }
+        if (!geometry) {
+          dragState = {
+            ...dragState,
+            x: clientX,
+            y: clientY,
+            drop: null,
+            pendingPageId: null,
+            previewState: null,
+          }
+          setDrag({ ...dragState })
+          return
+        }
+        const result = probeDropTarget(geometry, clientX, clientY, paneId)
+        const dropChanged = resetGeometry || !sameDropTarget(dragState.drop, result.drop)
+        const previewState = dropChanged
+          ? previewStateForDrop(baseState, paneId, result.drop)
+          : dragState.previewState
         dragState = {
           ...dragState,
           x: clientX,
           y: clientY,
           drop: result.drop,
           pendingPageId: result.pendingPageId,
+          previewState,
         }
 
         if (result.pendingPageId) {
@@ -423,7 +472,16 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
               if (latest && latest.activePageId !== targetPageId) {
                 controller.dispatch({ type: 'setActivePage', pageId: targetPageId })
               }
-              if (dragState) dragState = { ...dragState, drop: null, pendingPageId: null }
+              baseState = null
+              geometry = null
+              if (dragState) {
+                dragState = {
+                  ...dragState,
+                  drop: null,
+                  pendingPageId: null,
+                  previewState: null,
+                }
+              }
               if (dragState) setDrag({ ...dragState })
               window.requestAnimationFrame(() => {
                 if (!stopped) publishAt(lastX, lastY)
@@ -459,7 +517,14 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
           if (Math.hypot(lastX - startX, lastY - startY) < 5) return
           started = true
           document.body.classList.add('is-moving-window')
-          dragState = { paneId, x: lastX, y: lastY, drop: null, pendingPageId: null }
+          dragState = {
+            paneId,
+            x: lastX,
+            y: lastY,
+            drop: null,
+            pendingPageId: null,
+            previewState: null,
+          }
         }
         moveEvent.preventDefault()
         schedulePublish()
@@ -477,7 +542,6 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
         }
         const target = dragState?.drop ?? null
         const wasStarted = started
-        cleanup()
         if (wasStarted && target) {
           if (target.blankTail) {
             controller.dispatch({
@@ -495,7 +559,13 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
               zone: target.zone,
             })
           }
-        } else if (!wasStarted) {
+          // Commit before clearing the preview so an unbatched render never
+          // flashes the old layout between pointerup and the controller commit.
+          cleanup()
+          return
+        }
+        cleanup()
+        if (!wasStarted) {
           const live = controller.getSnapshot().state
           if (live?.collapsedPaneIds.includes(paneId)) {
             // A rolled-up title bar restores its window; full-screen expansion
@@ -764,13 +834,13 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   }
 
   const closeWorkspace = (pageId: string) => {
-    if (state.pages.length <= 1) return
-    const dirty = dirtyDocumentNamesInPage(state, pageId)
+    if (!liveState || liveState.pages.length <= 1) return
+    const dirty = dirtyDocumentNamesInPage(liveState, pageId)
     if (dirty.length > 0) {
       const message = `下列文档有未保存的修改：\n${dirty.join('、')}\n关闭工作区会丢弃这些修改。确定关闭吗？`
       if (!window.confirm(message)) return
     }
-    for (const paneId of terminalPaneIdsInPage(state, pageId)) {
+    for (const paneId of terminalPaneIdsInPage(liveState, pageId)) {
       void workbenchApi.ptyKill(paneId).catch(() => undefined)
     }
     controller.dispatch({ type: 'deletePage', pageId })
@@ -783,15 +853,6 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       : '工作区与窗口布局会自动保存'
 
   const rootRect = rootRef.current?.getBoundingClientRect()
-  const previewStyle =
-    drag?.drop && rootRect
-      ? {
-          left: drag.drop.preview.left - rootRect.left,
-          top: drag.drop.preview.top - rootRect.top,
-          width: drag.drop.preview.width,
-          height: drag.drop.preview.height,
-        }
-      : undefined
   const ghostStyle =
     drag && rootRect
       ? {
@@ -996,7 +1057,8 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
             {state.pages.map((page) => (
               <PageSurface
                 key={page.id}
-                pageId={page.id}
+                page={page}
+                collapsedPaneIds={state.collapsedPaneIds}
                 active={page.id === activePage.id}
                 hostRegistry={paneHosts}
               />
@@ -1015,6 +1077,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
             pageId={pageId}
             allowBlankTail={allowBlankTail}
             dormant={dormantPageIds.has(pageId)}
+            previewState={drag?.previewState ?? undefined}
           />,
           paneHosts.hostFor(paneId),
           paneId,
@@ -1022,32 +1085,20 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
 
         {drag && rootRect && ghostStyle && (
           <div className="aws-drag-layer" aria-hidden="true">
-            {drag.drop && previewStyle && (
-              <div
-                className={`aws-snap-preview is-${drag.drop.zone}`}
-                data-testid="snap-preview"
-                data-snap-zone={drag.drop.zone}
-                data-drop-page-id={drag.drop.pageId}
-                data-drop-pane-id={drag.drop.paneId ?? ''}
-                style={previewStyle}
-              >
-                <span>
-                  {drag.drop.blankTail
-                    ? '填入下方空白区域'
-                    : SNAP_LABEL[drag.drop.zone]}
-                </span>
-              </div>
-            )}
             <div className="aws-drag-ghost" data-testid="window-drag-ghost" style={ghostStyle}>
               <GripVertical size={13} aria-hidden="true" />
               <span className="aws-drag-ghost-title">
                 {automaticPaneTitle(state, drag.paneId, controller.getSessionsSnapshot())}
               </span>
-              {!drag.drop && (
-                <span className="aws-drag-ghost-hint">
-                  {pendingPage ? `停留切换到“${workspaceLabel(pendingPage)}”` : '拖到目标窗口的一侧'}
-                </span>
-              )}
+              <span className="aws-drag-ghost-hint">
+                {drag.drop
+                  ? drag.drop.blankTail
+                    ? '填入下方空白区域'
+                    : SNAP_LABEL[drag.drop.zone]
+                  : pendingPage
+                    ? `停留切换到“${workspaceLabel(pendingPage)}”`
+                    : '拖到目标窗口的一侧'}
+              </span>
             </div>
           </div>
         )}

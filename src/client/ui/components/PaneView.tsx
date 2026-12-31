@@ -26,7 +26,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import type { AppKind } from '../../../shared/types'
+import type { AppKind, WorkbenchState } from '../../../shared/types'
 import { formatHomePath } from '../../../shared/paths'
 import { appDirectory, isDocumentDirty } from '../state/workbench'
 import { containsPane } from '../state/layout'
@@ -63,12 +63,15 @@ export const PaneView = memo(function PaneView({
   pageId,
   allowBlankTail = false,
   dormant = false,
+  previewState,
 }: {
   paneId: string
   pageId: string
   allowBlankTail?: boolean
   /** A non-active workspace hibernated by the idle policy; chrome stays light. */
   dormant?: boolean
+  /** Temporary drag-preview layout; undefined keeps the committed controller state. */
+  previewState?: WorkbenchState
 }) {
   const {
     home,
@@ -86,22 +89,43 @@ export const PaneView = memo(function PaneView({
   const headerMotionOriginRef = useRef<DOMRect | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
-  const page = useWorkbenchState((state) => state.pages.find((candidate) => candidate.id === pageId))
-  const pane = useWorkbenchState((state) => state.panes[paneId])
-  const app = useWorkbenchState((state) => {
+  const livePage = useWorkbenchState((state) => state.pages.find((candidate) => candidate.id === pageId))
+  const livePane = useWorkbenchState((state) => state.panes[paneId])
+  const liveApp = useWorkbenchState((state) => {
     const candidate = state.panes[paneId]
     return candidate ? state.apps[candidate.appId] : undefined
   })
-  const collapsed = useWorkbenchState((state) => state.collapsedPaneIds.includes(paneId))
-  const expanded = useWorkbenchState((state) => !collapsed && state.expandedPaneId === paneId)
-  const hiddenByExpanded = useWorkbenchState((state) =>
+  const liveCollapsed = useWorkbenchState((state) => state.collapsedPaneIds.includes(paneId))
+  const liveExpanded = useWorkbenchState((state) => !liveCollapsed && state.expandedPaneId === paneId)
+  const liveHiddenByExpanded = useWorkbenchState((state) =>
     state.expandedPaneId !== null
     && state.expandedPaneId !== paneId
-    && page?.layout !== null
-    && page?.layout !== undefined
-    && containsPane(page.layout, state.expandedPaneId),
+    && livePage?.layout !== null
+    && livePage?.layout !== undefined
+    && containsPane(livePage.layout, state.expandedPaneId),
   )
-  const focused = useWorkbenchState((state) => state.focusedPaneId === paneId)
+  const liveFocused = useWorkbenchState((state) => state.focusedPaneId === paneId)
+  const page = previewState
+    ? previewState.pages.find((candidate) => candidate.id === pageId)
+    : livePage
+  const pane = previewState ? previewState.panes[paneId] : livePane
+  const app = previewState
+    ? (pane ? previewState.apps[pane.appId] : undefined)
+    : liveApp
+  const collapsed = previewState ? previewState.collapsedPaneIds.includes(paneId) : liveCollapsed
+  const expanded = previewState
+    ? !collapsed && previewState.expandedPaneId === paneId
+    : liveExpanded
+  const hiddenByExpanded = previewState
+    ? previewState.expandedPaneId !== null
+      && previewState.expandedPaneId !== paneId
+      && page?.layout !== null
+      && page?.layout !== undefined
+      && containsPane(page.layout, previewState.expandedPaneId)
+    : liveHiddenByExpanded
+  const focused = previewState
+    ? previewState.focusedPaneId === paneId
+    : liveFocused
   const dirty = useWorkbenchState((state) => {
     if (app?.kind !== 'editor' || !app.filePath) return false
     const document = state.documents[app.filePath]
