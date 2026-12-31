@@ -149,6 +149,55 @@ describe('full-screen pane motion driver', () => {
     )
   })
 
+  it('glides live drag previews with a transform-only FLIP frame and no layout tween', () => {
+    const animation = new FakeAnimation()
+    const animate = vi.fn(
+      (_frames: Keyframe[], _options: KeyframeAnimationOptions) =>
+        animation as unknown as Animation,
+    )
+    const host = { animate } as unknown as HTMLElement
+    const finish = vi.fn()
+    browserPaneMotion(
+      host,
+      { left: 20, top: 20, width: 300, height: 200 },
+      { left: 100, top: 50, width: 600, height: 400 },
+      'gliding',
+      finish,
+    )
+    const frames = animate.mock.calls[0]?.[0] ?? []
+    expect(animate.mock.calls[0]?.[1]).toEqual({
+      duration: 180,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      fill: 'both',
+    })
+    expect(frames).toEqual([
+      {
+        transform: 'translate3d(-80px, -30px, 0) scale(0.5, 0.5)',
+        transformOrigin: '0 0',
+      },
+      {
+        transform: 'translate3d(0px, 0px, 0) scale(1, 1)',
+        transformOrigin: '0 0',
+      },
+    ])
+    expect(frames.every((frame) =>
+      frame.left === undefined
+      && frame.top === undefined
+      && frame.width === undefined
+      && frame.height === undefined,
+    )).toBe(true)
+    expect(animate.mock.calls[0]?.[0]?.[0].transform).toContain('translate3d')
+    expect(finish).not.toHaveBeenCalled()
+    animation.resolve()
+    expect(browserPaneMotion(
+      host,
+      from,
+      { left: 0, top: 0, width: 0, height: 0 },
+      'gliding',
+      finish,
+    )).toBeNull()
+  })
+
   it('returns no motion for reduced-motion users or hosts without the Web Animations API', () => {
     const animate = vi.fn()
     const host = { animate } as unknown as HTMLElement

@@ -253,7 +253,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const activePageForMotion = state?.pages.find((page) => page.id === activePageId) ?? state?.pages[0]
   const activePageIndex = activePageForMotion ? (state?.pages.indexOf(activePageForMotion) ?? -1) : -1
   const activeTopology = layoutTopology(activePageForMotion?.layout)
-  const instantLayout = drag !== null
+  const previewReflow = drag !== null
 
   useEffect(() => {
     paneHosts.retain(paneIds)
@@ -292,7 +292,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       renderedPanes,
       activePageId,
       state?.expandedPaneId ?? null,
-      { workspaceDirection: direction, animateReflow, instantLayout },
+      { workspaceDirection: direction, animateReflow, previewReflow },
     )
     layoutMotionRef.current = {
       pageId: activePageId,
@@ -306,7 +306,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     activeTopology,
     activePageIndex,
     state?.expandedPaneId,
-    instantLayout,
+    previewReflow,
   ])
 
   useEffect(

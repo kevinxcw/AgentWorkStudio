@@ -27,12 +27,10 @@ export interface PaneLayoutMotionOptions {
   /** True for structural edits, never for split-drag or collapse changes. */
   animateReflow?: boolean
   /**
-   * Live window dragging changes targets at pointer speed. Reflowing heavy
-   * DSH/WebView hosts through a geometry tween on every crossing is jankier
-   * than committing the final boxes directly; suppress same-page motion
-   * while the drag preview owns the layout.
+   * Live drag preview: commit the final boxes once, then glide each changed
+   * stable host from its previous visual box with transform-only FLIP.
    */
-  instantLayout?: boolean
+  previewReflow?: boolean
 }
 
 interface ActiveMotion {
@@ -47,7 +45,7 @@ function isFullscreenMotion(kind: PaneMotionKind): kind is PaneFullscreenMotion 
 }
 
 function isWorkspaceMotion(kind: PaneMotionKind): kind is PaneWorkspaceMotionKind {
-  return !isFullscreenMotion(kind) && kind !== 'moving'
+  return !isFullscreenMotion(kind) && kind !== 'moving' && kind !== 'gliding'
 }
 
 function isLeavingMotion(kind: PaneMotionKind): boolean {
@@ -120,7 +118,8 @@ export class PaneHostRegistry {
     const workspaceDirection = workspaceSwitch
       ? options.workspaceDirection ?? 'next'
       : null
-    const fullscreenMotion = options.instantLayout === true
+    const previewReflow = options.previewReflow === true && !workspaceSwitch
+    const fullscreenMotion = previewReflow
       ? null
       : this.detectFullscreenMotion(
           nextPlacements,
@@ -128,11 +127,11 @@ export class PaneHostRegistry {
           previousActivePageId,
           previousExpandedPaneId,
           expandedPaneId,
-        )
+    )
     const reflowMotion = options.animateReflow === true
-      && options.instantLayout !== true
+      && !previewReflow
       && !workspaceSwitch
-    const needsBeforeRects = fullscreenMotion !== null || reflowMotion || workspaceSwitch
+    const needsBeforeRects = fullscreenMotion !== null || reflowMotion || previewReflow || workspaceSwitch
     const beforeRects = new Map<string, PaneRect>()
     if (needsBeforeRects) {
       for (const paneId of this.hosts.keys()) {
@@ -185,6 +184,18 @@ export class PaneHostRegistry {
         // the same host and glides from its old slot to the new bounds.
         if (!sameRect(from, to) && fullscreenMotion?.paneId !== paneId) {
           this.startMotion(paneId, 'moving', from, to)
+        }
+      }
+      return
+    }
+
+    if (previewReflow) {
+      for (const paneId of this.hosts.keys()) {
+        if (!this.isActiveHost(paneId)) continue
+        const to = this.bounds.get(paneId)
+        const from = beforeRects.get(paneId)
+        if (to && from && !sameRect(from, to)) {
+          this.startMotion(paneId, 'gliding', from, to)
         }
       }
       return

@@ -1124,8 +1124,13 @@ html[data-fullscreen] .aws-root .workbench-topbar {
   z-index: 1;
 }
 
-.aws-root .pane-host[data-pane-motion-kind='moving'] {
+.aws-root .pane-host[data-pane-motion-kind='moving'],
+.aws-root .pane-host[data-pane-motion-kind='gliding'] {
   z-index: 12;
+}
+
+.aws-root .pane-host[data-pane-motion-kind='gliding'] {
+  will-change: transform;
 }
 
 .aws-root .split-handle {

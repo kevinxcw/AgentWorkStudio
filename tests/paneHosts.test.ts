@@ -380,7 +380,7 @@ describe('stable pane hosts', () => {
     expect(first.hasAttribute('data-pane-motion-kind')).toBe(false)
   })
 
-  it('settles live drag-preview reflow without per-frame geometry tweens', () => {
+  it('glides live drag-preview reflow with FLIP while normal reflow keeps geometry tweens', () => {
     const { motions, driver } = recordingMotionDriver()
     const { registry, element } = fakeRegistry(driver)
     const layer = element('layer', { left: 100, top: 50, width: 800, height: 600 })
@@ -397,18 +397,32 @@ describe('stable pane hosts', () => {
     registry.attach('first', firstAnchor as unknown as HTMLElement)
     registry.attach('second', secondAnchor as unknown as HTMLElement)
     registry.sync()
+    first.rect = { left: 120, top: 70, width: 390, height: 500 }
+    second.rect = { left: 520, top: 70, width: 380, height: 500 }
     ;(firstAnchor as unknown as FakeElement).rect = { left: 120, top: 70, width: 300, height: 500 }
     ;(secondAnchor as unknown as FakeElement).rect = { left: 430, top: 70, width: 470, height: 500 }
 
     registry.updateLayout(placements, 'page-one', null, {
       animateReflow: true,
-      instantLayout: true,
+      previewReflow: true,
     })
-    expect(motions).toHaveLength(0)
+    expect(motions).toHaveLength(2)
+    expect(motions.every((motion) => motion.kind === 'gliding')).toBe(true)
+    expect(motions.find((motion) => motion.hostName === 'host:first')).toMatchObject({
+      from: { left: 20, top: 20, width: 390, height: 500 },
+      to: { left: 20, top: 20, width: 300, height: 500 },
+    })
+    expect(motions.find((motion) => motion.hostName === 'host:second')).toMatchObject({
+      from: { left: 420, top: 20, width: 380, height: 500 },
+      to: { left: 330, top: 20, width: 470, height: 500 },
+    })
     expect(first.style).toMatchObject({ left: '20px', width: '300px' })
     expect(second.style).toMatchObject({ left: '330px', width: '470px' })
-    expect(first.hasAttribute('data-pane-motion-kind')).toBe(false)
-    expect(second.hasAttribute('data-pane-motion-kind')).toBe(false)
+    expect(first.attributes.get('data-pane-motion-kind')).toBe('gliding')
+    expect(second.attributes.get('data-pane-motion-kind')).toBe('gliding')
+    expect(registry.isAnimatingPane('first')).toBe(true)
+    expect(registry.isAnimatingPane('second')).toBe(true)
+    for (const motion of motions) motion.finish()
     expect(registry.isAnimatingPane('first')).toBe(false)
     expect(registry.isAnimatingPane('second')).toBe(false)
 
@@ -416,8 +430,8 @@ describe('stable pane hosts', () => {
     ;(firstAnchor as unknown as FakeElement).rect = { left: 120, top: 70, width: 360, height: 500 }
     ;(secondAnchor as unknown as FakeElement).rect = { left: 490, top: 70, width: 410, height: 500 }
     registry.updateLayout(placements, 'page-one', null, { animateReflow: true })
-    expect(motions).toHaveLength(2)
-    expect(motions.every((motion) => motion.kind === 'moving')).toBe(true)
+    expect(motions).toHaveLength(4)
+    expect(motions.slice(2).every((motion) => motion.kind === 'moving')).toBe(true)
   })
 
   it('slides a leaving workspace out, enters a new workspace and carries a moved pane between them', () => {

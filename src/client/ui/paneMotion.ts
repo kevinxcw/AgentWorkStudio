@@ -19,6 +19,7 @@ export type PaneWorkspaceMotionKind =
 export type PaneMotionKind =
   | PaneFullscreenMotion
   | 'moving'
+  | 'gliding'
   | PaneWorkspaceMotionKind
 
 export interface PaneRect {
@@ -59,6 +60,18 @@ export const PANE_LAYOUT_MOTION: Readonly<Record<'moving' | 'entering' | 'leavin
   },
 }
 
+/**
+ * Live drag previews commit the final layout in one step and glide the stable
+ * host from its old visual box with a compositor-friendly FLIP transform.
+ * Scaling is temporary (the real content is already laid out at final size).
+ */
+export const PANE_PREVIEW_MOTION: Readonly<Record<'gliding', PaneMotionTiming>> = {
+  gliding: {
+    duration: 180,
+    easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+  },
+}
+
 export interface PaneMotionHandle {
   cancel(): void
 }
@@ -85,6 +98,25 @@ function rectFrames(from: PaneRect, to: PaneRect): Keyframe[] {
     height: `${Math.max(0, rect.height)}px`,
   })
   return [box(from), box(to)]
+}
+
+function previewFlipFrames(from: PaneRect, to: PaneRect): Keyframe[] {
+  const width = Math.max(1, to.width)
+  const height = Math.max(1, to.height)
+  const translateX = from.left - to.left
+  const translateY = from.top - to.top
+  const scaleX = from.width > 0 ? from.width / width : 1
+  const scaleY = from.height > 0 ? from.height / height : 1
+  return [
+    {
+      transform: `translate3d(${translateX}px, ${translateY}px, 0) scale(${scaleX}, ${scaleY})`,
+      transformOrigin: '0 0',
+    },
+    {
+      transform: 'translate3d(0px, 0px, 0) scale(1, 1)',
+      transformOrigin: '0 0',
+    },
+  ]
 }
 
 function workspaceMotionFrames(kind: PaneWorkspaceMotionKind): Keyframe[] {
@@ -114,15 +146,21 @@ function workspaceMotionFrames(kind: PaneWorkspaceMotionKind): Keyframe[] {
 /** Browser driver: compositor-frame updates through the Web Animations API. */
 export const browserPaneMotion: PaneMotionDriver = (host, from, to, kind, onFinish) => {
   if (prefersReducedPaneMotion() || typeof host.animate !== 'function') return null
+  const previewMotion = kind === 'gliding'
+  if (previewMotion && (to.width <= 0 || to.height <= 0)) return null
   const geometryKind = kind === 'expanding' || kind === 'retracting' || kind === 'moving'
-  const timing = geometryKind
-    ? kind === 'moving'
-      ? PANE_LAYOUT_MOTION.moving
-      : PANE_FULLSCREEN_MOTION[kind]
-    : PANE_LAYOUT_MOTION[kind.startsWith('entering') ? 'entering' : 'leaving']
-  const frames = geometryKind
-    ? rectFrames(from, to)
-    : workspaceMotionFrames(kind as PaneWorkspaceMotionKind)
+  const timing = previewMotion
+    ? PANE_PREVIEW_MOTION.gliding
+    : geometryKind
+      ? kind === 'moving'
+        ? PANE_LAYOUT_MOTION.moving
+        : PANE_FULLSCREEN_MOTION[kind]
+      : PANE_LAYOUT_MOTION[kind.startsWith('entering') ? 'entering' : 'leaving']
+  const frames = previewMotion
+    ? previewFlipFrames(from, to)
+    : geometryKind
+      ? rectFrames(from, to)
+      : workspaceMotionFrames(kind as PaneWorkspaceMotionKind)
   const animation = host.animate(frames, {
     duration: timing.duration,
     easing: timing.easing,
