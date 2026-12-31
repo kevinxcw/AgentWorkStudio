@@ -26,6 +26,13 @@ export interface PaneLayoutMotionOptions {
   workspaceDirection?: PaneWorkspaceDirection
   /** True for structural edits, never for split-drag or collapse changes. */
   animateReflow?: boolean
+  /**
+   * Live window dragging changes targets at pointer speed. Reflowing heavy
+   * DSH/WebView hosts through a geometry tween on every crossing is jankier
+   * than committing the final boxes directly; suppress same-page motion
+   * while the drag preview owns the layout.
+   */
+  instantLayout?: boolean
 }
 
 interface ActiveMotion {
@@ -113,14 +120,18 @@ export class PaneHostRegistry {
     const workspaceDirection = workspaceSwitch
       ? options.workspaceDirection ?? 'next'
       : null
-    const fullscreenMotion = this.detectFullscreenMotion(
-      nextPlacements,
-      activePageId,
-      previousActivePageId,
-      previousExpandedPaneId,
-      expandedPaneId,
-    )
-    const reflowMotion = options.animateReflow === true && !workspaceSwitch
+    const fullscreenMotion = options.instantLayout === true
+      ? null
+      : this.detectFullscreenMotion(
+          nextPlacements,
+          activePageId,
+          previousActivePageId,
+          previousExpandedPaneId,
+          expandedPaneId,
+        )
+    const reflowMotion = options.animateReflow === true
+      && options.instantLayout !== true
+      && !workspaceSwitch
     const needsBeforeRects = fullscreenMotion !== null || reflowMotion || workspaceSwitch
     const beforeRects = new Map<string, PaneRect>()
     if (needsBeforeRects) {

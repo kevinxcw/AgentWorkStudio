@@ -380,6 +380,46 @@ describe('stable pane hosts', () => {
     expect(first.hasAttribute('data-pane-motion-kind')).toBe(false)
   })
 
+  it('settles live drag-preview reflow without per-frame geometry tweens', () => {
+    const { motions, driver } = recordingMotionDriver()
+    const { registry, element } = fakeRegistry(driver)
+    const layer = element('layer', { left: 100, top: 50, width: 800, height: 600 })
+    registry.setLayer(layer)
+    const first = registry.hostFor('first') as unknown as FakeElement
+    const second = registry.hostFor('second') as unknown as FakeElement
+    const placements = [
+      { paneId: 'first', pageId: 'page-one' },
+      { paneId: 'second', pageId: 'page-one' },
+    ]
+    const firstAnchor = element('first-anchor', { left: 120, top: 70, width: 390, height: 500 })
+    const secondAnchor = element('second-anchor', { left: 520, top: 70, width: 380, height: 500 })
+    registry.updateLayout(placements, 'page-one', null)
+    registry.attach('first', firstAnchor as unknown as HTMLElement)
+    registry.attach('second', secondAnchor as unknown as HTMLElement)
+    registry.sync()
+    ;(firstAnchor as unknown as FakeElement).rect = { left: 120, top: 70, width: 300, height: 500 }
+    ;(secondAnchor as unknown as FakeElement).rect = { left: 430, top: 70, width: 470, height: 500 }
+
+    registry.updateLayout(placements, 'page-one', null, {
+      animateReflow: true,
+      instantLayout: true,
+    })
+    expect(motions).toHaveLength(0)
+    expect(first.style).toMatchObject({ left: '20px', width: '300px' })
+    expect(second.style).toMatchObject({ left: '330px', width: '470px' })
+    expect(first.hasAttribute('data-pane-motion-kind')).toBe(false)
+    expect(second.hasAttribute('data-pane-motion-kind')).toBe(false)
+    expect(registry.isAnimatingPane('first')).toBe(false)
+    expect(registry.isAnimatingPane('second')).toBe(false)
+
+    // The same structural change still animates outside a live drag preview.
+    ;(firstAnchor as unknown as FakeElement).rect = { left: 120, top: 70, width: 360, height: 500 }
+    ;(secondAnchor as unknown as FakeElement).rect = { left: 490, top: 70, width: 410, height: 500 }
+    registry.updateLayout(placements, 'page-one', null, { animateReflow: true })
+    expect(motions).toHaveLength(2)
+    expect(motions.every((motion) => motion.kind === 'moving')).toBe(true)
+  })
+
   it('slides a leaving workspace out, enters a new workspace and carries a moved pane between them', () => {
     const { motions, driver } = recordingMotionDriver()
     const { registry, element } = fakeRegistry(driver)

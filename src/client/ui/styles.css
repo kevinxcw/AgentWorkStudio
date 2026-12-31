@@ -846,6 +846,8 @@ html[data-fullscreen] .aws-root .workbench-topbar {
 
 .aws-root .aws-drag-ghost {
   position: absolute;
+  top: 0;
+  left: 0;
   z-index: 2;
   display: inline-flex;
   align-items: center;
@@ -868,13 +870,13 @@ html[data-fullscreen] .aws-root .workbench-topbar {
   font-size: 12px;
   line-height: 18px;
   white-space: nowrap;
+  will-change: transform;
   animation: aws-ghost-in 180ms var(--aws-ease-jelly);
 }
 
 @keyframes aws-ghost-in {
   from {
     opacity: 0;
-    transform: translateY(4px) scale(0.94);
   }
 }
 

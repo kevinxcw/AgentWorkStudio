@@ -74,12 +74,17 @@ export interface WorkbenchPanelProps {
 
 interface WorkspaceDragState {
   paneId: string
-  x: number
-  y: number
   drop: DropTarget | null
   pendingPageId: string | null
   /** Temporary layout shown while dragging; never committed until release. */
   previewState: WorkbenchState | null
+}
+
+interface GhostBounds {
+  left: number
+  top: number
+  width: number
+  height: number
 }
 
 interface PageTabDragState {
@@ -116,6 +121,21 @@ const SNAP_LABEL: Record<SnapZone, string> = {
   top: '放入上半区',
   bottom: '放入下半区',
   fill: '放入空白工作区',
+}
+
+/** Let rapid pointer sweeps cross several targets without reflowing each one. */
+const DRAG_PREVIEW_SETTLE_MS = 110
+
+function placeDragGhost(
+  node: HTMLDivElement | null,
+  bounds: GhostBounds | null,
+  clientX: number,
+  clientY: number,
+): void {
+  if (!node || !bounds) return
+  const left = Math.max(8, Math.min(clientX - bounds.left + 14, bounds.width - 310))
+  const top = Math.max(8, Math.min(clientY - bounds.top + 14, bounds.height - 48))
+  node.style.transform = `translate3d(${left}px, ${top}px, 0)`
 }
 
 /** The visible roomy blank tail under a collapsed pane, when it has one. */
@@ -164,6 +184,9 @@ function dirtyDocumentNamesInPage(state: WorkbenchState, pageId: string): string
 export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
   const rootRef = useRef<HTMLDivElement>(null)
+  const ghostRef = useRef<HTMLDivElement>(null)
+  const ghostBoundsRef = useRef<GhostBounds | null>(null)
+  const ghostPointRef = useRef<{ x: number; y: number } | null>(null)
   const [paneHosts] = useState(() => new PaneHostRegistry())
   const layoutMotionRef = useRef<{
     pageId: string | null
@@ -230,6 +253,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const activePageForMotion = state?.pages.find((page) => page.id === activePageId) ?? state?.pages[0]
   const activePageIndex = activePageForMotion ? (state?.pages.indexOf(activePageForMotion) ?? -1) : -1
   const activeTopology = layoutTopology(activePageForMotion?.layout)
+  const instantLayout = drag !== null
 
   useEffect(() => {
     paneHosts.retain(paneIds)
@@ -246,6 +270,17 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   }, [drag?.paneId, paneHosts])
 
   useLayoutEffect(() => {
+    if (!drag) return
+    const point = ghostPointRef.current
+    placeDragGhost(
+      ghostRef.current,
+      ghostBoundsRef.current,
+      point?.x ?? 0,
+      point?.y ?? 0,
+    )
+  }, [drag?.paneId])
+
+  useLayoutEffect(() => {
     const previous = layoutMotionRef.current
     const direction = activePageId !== null && previous.pageId !== null && previous.pageId !== activePageId
       ? (activePageIndex >= previous.index ? 'next' as const : 'previous' as const)
@@ -257,14 +292,22 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       renderedPanes,
       activePageId,
       state?.expandedPaneId ?? null,
-      { workspaceDirection: direction, animateReflow },
+      { workspaceDirection: direction, animateReflow, instantLayout },
     )
     layoutMotionRef.current = {
       pageId: activePageId,
       topology: activeTopology,
       index: activePageIndex,
     }
-  }, [paneHosts, renderedPanes, activePageId, activeTopology, activePageIndex, state?.expandedPaneId])
+  }, [
+    paneHosts,
+    renderedPanes,
+    activePageId,
+    activeTopology,
+    activePageIndex,
+    state?.expandedPaneId,
+    instantLayout,
+  ])
 
   useEffect(
     () => () => {
@@ -388,6 +431,8 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       let hoverTimer: number | undefined
       let pendingPageId: string | null = null
       let publishFrame = 0
+      let previewTimer: number | undefined
+      let previewDrop: DropTarget | null = null
       let baseState: WorkbenchState | null = null
       let geometry: DropGeometry | null = null
 
@@ -404,10 +449,17 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
         publishFrame = 0
       }
 
+      const clearPreviewTimer = () => {
+        if (previewTimer === undefined) return
+        window.clearTimeout(previewTimer)
+        previewTimer = undefined
+      }
+
       const cleanup = () => {
         if (stopped) return
         stopped = true
         clearHoverTimer()
+        clearPreviewTimer()
         cancelPublishFrame()
         pendingPageId = null
         window.removeEventListener('pointermove', move)
@@ -421,6 +473,8 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
 
       const publishAt = (clientX: number, clientY: number) => {
         if (stopped || !dragState) return
+        ghostPointRef.current = { x: clientX, y: clientY }
+        placeDragGhost(ghostRef.current, ghostBoundsRef.current, clientX, clientY)
         const liveState = controller.getSnapshot().state
         if (!liveState) return cleanup()
         let resetGeometry = false
@@ -434,10 +488,10 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
           resetGeometry = true
         }
         if (!geometry) {
+          clearPreviewTimer()
+          previewDrop = null
           dragState = {
             ...dragState,
-            x: clientX,
-            y: clientY,
             drop: null,
             pendingPageId: null,
             previewState: null,
@@ -447,16 +501,35 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
         }
         const result = probeDropTarget(geometry, clientX, clientY, paneId)
         const dropChanged = resetGeometry || !sameDropTarget(dragState.drop, result.drop)
-        const previewState = dropChanged
-          ? previewStateForDrop(baseState, paneId, result.drop)
-          : dragState.previewState
+        const pendingChanged = dragState.pendingPageId !== result.pendingPageId
+        // Pointers move far more often than the drop target changes. Keep the
+        // ghost on its own compositor transform and avoid a React render of
+        // the whole workbench for every pointer sample.
+        if (!dropChanged && !pendingChanged) return
         dragState = {
           ...dragState,
-          x: clientX,
-          y: clientY,
           drop: result.drop,
           pendingPageId: result.pendingPageId,
-          previewState,
+        }
+        if (dropChanged && !sameDropTarget(result.drop, previewDrop)) {
+          clearPreviewTimer()
+          const timerDrop = result.drop
+          // Reflowing real DSH/WebView windows is expensive. Only paint the
+          // new target once it has stayed under the pointer briefly; the
+          // floating tag and the eventual drop still react immediately.
+          previewTimer = window.setTimeout(() => {
+            previewTimer = undefined
+            if (stopped || !dragState || !baseState) return
+            if (!sameDropTarget(dragState.drop, timerDrop)) return
+            previewDrop = timerDrop
+            dragState = {
+              ...dragState,
+              previewState: previewStateForDrop(baseState, paneId, timerDrop),
+            }
+            setDrag({ ...dragState })
+          }, DRAG_PREVIEW_SETTLE_MS)
+        } else if (dropChanged) {
+          clearPreviewTimer()
         }
 
         if (result.pendingPageId) {
@@ -474,6 +547,8 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
               }
               baseState = null
               geometry = null
+              clearPreviewTimer()
+              previewDrop = null
               if (dragState) {
                 dragState = {
                   ...dragState,
@@ -517,14 +592,23 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
           if (Math.hypot(lastX - startX, lastY - startY) < 5) return
           started = true
           document.body.classList.add('is-moving-window')
+          const rootRect = rootRef.current?.getBoundingClientRect()
+          ghostBoundsRef.current = rootRect
+            ? {
+                left: rootRect.left,
+                top: rootRect.top,
+                width: rootRect.width,
+                height: rootRect.height,
+              }
+            : null
+          ghostPointRef.current = { x: lastX, y: lastY }
           dragState = {
             paneId,
-            x: lastX,
-            y: lastY,
             drop: null,
             pendingPageId: null,
             previewState: null,
           }
+          setDrag({ ...dragState })
         }
         moveEvent.preventDefault()
         schedulePublish()
@@ -852,14 +936,6 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       ? '正在保存工作台状态'
       : '工作区与窗口布局会自动保存'
 
-  const rootRect = rootRef.current?.getBoundingClientRect()
-  const ghostStyle =
-    drag && rootRect
-      ? {
-          left: Math.max(8, Math.min(drag.x - rootRect.left + 14, rootRect.width - 310)),
-          top: Math.max(8, Math.min(drag.y - rootRect.top + 14, rootRect.height - 48)),
-        }
-      : undefined
   const pendingPage = drag?.pendingPageId
     ? state.pages.find((page) => page.id === drag.pendingPageId)
     : undefined
@@ -1083,9 +1159,9 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
           paneId,
         ))}
 
-        {drag && rootRect && ghostStyle && (
+        {drag && (
           <div className="aws-drag-layer" aria-hidden="true">
-            <div className="aws-drag-ghost" data-testid="window-drag-ghost" style={ghostStyle}>
+            <div ref={ghostRef} className="aws-drag-ghost" data-testid="window-drag-ghost">
               <GripVertical size={13} aria-hidden="true" />
               <span className="aws-drag-ghost-title">
                 {automaticPaneTitle(state, drag.paneId, controller.getSessionsSnapshot())}
