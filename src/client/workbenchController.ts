@@ -6,6 +6,7 @@ import { normalizeAbsolutePath } from '../shared/paths'
 import { collectPaneIds, largestPaneId } from './ui/state/layout'
 import type { LayoutViewportSize } from './ui/state/layout'
 import { disposeAllPaneRuntimes, disposePaneRuntimes } from './ui/runtime/paneRuntimeRegistry'
+import { listTerminalTabs } from '../shared/terminalTabs'
 import {
   createInitialState,
   fromPersistedState,
@@ -52,8 +53,8 @@ interface ViewedSessionTarget {
 
 /** Capabilities the sidebar bridge lends to the controller-owned workbench. */
 export interface WorkbenchSidebarBridge {
-  viewForDshTerminal(app: any, paneId: string): any
-  closeDshTerminal(app: any, paneId: string): void
+  viewForDshTerminal(app: any, tabId: string): any
+  closeDshTerminal(app: any, tabId: string): void
   refresh(): void
 }
 
@@ -324,9 +325,9 @@ export class WorkbenchController {
     this.sidebarBridge = bridge
   }
 
-  /** Resolve (and lazily create) the DSH persistent-terminal model for a bridge window. */
-  getDshTerminalView(app: any, paneId: string): any {
-    return this.sidebarBridge?.viewForDshTerminal(app, paneId)
+  /** Resolve (and lazily create) the DSH persistent-terminal model for a tab. */
+  getDshTerminalView(app: any, tabId: string): any {
+    return this.sidebarBridge?.viewForDshTerminal(app, tabId)
   }
 
   /** Recompute DSH terminal window holds after a view creates its content binding. */
@@ -666,13 +667,18 @@ export class WorkbenchController {
       for (const paneId of Object.keys(previous.panes)) {
         if (!(paneId in next.panes)) disposePaneRuntimes(paneId)
       }
-    }
-    if (previous && this.sidebarBridge) {
-      for (const [paneId, pane] of Object.entries(previous.panes)) {
-        const app = previous.apps[pane.appId]
-        if (app?.kind !== 'dsh-terminal') continue
-        if (next.panes[paneId]?.appId === app.id) continue
-        this.sidebarBridge.closeDshTerminal(app, paneId)
+      // A tab can leave one window and immediately appear in another during a
+      // split/move/merge. Only pages absent from the entire next state end
+      // their backend terminal; moving a page keeps its stable runtime key.
+      const liveTabIds = new Set(listTerminalTabs(next).map((entry) => entry.tab.id))
+      for (const { tab } of listTerminalTabs(previous)) {
+        if (liveTabIds.has(tab.id)) continue
+        if (tab.kind === 'terminal') {
+          void workbenchApi.ptyKill(tab.id).catch(() => undefined)
+          disposePaneRuntimes(tab.id)
+        } else {
+          this.sidebarBridge?.closeDshTerminal(tab, tab.id)
+        }
       }
     }
     this.syncSessionReferences(next)

@@ -3856,6 +3856,277 @@ html[data-fullscreen] .aws-root .workbench-topbar {
   }
 }
 
+/* Front-end terminal pages (Windows Terminal style tabs) */
+.aws-root .terminal-window-shell {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--aws-bg);
+}
+
+.aws-root .terminal-window-content {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.aws-root .terminal-window-content > * {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.aws-root .terminal-tabbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--aws-border-soft);
+  background: color-mix(in srgb, var(--aws-bg-soft) 76%, var(--aws-bg));
+  transition: background 150ms ease, box-shadow 150ms ease;
+}
+
+.aws-root .terminal-tabbar.is-drop-target {
+  background: color-mix(in srgb, var(--aws-accent) 9%, var(--aws-bg-soft));
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--aws-accent) 72%, transparent);
+}
+
+.aws-root .terminal-tab-strip {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.aws-root .terminal-tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.aws-root .terminal-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  max-width: 190px;
+  min-width: 0;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--aws-muted);
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    transform 220ms var(--aws-ease-jelly);
+}
+
+.aws-root .terminal-tab:hover {
+  background: var(--aws-hover);
+  color: var(--aws-text);
+  transform: translateY(-1px);
+}
+
+.aws-root .terminal-tab.is-active {
+  border-color: color-mix(in srgb, var(--aws-accent) 30%, var(--aws-border-soft));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--aws-accent) 14%, var(--aws-bg-raised)),
+    color-mix(in srgb, var(--aws-accent) 7%, var(--aws-bg-soft))
+  );
+  color: var(--aws-text);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--aws-text) 8%, transparent),
+    inset 0 -2px 0 color-mix(in srgb, var(--aws-jelly-amber) 86%, transparent);
+}
+
+.aws-root .terminal-tab-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 3px 0 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.aws-root .terminal-tab.is-active .terminal-tab-main {
+  font-weight: 650;
+}
+
+.aws-root .terminal-tab-main svg {
+  flex: none;
+  opacity: 0.72;
+}
+
+.aws-root .terminal-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aws-root .terminal-tab-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--aws-muted);
+  opacity: 0;
+  transition: opacity 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.aws-root .terminal-tab:hover .terminal-tab-close,
+.aws-root .terminal-tab.is-active .terminal-tab-close,
+.aws-root .terminal-tab-close:focus-visible {
+  opacity: 1;
+}
+
+.aws-root .terminal-tab-close:hover {
+  background: color-mix(in srgb, var(--aws-text) 12%, transparent);
+  color: var(--aws-text);
+}
+
+.aws-root .terminal-tabbar-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.aws-root .terminal-tabbar-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--aws-text-soft);
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease, transform 180ms var(--aws-ease-jelly);
+}
+
+.aws-root .terminal-tabbar-button:hover {
+  border-color: var(--aws-border-soft);
+  background: var(--aws-hover);
+  color: var(--aws-text);
+  transform: translateY(-1px);
+}
+
+.aws-root .terminal-tabbar-button:active {
+  transform: translateY(0) scale(0.95);
+}
+
+.aws-root .terminal-window-dialog {
+  width: min(560px, 100%);
+}
+
+.aws-root .terminal-window-options {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 6px;
+  overflow: auto;
+  padding: 12px 16px;
+}
+
+.aws-root .terminal-window-empty {
+  margin: 0;
+  padding: 22px 8px;
+  color: var(--aws-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.aws-root .terminal-window-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--aws-border-soft);
+  border-radius: 12px;
+  background: var(--aws-bg-soft);
+  color: var(--aws-text);
+  text-align: left;
+  transition: background 150ms ease, border-color 150ms ease, transform 180ms var(--aws-ease-jelly);
+}
+
+.aws-root .terminal-window-option:hover {
+  border-color: color-mix(in srgb, var(--aws-accent) 38%, var(--aws-border-soft));
+  background: color-mix(in srgb, var(--aws-accent) 7%, var(--aws-bg-soft));
+  transform: translateY(-1px);
+}
+
+.aws-root .terminal-window-option-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--aws-accent-soft);
+  color: var(--aws-accent);
+}
+
+.aws-root .terminal-window-option-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.aws-root .terminal-window-option-copy strong,
+.aws-root .terminal-window-option-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aws-root .terminal-window-option-copy strong {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.aws-root .terminal-window-option-copy span {
+  color: var(--aws-muted);
+  font-size: 10.5px;
+}
+
+.aws-root .terminal-window-option > svg {
+  flex: none;
+  color: var(--aws-muted);
+}
+
 /* Embedded xterm terminal */
 .aws-root .terminal-pane {
   position: relative;

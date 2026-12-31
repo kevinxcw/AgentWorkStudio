@@ -39,7 +39,7 @@ describe('unified workbench settings in persistent state', () => {
   it('starts with complete defaults shared by workbench, terminal, files and shortcuts', () => {
     const state = createInitialState(HOME)
     const defaults = createDefaultWorkbenchSettings()
-    expect(state.schemaVersion).toBe(12)
+    expect(state.schemaVersion).toBe(13)
     expect(state.settings).toEqual(defaults)
     expect(state.settings).not.toBe(defaults)
     expect(state.settings.terminal).not.toBe(defaults.terminal)
@@ -111,7 +111,7 @@ describe('unified workbench settings in persistent state', () => {
     }
     delete legacy.settings
     const migrated = migratePersistedState(legacy)
-    expect(migrated?.schemaVersion).toBe(12)
+    expect(migrated?.schemaVersion).toBe(13)
     expect(migrated?.settings).toEqual(createDefaultWorkbenchSettings())
     expect(migrated?.pages[0].workspaceNo).toBe(9)
     expect(migrated?.nextWorkspaceNo).toBe(12)

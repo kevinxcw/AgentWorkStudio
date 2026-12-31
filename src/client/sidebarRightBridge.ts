@@ -9,6 +9,7 @@
  * the original DSH action after the real Session surface exists.
  */
 import { normalizeAbsolutePath } from '../shared/paths'
+import { listTerminalTabs } from '../shared/terminalTabs'
 import type { WindowPlacement } from '../shared/types'
 import { isHtmlPath, isImagePath, isReadonlyDocumentPath } from '../shared/fileKinds'
 import { safeBrowserUrl } from '../shared/browserAddress'
@@ -146,8 +147,8 @@ class SidebarRightBridge {
     if (this.terminals) this.patchTerminalHolds()
     this.unsubscribeController = this.controller.subscribe(() => this.syncFromState(true))
     this.controller.setSidebarBridge({
-      viewForDshTerminal: (app, paneId) => this.viewForDshTerminal(app, paneId),
-      closeDshTerminal: (app, paneId) => this.closeDshTerminal(app, paneId),
+      viewForDshTerminal: (app, tabId) => this.viewForDshTerminal(app, tabId),
+      closeDshTerminal: (app, tabId) => this.closeDshTerminal(app, tabId),
       refresh: () => this.refreshTerminalHolds(),
     })
     this.syncFromState(true)
@@ -512,13 +513,13 @@ class SidebarRightBridge {
     })()
   }
 
-  private viewForDshTerminal(app: any, paneId: string): any {
+  private viewForDshTerminal(app: any, tabId: string): any {
     if (!this.terminals || typeof this.terminals.view !== 'function' || !app.sessionId) return undefined
     try {
       return this.terminals.view(
         app.sessionId,
-        paneId,
-        terminalContentId(paneId),
+        tabId,
+        terminalContentId(tabId),
         app.dshTerminalId,
         app.dshShellPath,
       )
@@ -528,13 +529,13 @@ class SidebarRightBridge {
     }
   }
 
-  private closeDshTerminal(app: any, paneId: string): void {
+  private closeDshTerminal(app: any, tabId: string): void {
     if (!this.terminals || typeof this.terminals.close !== 'function' || !app.sessionId) return
     try {
-      const contentId = terminalContentId(paneId)
+      const contentId = terminalContentId(tabId)
       const terminalId = app.dshTerminalId
         ?? this.terminals.boundTerminal?.(app.sessionId, contentId)
-      this.terminals.close(app.sessionId, paneId, contentId, terminalId)
+      this.terminals.close(app.sessionId, tabId, contentId, terminalId)
     } catch (error) {
       console.warn('[agent-work-studio] could not close DSH terminal window:', errorMessage(error))
     }
@@ -547,18 +548,19 @@ class SidebarRightBridge {
     const ownTabs: any[] = []
     const sessions = new Set<string>()
     if (state) {
-      for (const [paneId, pane] of Object.entries(state.panes)) {
+      for (const pane of Object.values(state.panes)) {
         const app = state.apps[pane.appId]
         if (!app) continue
         if (app.kind === 'session' && app.sessionId) sessions.add(app.sessionId)
-        if (app.kind === 'dsh-terminal' && app.sessionId) {
-          sessions.add(app.sessionId)
-          ownTabs.push({
-            sessionId: app.sessionId,
-            tabId: paneId,
-            contentId: terminalContentId(paneId),
-          })
-        }
+      }
+      for (const { tab } of listTerminalTabs(state)) {
+        if (tab.kind !== 'dsh-terminal' || !tab.sessionId) continue
+        sessions.add(tab.sessionId)
+        ownTabs.push({
+          sessionId: tab.sessionId,
+          tabId: tab.id,
+          contentId: terminalContentId(tab.id),
+        })
       }
     }
     const ownTabsKey = JSON.stringify(ownTabs)
@@ -642,15 +644,14 @@ class SidebarRightBridge {
     if (ended.length > 0) {
       const state = this.controller.getSnapshot().state
       if (!state) return
-      for (const [paneId, pane] of Object.entries(state.panes)) {
-        const app = state.apps[pane.appId]
+      for (const { paneId, tab } of listTerminalTabs(state)) {
         if (
-          app?.kind === 'dsh-terminal'
-          && app.sessionId === sessionId
-          && app.dshTerminalId
-          && ended.includes(app.dshTerminalId)
+          tab.kind === 'dsh-terminal'
+          && tab.sessionId === sessionId
+          && tab.dshTerminalId
+          && ended.includes(tab.dshTerminalId)
         ) {
-          this.controller.dispatch({ type: 'closePane', paneId })
+          this.controller.dispatch({ type: 'closeTerminalTab', paneId, tabId: tab.id })
         }
       }
     }
@@ -659,10 +660,10 @@ class SidebarRightBridge {
   private hasDshTerminalWindow(sessionId: string, terminalId: string): boolean {
     const state = this.controller.getSnapshot().state
     if (!state) return false
-    return Object.values(state.apps).some(
-      (app) => app.kind === 'dsh-terminal'
-        && app.sessionId === sessionId
-        && app.dshTerminalId === terminalId,
+    return listTerminalTabs(state).some(
+      ({ tab }) => tab.kind === 'dsh-terminal'
+        && tab.sessionId === sessionId
+        && tab.dshTerminalId === terminalId,
     )
   }
 

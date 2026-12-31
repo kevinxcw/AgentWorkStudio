@@ -2,7 +2,7 @@
 
 Agent Work Studio 给 DSH 加上平铺式工作台，让你在同一个主区域里并排使用真实会话、文件、编辑器、终端和网页，不必在多个窗口间来回切换。
 
-> 当前发布版本 `0.25.3`（文档更新，运行时代码与 `0.25.2` 相同），已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证，并已发布到 [npm](https://www.npmjs.com/package/dsh-agent-work-studio)。本地工作树另有尚未发布的界面、动效与 DSH `0.4.0-rc.2` 兼容更新（修复 Cordis 4.3 的服务上下文读取），详见 [STATUS.md](docs/STATUS.md)。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前发布版本 `0.25.3`（文档更新，运行时代码与 `0.25.2` 相同），已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证，并已发布到 [npm](https://www.npmjs.com/package/dsh-agent-work-studio)。本地工作树另有尚未发布的界面、动效、终端多标签页（schema 13）与 DSH `0.4.0-rc.2` 兼容更新，详见 [STATUS.md](docs/STATUS.md)。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
 
 ![Agent Work Studio 工作台功能示意图：DSH 左侧栏开启工作台模式后，右侧并排显示真实 Session、文件与编辑器、内嵌终端和浏览器与文档预览窗口](https://raw.githubusercontent.com/kevinxcw/AgentWorkStudio/main/docs/assets/workbench-overview.png)
 
@@ -22,7 +22,7 @@ DSH 原生侧栏和会话体验保持不变，但主区域一次只显示一个�
 | 工作区与平铺窗口 | 顶部工作区标签、窗口标题栏、分隔线 | 新建/重命名工作区；拖动窗口时实时预览并平滑滑入左右上下贴靠布局，支持跨工作区移动；调整比例、折叠、全屏，并持久化布局和常用视图位置。 |
 | 真实 Session 与原生页面 | 左侧 Session、插件入口，或「新建窗口」 | 把真实会话或插件页放进当前工作区；多个 Session 可同时显示、切换焦点；同步 DSH 的工作区状态提示。 |
 | 文件、编辑器与 Markdown | 文件窗口、编辑器窗口、Markdown 预览 | 浏览任意本机目录，新建/重命名/复制/移动/删除（移到废纸篓）；CodeMirror 编辑；常用 Markdown、LaTeX、`[[双链]]`/嵌入、Mermaid 与只读文档。 |
-| 内嵌终端 | 终端窗口、DSH 持久终端窗口 | xterm.js + FitAddon 按窗格尺寸拟合，支持本地 PTY 和 DSH 持久终端；折叠/空闲时后台继续运行；优先读取本机 Ghostty 配置配色，读不到时回退 DSH 配色。 |
+| 内嵌终端与多标签页 | 终端窗口、DSH 持久终端窗口 | 一个终端窗口可承载多个标签页；标签页可拖动排序、拖到其他终端窗口或拆分到新窗口，多个终端窗口可合并并保留页面；xterm.js + FitAddon 按窗格尺寸拟合，支持本地 PTY 和 DSH 持久终端；折叠/空闲时后台继续运行；优先读取本机 Ghostty 配置配色，读不到时回退 DSH 配色。 |
 | 浏览器、HTML 预览与查看器 | 浏览器窗口、HTML 预览、查看器窗口 | 使用 DSH 隔离 WebView 打开 HTTP(S) 网页；本机 HTML 只读回环预览；工作台自己的浏览历史、密码库和显式填充；PDF、图片、XLSX 与 DOCX/PPTX 只读查看。 |
 | 设置与快捷键 | 顶栏设置按钮 | 配置空闲休眠、终端字号/字体/闪烁/回滚、文件隐藏项和可录制快捷键；默认 macOS 用 `⌘1…9`，Windows/Linux 用 `Ctrl+1…9`。 |
 
@@ -72,6 +72,7 @@ dsh --profile <profile> --dump-config | grep -n -A3 agent-work-studio
 1. 打开左侧栏底部的「工作台模式」。
 2. 预期看到右侧主区域出现顶部工作区标签与空白画布。
 3. 点击左侧任意已有 Session：它作为真实窗口进入当前工作区；再点顶部「新建窗口」添加文件、编辑器、终端或浏览器。
+4. 终端窗口的标签栏可用 `+` 新建标签页，右键标签或点击右侧 `⋯` 可拆分到新窗口、移动到其他终端窗口或合并其他终端窗口。
 
 ```text
 打开「工作台模式」 → 右侧变成工作台

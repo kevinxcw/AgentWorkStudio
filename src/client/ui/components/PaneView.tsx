@@ -27,6 +27,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { AppKind, WorkbenchState } from '../../../shared/types'
+import { activeTerminalTabOf } from '../../../shared/terminalTabs'
 import { formatHomePath } from '../../../shared/paths'
 import { appDirectory, isDocumentDirty } from '../state/workbench'
 import { containsPane } from '../state/layout'
@@ -44,6 +45,7 @@ import { SessionWindow } from './SessionWindow'
 import { NativePageWindow } from './NativePageWindow'
 import { PaneErrorBoundary } from './PaneErrorBoundary'
 import { BlankTail } from './BlankTail'
+import { TerminalTabBar } from './TerminalTabBar'
 
 const KIND_ICON: Record<AppKind, LucideIcon> = {
   files: FolderTree,
@@ -132,7 +134,12 @@ export const PaneView = memo(function PaneView({
     return document ? isDocumentDirty(document) : false
   })
   const workspaceRoot = useWorkbenchState((state) => state.workspaceRoot)
-  const terminalCwd = useWorkbenchState((state) => state.terminalCwds[paneId])
+  const terminalCwd = useWorkbenchState((state) => {
+    const currentPane = state.panes[paneId]
+    const currentApp = currentPane ? state.apps[currentPane.appId] : undefined
+    const activeTab = activeTerminalTabOf(currentApp, paneId)
+    return activeTab ? state.terminalCwds[activeTab.id] : undefined
+  })
   const sessionId = app?.kind === 'session' || app?.kind === 'dsh-terminal'
     ? app.sessionId
     : undefined
@@ -214,6 +221,9 @@ export const PaneView = memo(function PaneView({
     ? { position: 'absolute', inset: 0, zIndex: 30, width: 'auto', height: 'auto' }
     : undefined
   const contentParked = collapsed || dormant
+  const activeTerminalTab = app.kind === 'terminal' || app.kind === 'dsh-terminal'
+    ? activeTerminalTabOf(app, paneId)
+    : undefined
   const bodyStyle: CSSProperties | undefined =
     contentParked || hiddenByExpanded
       ? {
@@ -424,11 +434,22 @@ export const PaneView = memo(function PaneView({
                 <DocumentPane appId={app.id} paneId={paneId} />
               </PaneErrorBoundary>
             )}
-            {app.kind === 'terminal' && <TerminalPane appId={app.id} paneId={paneId} pageId={pageId} />}
-            {app.kind === 'dsh-terminal' && <DshTerminalPane appId={app.id} paneId={paneId} />}
             {app.kind === 'browser' && <BrowserPane appId={app.id} paneId={paneId} pageId={pageId} />}
             {app.kind === 'session' && <SessionWindow app={app} />}
             {app.kind === 'dsh-page' && <NativePageWindow app={app} />}
+            {(app.kind === 'terminal' || app.kind === 'dsh-terminal') && activeTerminalTab && (
+              <div className="terminal-window-shell" data-terminal-window={paneId}>
+                <TerminalTabBar paneId={paneId} app={app} />
+                <div className="terminal-window-content">
+                  {activeTerminalTab.kind === 'terminal' && (
+                    <TerminalPane key={activeTerminalTab.id} tab={activeTerminalTab} pageId={pageId} />
+                  )}
+                  {activeTerminalTab.kind === 'dsh-terminal' && (
+                    <DshTerminalPane key={activeTerminalTab.id} tab={activeTerminalTab} />
+                  )}
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>

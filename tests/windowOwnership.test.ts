@@ -112,7 +112,7 @@ describe('durable workspace numbers', () => {
       delete legacy.nextWorkspaceNo
       for (const page of legacy.pages) delete page.workspaceNo
       const migrated = migratePersistedState(legacy)
-      expect(migrated?.schemaVersion).toBe(12)
+      expect(migrated?.schemaVersion).toBe(13)
       expect(migrated?.pages.map((page) => page.workspaceNo)).toEqual([1, 2])
       expect(migrated?.nextWorkspaceNo).toBe(3)
       expect(migrated?.pages.map((page) => ({ id: page.id, name: page.name, layout: page.layout })))

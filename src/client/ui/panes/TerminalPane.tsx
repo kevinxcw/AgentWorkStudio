@@ -15,6 +15,7 @@ import {
   decodeTerminalChunk,
   getLocalTerminalRuntime,
 } from '../runtime/localTerminalRuntime'
+import type { TerminalTab } from '../../../shared/types'
 import {
   loadSystemTerminalTheme,
   mergeTerminalTheme,
@@ -94,26 +95,23 @@ function terminalViewKey(generation: number): string {
 }
 
 export const TerminalPane = memo(function TerminalPane({
-  appId,
-  paneId,
+  tab,
   pageId,
 }: {
-  appId: string
-  paneId: string
+  tab: TerminalTab
   pageId: string
 }) {
   const { dispatch } = useWorkbench()
-  const app = useWorkbenchState((state) => state.apps[appId])
   const pageActive = useWorkbenchState((state) => state.activePageId === pageId)
   const terminalSettings = useWorkbenchState((state) => state.settings.terminal)
   const theme = useWorkbenchTheme()
-  const startDirectory = app?.kind === 'terminal' ? app.directory : undefined
+  const startDirectory = tab.directory
   const hostRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const [renderError, setRenderError] = useState<string | null>(null)
   const [rendererAttempt, setRendererAttempt] = useState(0)
   const autoRecoveryRef = useRef(0)
-  const [runtime] = useState(() => getLocalTerminalRuntime(paneId, startDirectory))
+  const [runtime] = useState(() => getLocalTerminalRuntime(tab.id, startDirectory))
   const runtimeState = useSyncExternalStore(
     runtime.subscribe,
     runtime.getSnapshot,
@@ -135,7 +133,7 @@ export const TerminalPane = memo(function TerminalPane({
   // errors still settle on the manual retry state.
   useEffect(() => {
     autoRecoveryRef.current = 0
-  }, [pageActive, paneId])
+  }, [pageActive, tab.id])
 
   useEffect(() => {
     if (!pageActive || status !== 'failed' || autoRecoveryRef.current >= 3) return
@@ -147,9 +145,9 @@ export const TerminalPane = memo(function TerminalPane({
   }, [pageActive, runtime, status])
 
   useEffect(() => {
-    if (!cwd || app?.kind !== 'terminal') return
-    dispatch({ type: 'setTerminalCwd', paneId, cwd })
-  }, [app?.kind, cwd, dispatch, paneId])
+    if (!cwd || tab.kind !== 'terminal') return
+    dispatch({ type: 'setTerminalCwd', tabId: tab.id, cwd })
+  }, [cwd, dispatch, tab.id, tab.kind])
 
   useEffect(() => {
     const host = hostRef.current
@@ -168,8 +166,8 @@ export const TerminalPane = memo(function TerminalPane({
 
     const viewKey = terminalViewKey(generation)
     const canReuse = runtime.claimView(viewKey)
-    const parked = canReuse ? parkedTerminalViews.get(paneId) : undefined
-    if (parked) parkedTerminalViews.delete(paneId)
+    const parked = canReuse ? parkedTerminalViews.get(tab.id) : undefined
+    if (parked) parkedTerminalViews.delete(tab.id)
 
     const applyTheme = () => {
       if (!terminal || !themeController || !owner) return
@@ -349,7 +347,7 @@ export const TerminalPane = memo(function TerminalPane({
         inputSubscription,
         unsubscribeRuntime,
         dispose: () => {
-          if (parkedTerminalViews.get(paneId) === parkedView) parkedTerminalViews.delete(paneId)
+          if (parkedTerminalViews.get(tab.id) === parkedView) parkedTerminalViews.delete(tab.id)
           unsubscribeRuntime?.()
           inputSubscription?.dispose()
           themeController?.dispose()
@@ -361,7 +359,7 @@ export const TerminalPane = memo(function TerminalPane({
           owner?.remove()
         },
       }
-      parkedTerminalViews.set(paneId, parkedView)
+      parkedTerminalViews.set(tab.id, parkedView)
       runtime.parkView(viewKey, parkedView.dispose)
       // Keep the live engine connected for renderer fidelity while leaving the
       // workbench layout and accessibility tree completely.
@@ -376,7 +374,7 @@ export const TerminalPane = memo(function TerminalPane({
     terminalSettings.fontSize,
     terminalSettings.scrollback,
     rendererAttempt,
-    paneId,
+    tab.id,
   ])
 
   const displayError = renderError ?? error
@@ -402,7 +400,8 @@ export const TerminalPane = memo(function TerminalPane({
     <div
       className="terminal-pane"
       data-testid="terminal-pane"
-      data-terminal-app-id={appId}
+      data-terminal-app-id={tab.id}
+      data-terminal-page-id={tab.id}
       data-terminal-status={displayStatus}
       data-workbench-keyboard-passthrough="true"
     >

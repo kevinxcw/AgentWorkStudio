@@ -64,7 +64,7 @@ describe('workbench reconciliation after file-tree mutations', () => {
     })
     state = workbenchReducer(state, {
       type: 'setTerminalCwd',
-      paneId: terminalPane,
+      tabId: terminalPane,
       cwd: `${PROJECT}/docs`,
     })
     state = workbenchReducer(state, { type: 'openFileSmart', fromPaneId: filesPane, path: page })

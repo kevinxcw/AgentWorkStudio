@@ -2,8 +2,8 @@ import type { EditorSettings } from './editorSettings.js'
 import type { ImageMime, ReadonlyDocumentKind } from './fileKinds.js'
 import type { WorkbenchSettings } from './workbenchSettings.js'
 
-export const SCHEMA_VERSION = 12
-export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const
+export const SCHEMA_VERSION = 13
+export const LEGACY_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const
 
 export type LocalAppKind = 'files' | 'editor' | 'terminal'
 /** Session and native DSH-page windows are composed by the Client half. */
@@ -100,6 +100,31 @@ export interface AppInstance {
   htmlPath?: string
   /** Title captured when a native DSH page was opened as a window. */
   title?: string
+  /**
+   * Terminal windows: ordered front-end pages (tabs). Each page owns a stable
+   * identity independent from the workbench pane, so splitting/merging windows
+   * never restarts the underlying terminal process.
+   */
+  terminalTabs?: TerminalTab[]
+  /** Terminal windows: id of the visible page from `terminalTabs`. */
+  activeTerminalTabId?: string
+}
+
+/** One front-end terminal page hosted inside a terminal window. */
+export interface TerminalTab {
+  /** Stable page identity used as the PTY / DSH terminal runtime key. */
+  id: string
+  kind: 'terminal' | 'dsh-terminal'
+  /** Optional title supplied by the backend (DSH persistent terminals). */
+  title?: string
+  /** Initial directory for local terminals or Session directory context. */
+  directory?: string
+  /** DSH persistent terminal Session ownership. */
+  sessionId?: string
+  /** Existing DSH persistent terminal id when this page adopts one. */
+  dshTerminalId?: string
+  /** Explicit shell path for a new DSH persistent terminal page. */
+  dshShellPath?: string
 }
 
 /** Complete description of a window built by the unified New Window dialog. */

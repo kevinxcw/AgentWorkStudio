@@ -54,7 +54,7 @@ describe('user-level Workbench canvas', () => {
     expect(state.workspaceRoot).toBe('/Users/example')
     expect(state.pages.map((page) => page.name)).toEqual(['主页'])
     expect(state.expandedPaneId).toBeNull()
-    expect(state.schemaVersion).toBe(12)
+    expect(state.schemaVersion).toBe(13)
     expect(state.editorSettings).toEqual({
       fontFamily: 'system',
       fontSize: 14,
@@ -397,7 +397,7 @@ describe('focus, window metadata, and directory contexts', () => {
     const terminal = findPane(state, 'terminal')
     state = workbenchReducer(state, { type: 'setFilesRoot', paneId: files, root: '/Users/example/data' })
     state = workbenchReducer(state, { type: 'openFile', paneId: editor, path: '/Users/example/work/main.ts' })
-    state = workbenchReducer(state, { type: 'setTerminalCwd', paneId: terminal, cwd: '/Users/example/work/deep' })
+    state = workbenchReducer(state, { type: 'setTerminalCwd', tabId: terminal, cwd: '/Users/example/work/deep' })
     expect(paneDirectory(state, files)).toBe('/Users/example/data')
     expect(paneDirectory(state, editor)).toBe('/Users/example/work')
     expect(paneDirectory(state, terminal)).toBe('/Users/example/work/deep')
@@ -1012,7 +1012,7 @@ describe('persistence contract', () => {
     state = workbenchReducer(state, { type: 'toggleCollapsed', paneId: findPane(state, 'terminal') })
     state = workbenchReducer(state, {
       type: 'setTerminalCwd',
-      paneId: findPane(state, 'terminal'),
+      tabId: findPane(state, 'terminal'),
       cwd: '/tmp/elsewhere',
     })
     state = workbenchReducer(state, { type: 'addPage' })
@@ -1069,7 +1069,7 @@ describe('persistence contract', () => {
     legacy.documents = { 'notes/draft.md': { ...legacyDocument, path: 'notes/draft.md' } }
 
     const migrated = migratePersistedState(legacy)!
-    expect(migrated.schemaVersion).toBe(12)
+    expect(migrated.schemaVersion).toBe(13)
     expect(migrated.editorSettings).toEqual(toPersistedState(createInitialState('/tmp/home')).editorSettings)
     expect(migrated.apps[editorAppId]).toMatchObject({
       kind: 'editor',
@@ -1096,24 +1096,24 @@ describe('persistence contract', () => {
     const current = toPersistedState(createInitialState('/tmp/home'))
     const v2: Record<string, unknown> = { ...current, schemaVersion: 2 }
     const migrated2 = migratePersistedState(v2)
-    expect(migrated2).toMatchObject({ schemaVersion: 12, modeEnabled: false })
+    expect(migrated2).toMatchObject({ schemaVersion: 13, modeEnabled: false })
     expect(migrated2?.pages).toEqual(current.pages)
     expect(migrated2?.documents).toEqual(current.documents)
 
     const v2on: Record<string, unknown> = { ...v2, modeEnabled: true }
-    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 12, modeEnabled: true })
+    expect(migratePersistedState(v2on)).toMatchObject({ schemaVersion: 13, modeEnabled: true })
 
     const v1: Record<string, unknown> = { ...current, schemaVersion: 1 }
     delete v1.modeEnabled
     const migrated1 = migratePersistedState(v1)
-    expect(migrated1).toMatchObject({ schemaVersion: 12, modeEnabled: false })
+    expect(migrated1).toMatchObject({ schemaVersion: 13, modeEnabled: false })
     expect(migrated1?.pages).toEqual(current.pages)
 
     const v3 = { ...current, schemaVersion: 3 }
-    expect(migratePersistedState(v3)).toMatchObject({ schemaVersion: 12 })
+    expect(migratePersistedState(v3)).toMatchObject({ schemaVersion: 13 })
 
     const v4 = { ...current, schemaVersion: 4 }
-    expect(migratePersistedState(v4)).toMatchObject({ schemaVersion: 12 })
+    expect(migratePersistedState(v4)).toMatchObject({ schemaVersion: 13 })
 
     expect(migratePersistedState({ ...v2, workspaceRoot: 42 })).toBeNull()
     expect(migratePersistedState({ ...v2, apps: { broken: { kind: 'session' } } })).toBeNull()
@@ -1330,7 +1330,7 @@ describe('file-type windows and Markdown view modes', () => {
     legacy.schemaVersion = 5
     delete legacy.editorSettings
     const migrated = migratePersistedState(legacy)
-    expect(migrated?.schemaVersion).toBe(12)
+    expect(migrated?.schemaVersion).toBe(13)
     expect(migrated?.editorSettings).toEqual(current.editorSettings)
     expect(migrated?.pages).toEqual(current.pages)
     expect(migrated?.apps).toEqual(current.apps)
@@ -1416,7 +1416,7 @@ describe('schema 8 per-window view state, windows and linked navigation', () => 
     legacy.schemaVersion = 6
     delete legacy.paneUi
     const migrated = migratePersistedState(legacy)!
-    expect(migrated.schemaVersion).toBe(12)
+    expect(migrated.schemaVersion).toBe(13)
     expect(migrated.paneUi).toEqual({})
     expect(migrated.pages).toEqual(current.pages)
     expect(migrated.documents).toEqual(current.documents)
@@ -1438,7 +1438,7 @@ describe('schema 8 per-window view state, windows and linked navigation', () => 
     const legacy: Record<string, any> = JSON.parse(JSON.stringify(current))
     legacy.schemaVersion = 7
     const migrated = migratePersistedState(legacy)!
-    expect(migrated.schemaVersion).toBe(12)
+    expect(migrated.schemaVersion).toBe(13)
     expect(migrated.pages).toEqual(current.pages)
     expect(migrated.apps).toEqual(current.apps)
     expect(migrated.documents).toEqual(current.documents)

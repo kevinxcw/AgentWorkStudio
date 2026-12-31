@@ -13,9 +13,17 @@ import {
   type PersistedWorkbenchState,
   type SnapZone,
   type SplitDirection,
+  type TerminalTab,
   type WorkbenchState,
   type WindowPlacement,
 } from '../../../shared/types'
+import {
+  activeTerminalTabOf,
+  findTerminalTab,
+  isTerminalKind,
+  terminalTabFromApp,
+  terminalTabsOf,
+} from '../../../shared/terminalTabs'
 import {
   DEFAULT_EDITOR_SETTINGS,
   editorSettingsEqual,
@@ -76,9 +84,52 @@ function makePane(
 ): string {
   const appId = newId('app')
   const paneId = newId('pane')
-  store.apps[appId] = { id: appId, kind, ...extra }
+  store.apps[appId] = normalizeTerminalApp({ id: appId, kind, ...extra }, paneId)
   store.panes[paneId] = { id: paneId, appId }
   return paneId
+}
+
+/**
+ * Keep the legacy app fields used by titles/navigation mirrored from the
+ * active terminal page. The page list remains the source of truth; moving or
+ * merging tabs changes only this projection, never the backend terminal.
+ */
+function syncTerminalHost(
+  app: AppInstance,
+  tabs: TerminalTab[],
+  activeId: string | undefined,
+): AppInstance {
+  const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0]
+  if (!active) return app
+  const next: AppInstance = {
+    ...app,
+    kind: active.kind,
+    terminalTabs: tabs,
+    activeTerminalTabId: active.id,
+  }
+  delete next.title
+  delete next.directory
+  delete next.sessionId
+  delete next.dshTerminalId
+  delete next.dshShellPath
+  if (active.title !== undefined) next.title = active.title
+  if (active.directory !== undefined) next.directory = active.directory
+  if (active.sessionId !== undefined) next.sessionId = active.sessionId
+  if (active.dshTerminalId !== undefined) next.dshTerminalId = active.dshTerminalId
+  if (active.dshShellPath !== undefined) next.dshShellPath = active.dshShellPath
+  return next
+}
+
+function normalizeTerminalApp(app: AppInstance, fallbackTabId: string): AppInstance {
+  if (!isTerminalKind(app.kind)) return app
+  if (Array.isArray(app.terminalTabs) && app.terminalTabs.length > 0) {
+    const activeId = app.terminalTabs.some((tab) => tab.id === app.activeTerminalTabId)
+      ? app.activeTerminalTabId
+      : app.terminalTabs[0].id
+    return syncTerminalHost(app, app.terminalTabs, activeId)
+  }
+  const tab = terminalTabFromApp(app, fallbackTabId)
+  return syncTerminalHost(app, [tab], tab.id)
 }
 
 /**
@@ -146,7 +197,8 @@ export function paneDirectory(
   if (!paneId) return undefined
   const pane = state.panes[paneId]
   const app = pane ? state.apps[pane.appId] : undefined
-  return appDirectory(app, state.terminalCwds[paneId], state.workspaceRoot, sessions)
+  const terminalTab = activeTerminalTabOf(app, paneId)
+  return appDirectory(app, state.terminalCwds[terminalTab?.id ?? paneId], state.workspaceRoot, sessions)
 }
 
 /** Directory context of one app, independent from the rest of the workbench state. */
@@ -257,6 +309,19 @@ export type WorkbenchAction =
       targetPageId?: string
       activate?: boolean
     }
+  | { type: 'newTerminalTab'; paneId: string }
+  | { type: 'setActiveTerminalTab'; paneId: string; tabId: string }
+  | { type: 'closeTerminalTab'; paneId: string; tabId: string }
+  | { type: 'splitTerminalTab'; paneId: string; tabId: string }
+  | {
+      type: 'moveTerminalTab'
+      fromPaneId: string
+      tabId: string
+      toPaneId: string
+      /** Insertion slot in the target window's existing tab order. */
+      toIndex?: number
+    }
+  | { type: 'mergeTerminalWindow'; sourcePaneId: string; targetPaneId: string }
   | {
       type: 'movePane'
       paneId: string
@@ -283,7 +348,7 @@ export type WorkbenchAction =
   | { type: 'setWorkbenchSettings'; settings: WorkbenchSettings }
   | { type: 'updatePaneUi'; paneId: string; patch: Partial<PaneUiState> }
   | { type: 'setBrowserUrl'; paneId: string; url: string }
-  | { type: 'setTerminalCwd'; paneId: string; cwd: string }
+  | { type: 'setTerminalCwd'; tabId: string; cwd: string }
   | { type: 'toggleExpand'; paneId: string }
   | { type: 'toggleCollapsed'; paneId: string }
   | { type: 'collapseExpanded' }
@@ -386,17 +451,31 @@ export function sessionWorkspaceLocation(
     for (const paneId of collectPaneIds(page.layout)) {
       const pane = state.panes[paneId]
       const app = pane ? state.apps[pane.appId] : undefined
-      if (!app || app.sessionId !== sessionId) continue
-      if (app.kind !== 'session' && app.kind !== 'dsh-terminal') continue
-      const location: SessionWorkspaceLocation = {
+      if (!app) continue
+      if (app.kind === 'session' && app.sessionId === sessionId) {
+        sessions.push({
+          pageId: page.id,
+          workspaceNo: page.workspaceNo,
+          paneId,
+          appId: app.id,
+          kind: 'session',
+        })
+        continue
+      }
+      if (!isTerminalKind(app.kind)) continue
+      // A terminal window can keep several DSH sessions alive in background
+      // tabs; all of them own the workspace even when their tab is not active.
+      const ownsSession = terminalTabsOf(app, paneId).some(
+        (tab) => tab.kind === 'dsh-terminal' && tab.sessionId === sessionId,
+      )
+      if (!ownsSession) continue
+      terminals.push({
         pageId: page.id,
         workspaceNo: page.workspaceNo,
         paneId,
         appId: app.id,
-        kind: app.kind,
-      }
-      if (app.kind === 'session') sessions.push(location)
-      else terminals.push(location)
+        kind: 'dsh-terminal',
+      })
     }
   }
   const preferred = (locations: SessionWorkspaceLocation[]) =>
@@ -404,6 +483,45 @@ export function sessionWorkspaceLocation(
     ?? locations.find((location) => location.pageId === state.activePageId)
     ?? locations[0]
   return preferred(sessions) ?? preferred(terminals)
+}
+
+function locateDshTerminalTab(
+  state: WorkbenchState,
+  sessionId: string,
+  terminalId: string,
+): { location: AppLocation; tabId: string } | undefined {
+  for (const page of state.pages) {
+    for (const paneId of collectPaneIds(page.layout)) {
+      const pane = state.panes[paneId]
+      const app = pane ? state.apps[pane.appId] : undefined
+      if (!app || !isTerminalKind(app.kind)) continue
+      const tab = terminalTabsOf(app, paneId).find(
+        (candidate) => candidate.kind === 'dsh-terminal'
+          && candidate.sessionId === sessionId
+          && candidate.dshTerminalId === terminalId,
+      )
+      if (tab) return { location: { page, paneId, app }, tabId: tab.id }
+    }
+  }
+  return undefined
+}
+
+function focusTerminalTab(state: WorkbenchState, location: AppLocation, tabId: string): WorkbenchState {
+  const tabs = terminalTabsOf(location.app, location.paneId)
+  if (!tabs.some((tab) => tab.id === tabId)) return state
+  const app = syncTerminalHost(location.app, tabs, tabId)
+  const wasCollapsed = state.collapsedPaneIds.includes(location.paneId)
+  const pageChanged = state.activePageId !== location.page.id
+  return {
+    ...state,
+    activePageId: location.page.id,
+    focusedPaneId: location.paneId,
+    collapsedPaneIds: wasCollapsed
+      ? state.collapsedPaneIds.filter((paneId) => paneId !== location.paneId)
+      : state.collapsedPaneIds,
+    expandedPaneId: pageChanged ? null : state.expandedPaneId,
+    apps: { ...state.apps, [app.id]: app },
+  }
 }
 
 /**
@@ -547,7 +665,8 @@ function createAppInPage(
   autoViewport: LayoutViewportSize = DEFAULT_LAYOUT_VIEWPORT,
 ): WorkbenchState {
   const paneId = newId('pane')
-  const pane: Pane = { id: paneId, appId: app.id }
+  const normalizedApp = normalizeTerminalApp(app, paneId)
+  const pane: Pane = { id: paneId, appId: normalizedApp.id }
   let layout: LayoutNode | null
   if (page.layout === null) {
     layout = leaf(paneId)
@@ -579,16 +698,17 @@ function createAppInPage(
     )
     if (!layout) return state
   }
-  const terminalCwds = app.kind === 'terminal' && app.directory
-    ? { ...state.terminalCwds, [paneId]: app.directory }
+  const activeTab = activeTerminalTabOf(normalizedApp, paneId)
+  const terminalCwds = activeTab?.kind === 'terminal' && activeTab.directory
+    ? { ...state.terminalCwds, [activeTab.id]: activeTab.directory }
     : state.terminalCwds
   const next: WorkbenchState = {
     ...state,
     pages: state.pages.map((candidate) => (candidate.id === page.id ? { ...candidate, layout } : candidate)),
     panes: { ...state.panes, [pane.id]: pane },
-    apps: { ...state.apps, [app.id]: app },
-    documents: app.kind === 'editor' && app.filePath
-      ? addDocumentIfNeeded(state.documents, app.filePath)
+    apps: { ...state.apps, [normalizedApp.id]: normalizedApp },
+    documents: normalizedApp.kind === 'editor' && normalizedApp.filePath
+      ? addDocumentIfNeeded(state.documents, normalizedApp.filePath)
       : state.documents,
     terminalCwds,
   }
@@ -827,6 +947,19 @@ function applyFileMutation(
     if (htmlPath !== app.htmlPath) next = { ...next, htmlPath }
     if (fileRoot !== app.fileRoot) next = { ...next, fileRoot }
     if (directory !== app.directory) next = { ...next, directory }
+    if (isTerminalKind(next.kind) && next.terminalTabs) {
+      let tabsChanged = false
+      const mappedTabs = next.terminalTabs.map((tab) => {
+        if (tab.directory === undefined) return tab
+        const nextDirectory = mapped(tab.directory)
+        if (nextDirectory === tab.directory) return tab
+        tabsChanged = true
+        return { ...tab, directory: nextDirectory }
+      })
+      if (tabsChanged) {
+        next = syncTerminalHost(next, mappedTabs, next.activeTerminalTabId)
+      }
+    }
     if (next.kind === 'editor' || next.kind === 'image' || next.kind === 'document') {
       if (next.filePath && isRemoved(next.filePath)) {
         closeByApp.add(next.id)
@@ -889,6 +1022,312 @@ function applyFileMutation(
     }
   }
   return next
+}
+
+function closePaneInState(state: WorkbenchState, paneId: string): WorkbenchState {
+  const page = pageContainingPane(state, paneId)
+  const pane = state.panes[paneId]
+  if (!page || !pane || !page.layout) return state
+  const app = state.apps[pane.appId]
+  const layout = removePaneNode(page.layout, paneId)
+  const panes = { ...state.panes }
+  delete panes[paneId]
+  const apps = { ...state.apps }
+  delete apps[pane.appId]
+  const stillUsedPaths = new Set(
+    Object.values(apps)
+      .filter((candidate) => candidate.kind === 'editor' && candidate.filePath)
+      .map((candidate) => candidate.filePath as string),
+  )
+  const documents = Object.fromEntries(
+    Object.entries(state.documents).filter(([path]) => stillUsedPaths.has(path)),
+  )
+  const terminalCwds = { ...state.terminalCwds }
+  delete terminalCwds[paneId]
+  if (app) {
+    for (const tab of terminalTabsOf(app, paneId)) delete terminalCwds[tab.id]
+  }
+  const paneUi = { ...state.paneUi }
+  delete paneUi[paneId]
+  return {
+    ...state,
+    ...replacePage(state, { ...page, layout }),
+    panes,
+    apps,
+    documents,
+    paneUi,
+    terminalCwds,
+    collapsedPaneIds: state.collapsedPaneIds.filter((id) => id !== paneId),
+    focusedPaneId: state.focusedPaneId === paneId ? null : state.focusedPaneId,
+    expandedPaneId: state.expandedPaneId === paneId ? null : state.expandedPaneId,
+  }
+}
+
+function addTerminalTabInState(state: WorkbenchState, paneId: string): WorkbenchState {
+  const pane = state.panes[paneId]
+  const app = pane ? state.apps[pane.appId] : undefined
+  if (!app || !isTerminalKind(app.kind)) return state
+  const tabs = terminalTabsOf(app, paneId)
+  const active = activeTerminalTabOf(app, paneId)
+  if (!active) return state
+  const id = newId('tab')
+  let tab: TerminalTab
+  if (active.kind === 'terminal') {
+    const directory = state.terminalCwds[active.id] ?? active.directory ?? state.workspaceRoot
+    tab = { id, kind: 'terminal', directory }
+  } else {
+    if (!active.sessionId) return state
+    tab = {
+      id,
+      kind: 'dsh-terminal',
+      sessionId: active.sessionId,
+      title: 'DSH 终端',
+      ...(active.directory !== undefined ? { directory: active.directory } : {}),
+      ...(active.dshShellPath !== undefined ? { dshShellPath: active.dshShellPath } : {}),
+    }
+  }
+  const nextApp = syncTerminalHost(app, [...tabs, tab], tab.id)
+  const terminalCwds = tab.kind === 'terminal' && tab.directory
+    ? { ...state.terminalCwds, [tab.id]: tab.directory }
+    : state.terminalCwds
+  return {
+    ...state,
+    apps: { ...state.apps, [app.id]: nextApp },
+    terminalCwds,
+    focusedPaneId: paneId,
+    collapsedPaneIds: state.collapsedPaneIds.filter((id) => id !== paneId),
+  }
+}
+
+function selectTerminalTabInState(
+  state: WorkbenchState,
+  paneId: string,
+  tabId: string,
+): WorkbenchState {
+  const pane = state.panes[paneId]
+  const app = pane ? state.apps[pane.appId] : undefined
+  if (!app || !isTerminalKind(app.kind)) return state
+  const tabs = terminalTabsOf(app, paneId)
+  if (!tabs.some((tab) => tab.id === tabId)) return state
+  const wasCollapsed = state.collapsedPaneIds.includes(paneId)
+  if (
+    app.activeTerminalTabId === tabId
+    && state.focusedPaneId === paneId
+    && !wasCollapsed
+  ) {
+    return state
+  }
+  const nextApp = syncTerminalHost(app, tabs, tabId)
+  return {
+    ...state,
+    apps: { ...state.apps, [app.id]: nextApp },
+    focusedPaneId: paneId,
+    collapsedPaneIds: wasCollapsed
+      ? state.collapsedPaneIds.filter((id) => id !== paneId)
+      : state.collapsedPaneIds,
+  }
+}
+
+function closeTerminalTabInState(
+  state: WorkbenchState,
+  paneId: string,
+  tabId: string,
+): WorkbenchState {
+  const pane = state.panes[paneId]
+  const app = pane ? state.apps[pane.appId] : undefined
+  if (!app || !isTerminalKind(app.kind)) return state
+  const tabs = terminalTabsOf(app, paneId)
+  const index = tabs.findIndex((tab) => tab.id === tabId)
+  if (index < 0) return state
+  if (tabs.length <= 1) return closePaneInState(state, paneId)
+  const remaining = tabs.filter((tab) => tab.id !== tabId)
+  const activeId = app.activeTerminalTabId === tabId
+    ? (remaining[Math.min(index, remaining.length - 1)] ?? remaining[remaining.length - 1]).id
+    : app.activeTerminalTabId
+  const nextApp = syncTerminalHost(app, remaining, activeId)
+  const terminalCwds = { ...state.terminalCwds }
+  delete terminalCwds[tabId]
+  return {
+    ...state,
+    apps: { ...state.apps, [app.id]: nextApp },
+    terminalCwds,
+    focusedPaneId: paneId,
+    collapsedPaneIds: state.collapsedPaneIds.filter((id) => id !== paneId),
+  }
+}
+
+function splitTerminalTabInState(
+  state: WorkbenchState,
+  paneId: string,
+  tabId: string,
+): WorkbenchState {
+  const page = pageContainingPane(state, paneId)
+  const pane = state.panes[paneId]
+  const app = pane ? state.apps[pane.appId] : undefined
+  if (!page || !page.layout || !app || !isTerminalKind(app.kind)) return state
+  const tabs = terminalTabsOf(app, paneId)
+  const index = tabs.findIndex((tab) => tab.id === tabId)
+  // A window cannot be split into an empty window and a new window. Moving a
+  // sole page into another window is supported through merge/move instead.
+  if (index < 0 || tabs.length <= 1) return state
+  const moved = tabs[index]
+  const remaining = tabs.filter((tab) => tab.id !== tabId)
+  const sourceActive = app.activeTerminalTabId === tabId
+    ? (remaining[Math.min(index, remaining.length - 1)] ?? remaining[remaining.length - 1]).id
+    : app.activeTerminalTabId
+  const sourceApp = syncTerminalHost(app, remaining, sourceActive)
+  const newPaneId = newId('pane')
+  const newAppId = newId('app')
+  const newApp = syncTerminalHost({ id: newAppId, kind: moved.kind }, [moved], moved.id)
+  const docked = dockPaneNode(page.layout, paneId, 'right', newPaneId, newId('split'))
+  const layout = docked ?? layoutAcceptingNewPane(
+    page.layout,
+    newPaneId,
+    new Set(state.collapsedPaneIds),
+    DEFAULT_LAYOUT_VIEWPORT,
+  )
+  if (!layout) return state
+  return {
+    ...state,
+    pages: state.pages.map((candidate) =>
+      candidate.id === page.id ? { ...candidate, layout } : candidate,
+    ),
+    panes: { ...state.panes, [newPaneId]: { id: newPaneId, appId: newAppId } },
+    apps: { ...state.apps, [app.id]: sourceApp, [newAppId]: newApp },
+    activePageId: page.id,
+    focusedPaneId: newPaneId,
+    collapsedPaneIds: state.collapsedPaneIds.filter((id) => id !== newPaneId),
+    expandedPaneId: state.expandedPaneId === paneId ? null : state.expandedPaneId,
+  }
+}
+
+function moveTerminalTabInState(
+  state: WorkbenchState,
+  fromPaneId: string,
+  tabId: string,
+  toPaneId: string,
+  toIndex: number | undefined,
+): WorkbenchState {
+  const sourcePage = pageContainingPane(state, fromPaneId)
+  const targetPage = pageContainingPane(state, toPaneId)
+  const sourcePane = state.panes[fromPaneId]
+  const targetPane = state.panes[toPaneId]
+  const sourceApp = sourcePane ? state.apps[sourcePane.appId] : undefined
+  const targetApp = targetPane ? state.apps[targetPane.appId] : undefined
+  if (
+    !sourcePage || !targetPage || !sourcePane || !targetPane
+    || !sourceApp || !targetApp
+    || !isTerminalKind(sourceApp.kind) || !isTerminalKind(targetApp.kind)
+  ) {
+    return state
+  }
+  const sourceTabs = terminalTabsOf(sourceApp, fromPaneId)
+  const targetTabs = terminalTabsOf(targetApp, toPaneId)
+  const fromIndex = sourceTabs.findIndex((tab) => tab.id === tabId)
+  if (fromIndex < 0) return state
+  const tab = sourceTabs[fromIndex]
+
+  if (fromPaneId === toPaneId) {
+    if (toIndex === undefined) return state
+    const remaining = sourceTabs.filter((_, index) => index !== fromIndex)
+    const rawSlot = Math.max(0, Math.min(sourceTabs.length, toIndex))
+    const insert = rawSlot - (fromIndex < rawSlot ? 1 : 0)
+    if (insert === fromIndex) return state
+    const nextTabs = [...remaining]
+    nextTabs.splice(Math.max(0, Math.min(remaining.length, insert)), 0, tab)
+    const nextApp = syncTerminalHost(sourceApp, nextTabs, sourceApp.activeTerminalTabId)
+    return { ...state, apps: { ...state.apps, [sourceApp.id]: nextApp } }
+  }
+
+  if (targetTabs.some((candidate) => candidate.id === tabId)) return state
+  const insert = toIndex === undefined
+    ? targetTabs.length
+    : Math.max(0, Math.min(targetTabs.length, toIndex))
+  const nextTargetTabs = [...targetTabs]
+  nextTargetTabs.splice(insert, 0, tab)
+  const apps = {
+    ...state.apps,
+    [targetApp.id]: syncTerminalHost(targetApp, nextTargetTabs, tab.id),
+  }
+  const remaining = sourceTabs.filter((_, index) => index !== fromIndex)
+  let pages = state.pages
+  const panes = { ...state.panes }
+  let removedSource = false
+  if (remaining.length === 0) {
+    const sourceLayout = sourcePage.layout ? removePaneNode(sourcePage.layout, fromPaneId) : null
+    pages = pages.map((page) =>
+      page.id === sourcePage.id ? { ...page, layout: sourceLayout } : page,
+    )
+    delete panes[fromPaneId]
+    delete apps[sourceApp.id]
+    removedSource = true
+  } else {
+    const activeRemoved = activeTerminalTabOf(sourceApp, fromPaneId)?.id === tabId
+    const nextActive = activeRemoved
+      ? (remaining[Math.min(fromIndex, remaining.length - 1)] ?? remaining[remaining.length - 1]).id
+      : sourceApp.activeTerminalTabId
+    apps[sourceApp.id] = syncTerminalHost(sourceApp, remaining, nextActive)
+  }
+  return {
+    ...state,
+    pages,
+    panes,
+    apps,
+    activePageId: targetPage.id,
+    focusedPaneId: toPaneId,
+    collapsedPaneIds: state.collapsedPaneIds.filter(
+      (paneId) => paneId !== toPaneId && (!removedSource || paneId !== fromPaneId),
+    ),
+    expandedPaneId: state.expandedPaneId === toPaneId ? toPaneId : null,
+  }
+}
+
+function mergeTerminalWindowsInState(
+  state: WorkbenchState,
+  sourcePaneId: string,
+  targetPaneId: string,
+): WorkbenchState {
+  if (sourcePaneId === targetPaneId) return state
+  const sourcePage = pageContainingPane(state, sourcePaneId)
+  const targetPage = pageContainingPane(state, targetPaneId)
+  const sourcePane = state.panes[sourcePaneId]
+  const targetPane = state.panes[targetPaneId]
+  const sourceApp = sourcePane ? state.apps[sourcePane.appId] : undefined
+  const targetApp = targetPane ? state.apps[targetPane.appId] : undefined
+  if (
+    !sourcePage || !targetPage || !sourcePane || !targetPane
+    || !sourceApp || !targetApp
+    || !isTerminalKind(sourceApp.kind) || !isTerminalKind(targetApp.kind)
+    || !sourcePage.layout
+  ) {
+    return state
+  }
+  const sourceTabs = terminalTabsOf(sourceApp, sourcePaneId)
+  const targetTabs = terminalTabsOf(targetApp, targetPaneId)
+  if (sourceTabs.some((tab) => targetTabs.some((candidate) => candidate.id === tab.id))) return state
+  const mergedTabs = [...targetTabs, ...sourceTabs]
+  const targetActive = activeTerminalTabOf(targetApp, targetPaneId)?.id ?? targetTabs[0]?.id
+  const nextTarget = syncTerminalHost(targetApp, mergedTabs, targetActive)
+  const sourceLayout = removePaneNode(sourcePage.layout, sourcePaneId)
+  const pages = state.pages.map((page) =>
+    page.id === sourcePage.id ? { ...page, layout: sourceLayout } : page,
+  )
+  const panes = { ...state.panes }
+  delete panes[sourcePaneId]
+  const apps = { ...state.apps, [targetApp.id]: nextTarget }
+  delete apps[sourceApp.id]
+  return {
+    ...state,
+    pages,
+    panes,
+    apps,
+    activePageId: targetPage.id,
+    focusedPaneId: targetPaneId,
+    collapsedPaneIds: state.collapsedPaneIds.filter(
+      (paneId) => paneId !== sourcePaneId && paneId !== targetPaneId,
+    ),
+    expandedPaneId: state.expandedPaneId === targetPaneId ? targetPaneId : null,
+  }
 }
 
 /**
@@ -1067,13 +1506,12 @@ function reduceWorkbench(state: WorkbenchState, action: WorkbenchAction): Workbe
     case 'openDshTerminalWindow': {
       if (!action.sessionId) return state
       if (action.terminalId) {
-        const existing = locateApp(
-          state,
-          (app) => app.kind === 'dsh-terminal'
-            && app.sessionId === action.sessionId
-            && app.dshTerminalId === action.terminalId,
-        )
-        if (existing) return action.activate === false ? state : focusExistingApp(state, existing)
+        const existing = locateDshTerminalTab(state, action.sessionId, action.terminalId)
+        if (existing) {
+          return action.activate === false
+            ? state
+            : focusTerminalTab(state, existing.location, existing.tabId)
+        }
       }
       const owner = sessionWorkspaceLocation(state, action.sessionId)
       let page: Page | undefined
@@ -1109,6 +1547,30 @@ function reduceWorkbench(state: WorkbenchState, action: WorkbenchAction): Workbe
         action.autoViewport,
       )
     }
+
+    case 'newTerminalTab':
+      return addTerminalTabInState(state, action.paneId)
+
+    case 'setActiveTerminalTab':
+      return selectTerminalTabInState(state, action.paneId, action.tabId)
+
+    case 'closeTerminalTab':
+      return closeTerminalTabInState(state, action.paneId, action.tabId)
+
+    case 'splitTerminalTab':
+      return splitTerminalTabInState(state, action.paneId, action.tabId)
+
+    case 'moveTerminalTab':
+      return moveTerminalTabInState(
+        state,
+        action.fromPaneId,
+        action.tabId,
+        action.toPaneId,
+        action.toIndex,
+      )
+
+    case 'mergeTerminalWindow':
+      return mergeTerminalWindowsInState(state, action.sourcePaneId, action.targetPaneId)
 
     case 'openNativeWindow': {
       const existing = locateApp(state, (app) => app.kind === 'dsh-page' && app.panelId === action.panelId)
@@ -1368,12 +1830,13 @@ function reduceWorkbench(state: WorkbenchState, action: WorkbenchAction): Workbe
 
     case 'setTerminalCwd': {
       if (!action.cwd.startsWith('/') || action.cwd.includes('\0')) return state
-      const pane = state.panes[action.paneId]
-      const app = pane ? state.apps[pane.appId] : undefined
-      if (!app || app.kind !== 'terminal' || state.terminalCwds[action.paneId] === action.cwd) return state
+      const entry = findTerminalTab(state, action.tabId)
+      if (!entry || entry.tab.kind !== 'terminal' || state.terminalCwds[action.tabId] === action.cwd) {
+        return state
+      }
       return {
         ...state,
-        terminalCwds: { ...state.terminalCwds, [action.paneId]: action.cwd },
+        terminalCwds: { ...state.terminalCwds, [action.tabId]: action.cwd },
       }
     }
 
@@ -1394,8 +1857,17 @@ function reduceWorkbench(state: WorkbenchState, action: WorkbenchAction): Workbe
         Object.entries(state.documents).filter(([path]) => usedPaths.has(path)),
       )
       const pages = state.pages.filter((candidate) => candidate.id !== action.pageId)
+      const removedTerminalTabIds = new Set<string>()
+      for (const paneId of removedPaneIds) {
+        const pane = state.panes[paneId]
+        const app = pane ? state.apps[pane.appId] : undefined
+        if (!app) continue
+        for (const tab of terminalTabsOf(app, paneId)) removedTerminalTabIds.add(tab.id)
+      }
       const terminalCwds = Object.fromEntries(
-        Object.entries(state.terminalCwds).filter(([paneId]) => !removedPaneIds.has(paneId)),
+        Object.entries(state.terminalCwds).filter(([key]) =>
+          !removedPaneIds.has(key) && !removedTerminalTabIds.has(key),
+        ),
       )
       const paneUi = Object.fromEntries(
         Object.entries(state.paneUi).filter(([paneId]) => !removedPaneIds.has(paneId)),
@@ -1450,39 +1922,7 @@ function reduceWorkbench(state: WorkbenchState, action: WorkbenchAction): Workbe
       return splitWithNewApp(state, action.targetPaneId, action.direction, action.kind)
 
     case 'closePane': {
-      const page = pageContainingPane(state, action.paneId)
-      const pane = state.panes[action.paneId]
-      if (!page || !pane) return state
-      if (!page.layout) return state
-      const layout = removePaneNode(page.layout, action.paneId)
-      const panes = { ...state.panes }
-      delete panes[action.paneId]
-      const apps = { ...state.apps }
-      delete apps[pane.appId]
-      const stillUsedPaths = new Set(
-        Object.values(apps)
-          .filter((app) => app.kind === 'editor' && app.filePath)
-          .map((app) => app.filePath as string),
-      )
-      const documents = Object.fromEntries(
-        Object.entries(state.documents).filter(([path]) => stillUsedPaths.has(path)),
-      )
-      const terminalCwds = { ...state.terminalCwds }
-      delete terminalCwds[action.paneId]
-      const paneUi = { ...state.paneUi }
-      delete paneUi[action.paneId]
-      return {
-        ...state,
-        ...replacePage(state, { ...page, layout }),
-        panes,
-        apps,
-        documents,
-        paneUi,
-        terminalCwds,
-        collapsedPaneIds: state.collapsedPaneIds.filter((paneId) => paneId !== action.paneId),
-        focusedPaneId: state.focusedPaneId === action.paneId ? null : state.focusedPaneId,
-        expandedPaneId: state.expandedPaneId === action.paneId ? null : state.expandedPaneId,
-      }
+      return closePaneInState(state, action.paneId)
     }
 
     case 'setRatio': {

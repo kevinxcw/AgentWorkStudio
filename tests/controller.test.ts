@@ -523,3 +523,119 @@ describe('WorkbenchController', () => {
     restored.dispose()
   })
 })
+
+describe('WorkbenchController terminal page lifecycle', () => {
+  it('keeps terminal backends alive across page moves and splits, and closes only removed pages', async () => {
+    const booted = await bootedController(null, true)
+    const { controller } = booted
+    const kill = vi.spyOn(workbenchApi, 'ptyKill').mockResolvedValue({})
+    const closeDshTerminal = vi.fn()
+    controller.setSidebarBridge({
+      viewForDshTerminal: vi.fn(),
+      closeDshTerminal,
+      refresh: vi.fn(),
+    })
+
+    let state = controller.getSnapshot().state!
+    const localPane = Object.keys(state.panes).find(
+      (paneId) => state.apps[state.panes[paneId].appId]?.kind === 'terminal',
+    )!
+    const localAppId = state.panes[localPane].appId
+    controller.dispatch({ type: 'newTerminalTab', paneId: localPane })
+    state = controller.getSnapshot().state!
+    const localTabs = state.apps[localAppId].terminalTabs!
+    const movedTab = localTabs[0]
+    controller.dispatch({ type: 'splitTerminalTab', paneId: localPane, tabId: movedTab.id })
+    expect(kill).not.toHaveBeenCalled()
+
+    state = controller.getSnapshot().state!
+    const splitPane = Object.keys(state.panes).find(
+      (paneId) => paneId !== localPane
+        && state.apps[state.panes[paneId].appId]?.terminalTabs?.[0]?.id === movedTab.id,
+    )!
+    expect(splitPane).toBeDefined()
+    controller.dispatch({ type: 'newTerminalTab', paneId: localPane })
+    state = controller.getSnapshot().state!
+    const extraLocal = state.apps[localAppId].terminalTabs!.at(-1)!
+    controller.dispatch({ type: 'closeTerminalTab', paneId: localPane, tabId: extraLocal.id })
+    expect(kill).toHaveBeenCalledTimes(1)
+    expect(kill).toHaveBeenCalledWith(extraLocal.id)
+
+    controller.dispatch({
+      type: 'openDshTerminalWindow',
+      sessionId: 'session-a',
+      terminalId: 'terminal-1',
+      title: 'Agent shell',
+      directory: '/tmp/home',
+    })
+    state = controller.getSnapshot().state!
+    const dshPane = Object.keys(state.panes).find(
+      (paneId) => state.apps[state.panes[paneId].appId]?.kind === 'dsh-terminal',
+    )!
+    const dshAppId = state.panes[dshPane].appId
+    controller.dispatch({ type: 'newTerminalTab', paneId: dshPane })
+    state = controller.getSnapshot().state!
+    const newDshTab = state.apps[dshAppId].terminalTabs!.at(-1)!
+    controller.dispatch({
+      type: 'mergeTerminalWindow',
+      sourcePaneId: dshPane,
+      targetPaneId: localPane,
+    })
+    expect(closeDshTerminal).not.toHaveBeenCalled()
+    expect(kill).toHaveBeenCalledTimes(1)
+
+    controller.dispatch({ type: 'closeTerminalTab', paneId: localPane, tabId: newDshTab.id })
+    expect(closeDshTerminal).toHaveBeenCalledTimes(1)
+    expect(closeDshTerminal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: newDshTab.id,
+        kind: 'dsh-terminal',
+        sessionId: 'session-a',
+      }),
+      newDshTab.id,
+    )
+    controller.dispose()
+  })
+
+  it('ends every page backend when a multi-tab terminal window closes', async () => {
+    const booted = await bootedController(null, true)
+    const { controller } = booted
+    const kill = vi.spyOn(workbenchApi, 'ptyKill').mockResolvedValue({})
+    const closeDshTerminal = vi.fn()
+    controller.setSidebarBridge({
+      viewForDshTerminal: vi.fn(),
+      closeDshTerminal,
+      refresh: vi.fn(),
+    })
+
+    let state = controller.getSnapshot().state!
+    const localPane = Object.keys(state.panes).find(
+      (paneId) => state.apps[state.panes[paneId].appId]?.kind === 'terminal',
+    )!
+    const localAppId = state.panes[localPane].appId
+    controller.dispatch({ type: 'newTerminalTab', paneId: localPane })
+    state = controller.getSnapshot().state!
+    const localTabIds = state.apps[localAppId].terminalTabs!.map((tab) => tab.id)
+    controller.dispatch({ type: 'closePane', paneId: localPane })
+    expect(kill.mock.calls.map(([id]) => id).sort()).toEqual(localTabIds.sort())
+
+    controller.dispatch({
+      type: 'openDshTerminalWindow',
+      sessionId: 'session-a',
+      terminalId: 'terminal-1',
+      title: 'Agent shell',
+      directory: '/tmp/home',
+    })
+    state = controller.getSnapshot().state!
+    const dshPane = Object.keys(state.panes).find(
+      (paneId) => state.apps[state.panes[paneId].appId]?.kind === 'dsh-terminal',
+    )!
+    const dshAppId = state.panes[dshPane].appId
+    controller.dispatch({ type: 'newTerminalTab', paneId: dshPane })
+    state = controller.getSnapshot().state!
+    const dshTabIds = state.apps[dshAppId].terminalTabs!.map((tab) => tab.id)
+    controller.dispatch({ type: 'closePane', paneId: dshPane })
+    expect(closeDshTerminal.mock.calls.map(([, id]) => id).sort()).toEqual(dshTabIds.sort())
+    controller.dispose()
+  })
+})

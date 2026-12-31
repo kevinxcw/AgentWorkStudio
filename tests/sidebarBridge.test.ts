@@ -265,4 +265,138 @@ describe('DSH sidebar-right bridge routing', () => {
     dispose()
     expect(stop).toHaveBeenCalledTimes(1)
   })
+
+  it('retains every tab in a multi-page DSH terminal window and closes only the ended page', () => {
+    const { dispatched, controller, sidebar } = fixture()
+    const state: any = {
+      pages: [{
+        id: 'page-a',
+        workspaceNo: 1,
+        name: 'Session workspace',
+        layout: { type: 'pane', paneId: 'terminal-pane' },
+      }],
+      activePageId: 'page-a',
+      focusedPaneId: 'terminal-pane',
+      panes: { 'terminal-pane': { id: 'terminal-pane', appId: 'terminal-app' } },
+      apps: {
+        'terminal-app': {
+          id: 'terminal-app',
+          kind: 'dsh-terminal',
+          sessionId: 'session-a',
+          title: 'Agent shell',
+          activeTerminalTabId: 'tab-one',
+          terminalTabs: [
+            {
+              id: 'tab-one',
+              kind: 'dsh-terminal',
+              sessionId: 'session-a',
+              dshTerminalId: 'terminal-one',
+              title: 'Agent shell',
+            },
+            {
+              id: 'tab-two',
+              kind: 'dsh-terminal',
+              sessionId: 'session-b',
+              dshTerminalId: 'terminal-two',
+              title: 'Second session',
+            },
+          ],
+        },
+      },
+    }
+    controller.getSnapshot = () => ({ state })
+    const watchers = new Map<string, (roster: readonly any[]) => void>()
+    const stop = vi.fn()
+    const retainTabs = vi.fn()
+    const terminals = {
+      retainTabs,
+      watch: vi.fn((sessionId: string, listener: (roster: readonly any[]) => void) => {
+        watchers.set(sessionId, listener)
+        return stop
+      }),
+    }
+    const ctx: any = {
+      get: (name: string) => {
+        if (name === 'sidebarRight') return sidebar
+        if (name === 'webTerminals') return terminals
+        return undefined
+      },
+      sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
+    }
+    const dispose = installSidebarRightBridge(ctx, controller)
+    expect([...watchers.keys()].sort()).toEqual(['session-a', 'session-b'])
+    expect(retainTabs).toHaveBeenCalledWith(expect.arrayContaining([
+      { sessionId: 'session-a', tabId: 'tab-one', contentId: 'aws-dsh-terminal:tab-one' },
+      { sessionId: 'session-b', tabId: 'tab-two', contentId: 'aws-dsh-terminal:tab-two' },
+    ]))
+
+    watchers.get('session-a')!([{
+      id: 'terminal-one',
+      origin: 'agent',
+      state: 'running',
+      control: 'agent',
+      title: 'Agent shell',
+    }])
+    watchers.get('session-a')!([])
+    expect(dispatched).toContainEqual({
+      type: 'closeTerminalTab',
+      paneId: 'terminal-pane',
+      tabId: 'tab-one',
+    })
+    expect(dispatched.some((action) => action.type === 'closePane')).toBe(false)
+    dispose()
+  })
+
+  it('binds DSH terminal views and closes them by the stable page id', () => {
+    const { controller, sidebar } = fixture()
+    const retainTabs = vi.fn()
+    const view = vi.fn(() => ({ fakeView: true }))
+    const close = vi.fn()
+    const terminals = {
+      retainTabs,
+      view,
+      close,
+      boundTerminal: vi.fn(() => 'bound-terminal'),
+    }
+    const ctx: any = {
+      get: (name: string) => {
+        if (name === 'sidebarRight') return sidebar
+        if (name === 'webTerminals') return terminals
+        return undefined
+      },
+      sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
+    }
+    const dispose = installSidebarRightBridge(ctx, controller)
+    const bridge = controller.setSidebarBridge.mock.calls.at(-1)![0]
+    const tab = {
+      id: 'tab-page',
+      kind: 'dsh-terminal',
+      sessionId: 'session-a',
+      dshTerminalId: 'terminal-existing',
+    }
+    expect(bridge.viewForDshTerminal(tab, 'tab-page')).toEqual({ fakeView: true })
+    expect(view).toHaveBeenCalledWith(
+      'session-a',
+      'tab-page',
+      'aws-dsh-terminal:tab-page',
+      'terminal-existing',
+      undefined,
+    )
+    bridge.closeDshTerminal(tab, 'tab-page')
+    expect(close).toHaveBeenCalledWith(
+      'session-a',
+      'tab-page',
+      'aws-dsh-terminal:tab-page',
+      'terminal-existing',
+    )
+    bridge.closeDshTerminal({ sessionId: 'session-a' }, 'tab-new')
+    expect(terminals.boundTerminal).toHaveBeenCalledWith('session-a', 'aws-dsh-terminal:tab-new')
+    expect(close).toHaveBeenLastCalledWith(
+      'session-a',
+      'tab-new',
+      'aws-dsh-terminal:tab-new',
+      'bound-terminal',
+    )
+    dispose()
+  })
 })

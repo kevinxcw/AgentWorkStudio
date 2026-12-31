@@ -301,7 +301,7 @@ describe('HTML preview window state', () => {
     expect(automaticPaneTitle(state, previewPaneId)).toBe('HTML 预览 · index.html')
 
     const snapshot = toPersistedState(state)
-    expect(snapshot.schemaVersion).toBe(12)
+    expect(snapshot.schemaVersion).toBe(13)
     expect(isValidPersistedState(snapshot)).toBe(true)
     expect(fromPersistedState(snapshot).apps[previewApp!.id].htmlPath).toBe(path)
 

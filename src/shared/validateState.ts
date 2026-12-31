@@ -4,6 +4,7 @@ import {
   type MarkdownViewMode,
   type PaneUiState,
   type PersistedWorkbenchState,
+  type TerminalTab,
 } from './types.js'
 import { DEFAULT_EDITOR_SETTINGS, isValidEditorSettings } from './editorSettings.js'
 import {
@@ -90,13 +91,64 @@ function isLegacyApp(value: unknown): boolean {
   return value.filePath === undefined || typeof value.filePath === 'string'
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0
+}
+
+function isTerminalTab(value: unknown): value is TerminalTab {
+  if (!isRecord(value) || !isNonEmptyString(value.id)) return false
+  if (value.title !== undefined && typeof value.title !== 'string') return false
+  if (value.kind === 'terminal') {
+    return (
+      isAbsolutePath(value.directory)
+      && value.sessionId === undefined
+      && value.dshTerminalId === undefined
+      && value.dshShellPath === undefined
+    )
+  }
+  if (value.kind === 'dsh-terminal') {
+    return (
+      isNonEmptyString(value.sessionId)
+      && (value.directory === undefined || isAbsolutePath(value.directory))
+      && (value.dshTerminalId === undefined || isNonEmptyString(value.dshTerminalId))
+      && (value.dshShellPath === undefined || isNonEmptyString(value.dshShellPath))
+    )
+  }
+  return false
+}
+
+/**
+ * A terminal window owns an ordered, duplicate-free set of pages and mirrors
+ * its active page into the legacy app fields used by titles and navigation.
+ */
+function hasValidTerminalPages(value: Record<string, unknown>): boolean {
+  const tabs = value.terminalTabs
+  if (!Array.isArray(tabs) || tabs.length === 0 || tabs.length > 256) return false
+  if (!tabs.every(isTerminalTab)) return false
+  const ids = new Set<string>()
+  for (const tab of tabs as TerminalTab[]) {
+    if (ids.has(tab.id)) return false
+    ids.add(tab.id)
+  }
+  const active = (tabs as TerminalTab[]).find((tab) => tab.id === value.activeTerminalTabId)
+  if (!active) return false
+  return (
+    active.kind === value.kind
+    && active.title === value.title
+    && active.directory === value.directory
+    && active.sessionId === value.sessionId
+    && active.dshTerminalId === value.dshTerminalId
+    && active.dshShellPath === value.dshShellPath
+  )
+}
+
 /**
  * Schema 6 adds a read-only document window and global editor settings.
  * A files window must own a root and hidden-file preference; editors and
  * terminals must own a directory. Image/document windows own both their
  * directory context and an absolute file path, but never a text document.
  */
-function isCurrentApp(value: unknown): boolean {
+function isCurrentApp(value: unknown, requireTerminalTabs = true): boolean {
   if (!isRecord(value) || !isCommonApp(value)) return false
   if (value.kind === 'session') {
     const parent = value.sessionParentId
@@ -116,7 +168,7 @@ function isCurrentApp(value: unknown): boolean {
   }
   if (value.kind === 'dsh-page') return typeof value.panelId === 'string' && value.panelId.length > 0
   if (value.kind === 'dsh-terminal') {
-    return (
+    const valid = (
       typeof value.sessionId === 'string' &&
       value.sessionId.length > 0 &&
       (value.directory === undefined || isAbsolutePath(value.directory)) &&
@@ -125,6 +177,7 @@ function isCurrentApp(value: unknown): boolean {
       (value.dshShellPath === undefined
         || (typeof value.dshShellPath === 'string' && value.dshShellPath.length > 0))
     )
+    return valid && (!requireTerminalTabs || hasValidTerminalPages(value))
   }
   if (value.kind === 'browser') {
     if (value.htmlPath !== undefined) {
@@ -146,6 +199,10 @@ function isCurrentApp(value: unknown): boolean {
   if (value.kind === 'files') {
     return isAbsolutePath(value.fileRoot) && typeof value.showHidden === 'boolean'
   }
+  if (value.kind === 'terminal') {
+    return isAbsolutePath(value.directory)
+      && (!requireTerminalTabs || hasValidTerminalPages(value))
+  }
   if (value.filePath !== undefined && !isAbsolutePath(value.filePath)) return false
   if (
     value.markdownViewMode !== undefined
@@ -156,12 +213,18 @@ function isCurrentApp(value: unknown): boolean {
   return isAbsolutePath(value.directory)
 }
 
-function hasValidStateBody(value: Record<string, unknown>, requireEditorSettings = true): boolean {
+function hasValidStateBody(
+  value: Record<string, unknown>,
+  requireEditorSettings = true,
+  requireTerminalTabs = true,
+): boolean {
   return (
     typeof value.modeEnabled === 'boolean' &&
     hasCanvasShape(value, true) &&
     (!requireEditorSettings || isValidEditorSettings(value.editorSettings)) &&
-    Object.values(value.apps as Record<string, unknown>).every(isCurrentApp)
+    Object.values(value.apps as Record<string, unknown>).every((app) =>
+      isCurrentApp(app, requireTerminalTabs),
+    )
   )
 }
 
@@ -273,13 +336,48 @@ function withWorkspaceNumbering(
   additions: Record<string, unknown> = {},
 ): Record<string, unknown> {
   const pages = Array.isArray(value.pages) ? value.pages as Record<string, unknown>[] : []
-  return {
+  return upgradeTerminalTabs({
     ...value,
     ...additions,
     schemaVersion: SCHEMA_VERSION,
     pages: pages.map((page, index) => ({ ...page, workspaceNo: index + 1 })),
     nextWorkspaceNo: pages.length + 1,
+  })
+}
+
+/**
+ * Schema 13 gives every terminal window front-end tab pages. Existing window
+ * fields become the one visible page, keyed by its pane id so an already-held
+ * local PTY / DSH terminal binding keeps the same runtime identity.
+ */
+function upgradeTerminalTabs(value: Record<string, unknown>): Record<string, unknown> {
+  const rawApps = isRecord(value.apps) ? value.apps : {}
+  const paneByApp = new Map<string, string>()
+  if (isRecord(value.panes)) {
+    for (const [paneId, pane] of Object.entries(value.panes)) {
+      if (!isRecord(pane) || typeof pane.appId !== 'string') continue
+      if (!paneByApp.has(pane.appId)) paneByApp.set(pane.appId, paneId)
+    }
   }
+  const apps: Record<string, unknown> = {}
+  for (const [id, raw] of Object.entries(rawApps)) {
+    if (!isRecord(raw)) {
+      apps[id] = raw
+      continue
+    }
+    const app: Record<string, unknown> = { ...raw }
+    if (app.kind === 'terminal' || app.kind === 'dsh-terminal') {
+      const tabId = paneByApp.get(id) ?? id
+      const tab: Record<string, unknown> = { id: tabId, kind: app.kind }
+      for (const key of ['title', 'directory', 'sessionId', 'dshTerminalId', 'dshShellPath']) {
+        if (app[key] !== undefined) tab[key] = app[key]
+      }
+      app.terminalTabs = [tab]
+      app.activeTerminalTabId = tabId
+    }
+    apps[id] = app
+  }
+  return { ...value, apps }
 }
 
 /**
@@ -296,19 +394,31 @@ function withWorkspaceNumbering(
  * Schema 12 adds the unified workbench settings (idle unloading, console,
  * file-window defaults and keymap overrides); missing settings get defaults
  * and existing layout/window/document/view state is preserved.
+ * Schema 13 adds front-end terminal tab pages; each existing terminal window
+ * keeps its pane id as the stable single page/runtime identity.
  */
 export function migratePersistedState(value: unknown): PersistedWorkbenchState | null {
   if (isValidPersistedState(value)) return value
   if (!isRecord(value)) return null
   const defaultSettings = createDefaultWorkbenchSettings()
-  if (value.schemaVersion === 11) {
-    const upgraded = {
+  if (value.schemaVersion === 12) {
+    const upgraded = upgradeTerminalTabs({
       ...value,
       schemaVersion: SCHEMA_VERSION,
       settings: isValidWorkbenchSettings(value.settings)
         ? value.settings
         : defaultSettings,
-    }
+    })
+    return isValidPersistedState(upgraded) ? upgraded : null
+  }
+  if (value.schemaVersion === 11) {
+    const upgraded = upgradeTerminalTabs({
+      ...value,
+      schemaVersion: SCHEMA_VERSION,
+      settings: isValidWorkbenchSettings(value.settings)
+        ? value.settings
+        : defaultSettings,
+    })
     return isValidPersistedState(upgraded) ? upgraded : null
   }
   if (
@@ -325,7 +435,7 @@ export function migratePersistedState(value: unknown): PersistedWorkbenchState |
     return isValidPersistedState(upgraded) ? upgraded : null
   }
   if (value.schemaVersion === 6) {
-    if (!hasValidStateBody(value)) return null
+    if (!hasValidStateBody(value, true, false)) return null
     const upgraded = withWorkspaceNumbering(value, {
       paneUi: {},
       settings: defaultSettings,
@@ -333,7 +443,7 @@ export function migratePersistedState(value: unknown): PersistedWorkbenchState |
     return isValidPersistedState(upgraded) ? upgraded : null
   }
   if (value.schemaVersion === 4 || value.schemaVersion === 5) {
-    if (!hasValidStateBody(value, false)) return null
+    if (!hasValidStateBody(value, false, false)) return null
     const existing = isValidEditorSettings(value.editorSettings)
       ? value.editorSettings
       : DEFAULT_EDITOR_SETTINGS

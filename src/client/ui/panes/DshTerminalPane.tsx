@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import { AlertTriangle, LoaderCircle, RotateCcw } from 'lucide-react'
-import type { AppInstance } from '../../../shared/types'
+import type { TerminalTab } from '../../../shared/types'
 import {
   useWorkbench,
   useWorkbenchState,
@@ -70,10 +70,9 @@ function messageOf(error: unknown): string {
  * Closing this window follows the DSH terminal close handler (the process is
  * ended); an exited process keeps the window visible, like the native tab.
  */
-export const DshTerminalPane = memo(function DshTerminalPane({ appId, paneId }: { appId: string; paneId: string }) {
+export const DshTerminalPane = memo(function DshTerminalPane({ tab }: { tab: TerminalTab }) {
   const { controller } = useWorkbench()
-  const app = useWorkbenchState((state) => state.apps[appId])
-  if (!app || app.kind !== 'dsh-terminal' || !app.sessionId) {
+  if (tab.kind !== 'dsh-terminal' || !tab.sessionId) {
     return (
       <div className="placeholder-panel" role="alert">
         <AlertTriangle size={22} aria-hidden="true" />
@@ -81,7 +80,7 @@ export const DshTerminalPane = memo(function DshTerminalPane({ appId, paneId }: 
       </div>
     )
   }
-  const view = controller.getDshTerminalView(app, paneId) as DshTerminalViewLike | undefined
+  const view = controller.getDshTerminalView(tab, tab.id) as DshTerminalViewLike | undefined
   if (!view) {
     return (
       <div className="placeholder-panel" role="status">
@@ -90,15 +89,15 @@ export const DshTerminalPane = memo(function DshTerminalPane({ appId, paneId }: 
       </div>
     )
   }
-  return <DshTerminalContent view={view} app={app} />
+  return <DshTerminalContent view={view} tab={tab} />
 })
 
 function DshTerminalContent({
   view,
-  app,
+  tab,
 }: {
   view: DshTerminalViewLike
-  app: AppInstance
+  tab: TerminalTab
 }) {
   const { controller } = useWorkbench()
   const theme = useWorkbenchTheme()
@@ -368,7 +367,8 @@ function DshTerminalContent({
     <div
       className="terminal-pane dsh-terminal-pane"
       data-testid="dsh-terminal-pane"
-      data-dsh-terminal-id={app.dshTerminalId ?? ''}
+      data-dsh-terminal-id={tab.dshTerminalId ?? ''}
+      data-terminal-page-id={tab.id}
       data-terminal-status={phase}
       data-workbench-keyboard-passthrough="true"
     >

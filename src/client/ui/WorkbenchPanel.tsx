@@ -26,7 +26,6 @@ import {
 import type { BlankTailTarget, LayoutNode, SnapZone, WorkbenchState } from '../../shared/types'
 import { SESSION_SLOT } from '../constants'
 import type { WorkbenchController } from '../workbenchController'
-import { workbenchApi } from '../api'
 import {
   collectPaneIds,
   largestPaneId,
@@ -157,15 +156,6 @@ function visibleBlankTailForPane(root: HTMLElement, paneId: string): BlankTailTa
     return { kind, id }
   }
   return null
-}
-
-function terminalPaneIdsInPage(state: WorkbenchState, pageId: string): string[] {
-  const page = state.pages.find((candidate) => candidate.id === pageId)
-  if (!page) return []
-  return collectPaneIds(page.layout).filter((paneId) => {
-    const app = state.panes[paneId] ? state.apps[state.panes[paneId].appId] : undefined
-    return app?.kind === 'terminal'
-  })
 }
 
 function dirtyDocumentNamesInPage(state: WorkbenchState, pageId: string): string[] {
@@ -731,7 +721,6 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
           if (!window.confirm(`“${doc.name}”有未保存的修改，关闭窗口会丢弃它。确定关闭吗？`)) return
         }
       }
-      if (app.kind === 'terminal') void workbenchApi.ptyKill(paneId).catch(() => undefined)
       controller.dispatch({ type: 'closePane', paneId })
     },
     [controller],
@@ -923,9 +912,6 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     if (dirty.length > 0) {
       const message = `下列文档有未保存的修改：\n${dirty.join('、')}\n关闭工作区会丢弃这些修改。确定关闭吗？`
       if (!window.confirm(message)) return
-    }
-    for (const paneId of terminalPaneIdsInPage(liveState, pageId)) {
-      void workbenchApi.ptyKill(paneId).catch(() => undefined)
     }
     controller.dispatch({ type: 'deletePage', pageId })
   }

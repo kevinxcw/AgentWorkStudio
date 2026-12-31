@@ -143,7 +143,7 @@ describe('browser window state', () => {
     const legacy: Record<string, unknown> = JSON.parse(JSON.stringify(current))
     legacy.schemaVersion = 8
     const migrated = migratePersistedState(legacy)!
-    expect(migrated.schemaVersion).toBe(12)
+    expect(migrated.schemaVersion).toBe(13)
     expect(migrated.pages).toEqual(current.pages)
     expect(migrated.apps).toEqual(current.apps)
     expect(migrated.documents).toEqual(current.documents)
@@ -155,11 +155,11 @@ describe('browser window state', () => {
       ...toPersistedState(oldWithoutBrowser),
       schemaVersion: 8,
     })
-    expect(migratedPlain?.schemaVersion).toBe(12)
+    expect(migratedPlain?.schemaVersion).toBe(13)
 
     const schemaNine: Record<string, unknown> = { ...current, schemaVersion: 9 }
     const migratedNine = migratePersistedState(schemaNine)
-    expect(migratedNine?.schemaVersion).toBe(12)
+    expect(migratedNine?.schemaVersion).toBe(13)
     expect(migratedNine?.apps).toEqual(current.apps)
   })
 })
