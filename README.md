@@ -4,6 +4,10 @@ Agent Work Studio 给 DSH 加上平铺式工作台，让你在同一个主区域
 
 > 当前版本 `0.25.2`，已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证，并已发布到 [npm](https://www.npmjs.com/package/dsh-agent-work-studio)。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)、[STATUS.md](docs/STATUS.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
 
+![Agent Work Studio 工作台功能示意图：DSH 左侧栏开启工作台模式后，右侧并排显示真实 Session、文件与编辑器、内嵌终端和浏览器与文档预览窗口](https://raw.githubusercontent.com/kevinxcw/AgentWorkStudio/main/docs/assets/workbench-overview.png)
+
+*功能示意图（非真实界面截图）：打开「工作台模式」后，同一个主区域可以并排显示真实 Session、文件与编辑器、内嵌终端以及浏览器与文档预览。*
+
 ## 为什么需要它
 
 DSH 原生侧栏和会话体验保持不变，但主区域一次只显示一个页面。要在同一个任务里看会话、查文件、改文档、跑终端命令时，只能不断切换页面。打开「工作台模式」后，右侧主区域变成可切换的工作区和可拖动的窗口布局，窗口里仍是真正的 DSH Session 和原生插件页，不是截图或第二套客户端。
