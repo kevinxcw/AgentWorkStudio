@@ -40,3 +40,15 @@ describe('DSH typography compatibility', () => {
     expect(css).toContain('--aws-sheet-zoom')
   })
 })
+
+describe('DSH desktop chrome integration', () => {
+  it('reclaims the empty fullscreen top strip and clears collapsed leading controls', () => {
+    expect(css).toContain(
+      'padding-top: var(--dsh-frame-chrome-top, var(--dsh-frame-top-clearance, 0px));',
+    )
+    expect(css).toContain('html[data-fullscreen] .aws-root .workbench-topbar {')
+    expect(css).toContain(
+      'margin-left: max(10px, var(--dsh-frame-leading-clearance, 10px));',
+    )
+  })
+})

@@ -46,7 +46,10 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding-top: var(--dsh-frame-top-clearance, 0px);
+  /* DSH publishes `--dsh-frame-chrome-top` as 0 in window fullscreen (where
+     the macOS traffic lights are hidden) and its titlebar height where the
+     native chrome is present. Fall back to the macOS clearance token. */
+  padding-top: var(--dsh-frame-chrome-top, var(--dsh-frame-top-clearance, 0px));
   overflow: hidden;
   box-sizing: border-box;
   background: var(--aws-bg);
@@ -279,6 +282,13 @@
 .aws-root .home-pagebar select,
 .aws-root .home-pagebar input {
   -webkit-app-region: no-drag;
+}
+
+/* In fullscreen the workbench bar moves into the reclaimed top strip. When
+   the sidebar is collapsed, DSH's own leading controls still overlay that
+   strip, so keep the bar to their right instead of covering them. */
+html[data-fullscreen] .aws-root .workbench-topbar {
+  margin-left: max(10px, var(--dsh-frame-leading-clearance, 10px));
 }
 
 .aws-root .workbench-brand {
