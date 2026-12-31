@@ -2,7 +2,7 @@
 
 Agent Work Studio 给 DSH 加上平铺式工作台，让你在同一个主区域里并排使用真实会话、文件、编辑器、终端和网页，不必在多个窗口间来回切换。
 
-> 当前版本 `0.25.2`，已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证，并已发布到 [npm](https://www.npmjs.com/package/dsh-agent-work-studio)。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)、[STATUS.md](docs/STATUS.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前版本 `0.25.3`（本次为文档更新，运行时代码与 `0.25.2` 相同），已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证，并已发布到 [npm](https://www.npmjs.com/package/dsh-agent-work-studio)。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)、[STATUS.md](docs/STATUS.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
 
 ![Agent Work Studio 工作台功能示意图：DSH 左侧栏开启工作台模式后，右侧并排显示真实 Session、文件与编辑器、内嵌终端和浏览器与文档预览窗口](https://raw.githubusercontent.com/kevinxcw/AgentWorkStudio/main/docs/assets/workbench-overview.png)
 
@@ -55,7 +55,7 @@ npm run build
 dsh plugin --profile <profile> add link:/absolute/path/to/AgentWorkStudio
 ```
 
-`link:` 指向本仓库，重新构建后刷新或重新启用插件即可生效。仓库没有 `prepare` 脚本，不推荐用 git 地址安装；如需分发归档，可先 `npm pack`，再运行 `dsh plugin --profile <profile> add ./dsh-agent-work-studio-0.25.2.tgz`。
+`link:` 指向本仓库，重新构建后刷新或重新启用插件即可生效。仓库没有 `prepare` 脚本，不推荐用 git 地址安装；如需分发归档，可先 `npm pack`，再运行 `dsh plugin --profile <profile> add ./dsh-agent-work-studio-0.25.3.tgz`。
 
 ### 2. 启用并确认
 
@@ -115,7 +115,7 @@ dsh --profile <profile> --dump-config | grep -n -A3 agent-work-studio
 
 | 项 | 值 |
 | --- | --- |
-| 插件版本 | `0.25.2`（`package.json`；MIT 许可证） |
+| 插件版本 | `0.25.3`（`package.json`；MIT 许可证） |
 | DSH | 已在 DSH Desktop `0.4.0-rc.1` 实测；`engines.dsh` 为 `^0.4.0-rc.1`。 |
 | 组成 | Host + Client（`exports["./client"]`、`dsh.client.platform: web`、`dsh.bundle.patch`）。 |
 | 已验证系统 | macOS；Windows、Linux 和 DSH Web 未实机验证。 |

@@ -1,6 +1,13 @@
 # 状态 — DSH 平铺式工作台
 
-> 更新：2026-12-29。版本 `0.25.2`，DSH Desktop `0.4.0-rc.1`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+> 更新：2026-12-31。版本 `0.25.3`，DSH Desktop `0.4.0-rc.1`，macOS。只记录实际执行过的验证；设计意图不等于已验证能力。
+
+## 0.25.3 README 工作台示意图（文档发布）
+
+- **范围**：只更新 README、`docs/assets/` 与发布版本文档；`src/`、依赖、schema 12 与构建配置与 0.25.2 相同。README 顶部新增 1600×900 的 [workbench-overview.png](assets/workbench-overview.png)（216,583 bytes）与可编辑的 [workbench-overview.svg](assets/workbench-overview.svg)。图为工作台功能示意，明确标注“功能示意图 · 非真实界面截图，内容为示例”；不包含真实会话或本机路径，使用绝对 raw GitHub URL 便于 GitHub 与 npm 页面显示。
+- **自动验证**：`npm test -- --run` **35 文件、339/339 通过**；`npm run typecheck`、Client/Host strict、`npm run build`、`git diff --check`、`npm audit --omit=dev --cache .npm-cache`（0 vulnerabilities）通过。README checker **0 errors、0 warnings、14 pass**，识别 1 张非徽章图片。`npm pack --dry-run` **42 files**，包含 README、LICENSE、patch、Host/Client 构建产物、docs 与示意图 PNG/SVG。
+- **打包与隔离安装验证**：`dsh-agent-work-studio-0.25.3.tgz` 在全新 `DSH_HOME` 中用 `dsh plugin --profile web add <tarball>` 安装成功；`--dump-config` 显示 `id: agent-work-studio`、`name: dsh-agent-work-studio`；安装目录 `package.json` 版本为 `0.25.3`，LICENSE、README、PNG/SVG 示意图与构建产物存在，README 含图片引用，Client loader id 为 `dsh-agent-work-studio`。
+- **npm 与边界**：`dsh-agent-work-studio@0.25.3` 已发布到 npm，`latest` 指向 `0.25.3`。发布后在全新 `DSH_HOME` 中直接执行 `dsh plugin --profile web add dsh-agent-work-studio` 仍解析到 `0.25.2`；显式执行 `dsh plugin --profile web add dsh-agent-work-studio@0.25.3` 安装成功（`--dump-config` 显示 `name: dsh-agent-work-studio`，安装包版本 0.25.3，README/PNG/SVG/LICENSE 与 loader id 均正确），且 profile 的 `pnpm-workspace.yaml` 被写入 `minimumReleaseAgeExclude` 项。该表现符合 DSH/pnpm 的最短发布年龄保护：立即获取刚发布的 0.25.3 需显式指定版本，等待观察期后可省略版本。本次未重新做 DSH Desktop 真实 UI 交互，继承 0.25.2 的 macOS 实测及其未验证边界（Windows/Linux/DSH Web 等）。本机直连 `raw.githubusercontent.com` 被重置，图片直链的 HTTP 200 未能在本机复核；远端文件存在性与内容由 GitHub API blob SHA 验证，GitHub 仓库页面 HTML 含图片地址与图注，npm registry 的 README 含示意图绝对 URL（浏览器端实际像素加载未在本轮单独验收）。
 
 ## 0.25.2 通用内嵌终端、尺寸拟合与终端配色
 

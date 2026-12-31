@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-work-studio",
-  "version": "0.25.2",
+  "version": "0.25.3",
   "type": "module",
   "description": "A DeepSeek Harness plugin that turns the main area into a tiled workbench with real Session windows, files, editor, embedded terminal, browser, HTML preview and read-only document viewers.",
   "license": "MIT",
