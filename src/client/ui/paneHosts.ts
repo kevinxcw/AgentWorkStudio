@@ -15,8 +15,45 @@ import {
   type PaneFullscreenMotion,
   type PaneMotionDriver,
   type PaneMotionHandle,
+  type PaneMotionKind,
   type PaneRect,
+  type PaneWorkspaceDirection,
+  type PaneWorkspaceMotionKind,
 } from './paneMotion'
+
+export interface PaneLayoutMotionOptions {
+  /** Provided only when the active workspace changed; drives enter/leave motion. */
+  workspaceDirection?: PaneWorkspaceDirection
+  /** True for structural edits, never for split-drag or collapse changes. */
+  animateReflow?: boolean
+}
+
+interface ActiveMotion {
+  token: number
+  paneId: string
+  kind: PaneMotionKind
+  handle: PaneMotionHandle | null
+}
+
+function isFullscreenMotion(kind: PaneMotionKind): kind is PaneFullscreenMotion {
+  return kind === 'expanding' || kind === 'retracting'
+}
+
+function isWorkspaceMotion(kind: PaneMotionKind): kind is PaneWorkspaceMotionKind {
+  return !isFullscreenMotion(kind) && kind !== 'moving'
+}
+
+function isLeavingMotion(kind: PaneMotionKind): boolean {
+  return kind === 'leaving'
+    || kind === 'leaving-next'
+    || kind === 'leaving-previous'
+}
+
+function workspaceDirectionFor(kind: PaneMotionKind): PaneWorkspaceDirection | null {
+  if (kind === 'entering-next' || kind === 'leaving-next') return 'next'
+  if (kind === 'entering-previous' || kind === 'leaving-previous') return 'previous'
+  return null
+}
 
 export class PaneHostRegistry {
   private readonly hosts = new Map<string, HTMLElement>()
@@ -28,12 +65,8 @@ export class PaneHostRegistry {
   private expandedPaneId: string | null = null
   private observer: ResizeObserver | null = null
   private readonly observed = new Set<Element>()
-  private activeMotion: {
-    token: number
-    paneId: string
-    kind: PaneFullscreenMotion
-    handle: PaneMotionHandle | null
-  } | null = null
+  private activeMotions = new Map<string, ActiveMotion>()
+  private retiringHosts = new Set<string>()
   private motionToken = 0
 
   constructor(
@@ -53,7 +86,7 @@ export class PaneHostRegistry {
 
   setLayer(node: HTMLElement | null): void {
     if (this.layer === node) return
-    this.cancelActiveMotion()
+    this.cancelActiveMotions()
     if (this.layer) this.unobserve(this.layer)
     this.layer = node
     if (!node) return
@@ -68,36 +101,116 @@ export class PaneHostRegistry {
     placements: readonly { paneId: string; pageId: string }[],
     activePageId: string | null,
     expandedPaneId: string | null,
+    options: PaneLayoutMotionOptions = {},
   ): void {
+    const previousPlacements = this.placements
     const previousActivePageId = this.activePageId
     const previousExpandedPaneId = this.expandedPaneId
     const nextPlacements = new Map(placements.map(({ paneId, pageId }) => [paneId, pageId]))
-    const motion = this.detectFullscreenMotion(
+    const workspaceSwitch = previousActivePageId !== null
+      && previousActivePageId !== activePageId
+      && options.workspaceDirection !== undefined
+    const workspaceDirection = workspaceSwitch
+      ? options.workspaceDirection ?? 'next'
+      : null
+    const fullscreenMotion = this.detectFullscreenMotion(
       nextPlacements,
       activePageId,
       previousActivePageId,
       previousExpandedPaneId,
       expandedPaneId,
     )
-    // Capture the interpolated visual box before cancelling an in-flight
-    // animation. Reversing mid-flight therefore starts where the window is.
-    const from = motion
-      ? this.readVisualRect(motion.paneId)
-      : null
-    this.cancelActiveMotion()
+    const reflowMotion = options.animateReflow === true && !workspaceSwitch
+    const needsBeforeRects = fullscreenMotion !== null || reflowMotion || workspaceSwitch
+    const beforeRects = new Map<string, PaneRect>()
+    if (needsBeforeRects) {
+      for (const paneId of this.hosts.keys()) {
+        if (previousPlacements.get(paneId) !== previousActivePageId) continue
+        if (!this.anchors.has(paneId)) continue
+        const rect = this.readVisualRect(paneId)
+        if (rect) beforeRects.set(paneId, rect)
+      }
+    }
+    const leavingPanes: string[] = []
+    if (workspaceSwitch) {
+      for (const paneId of this.hosts.keys()) {
+        const wasVisible = previousPlacements.get(paneId) === previousActivePageId
+          && this.anchors.has(paneId)
+        const isVisibleNow = nextPlacements.get(paneId) === activePageId
+          && this.anchors.has(paneId)
+        if (wasVisible && !isVisibleNow) leavingPanes.push(paneId)
+      }
+    }
+    // Capture interpolated visual boxes before cancelling an in-flight
+    // animation. Interrupting therefore starts where the window currently is.
+    this.cancelActiveMotions()
+    this.retiringHosts = new Set(leavingPanes)
     this.placements = nextPlacements
     this.activePageId = activePageId
     this.expandedPaneId = expandedPaneId
     this.sync()
-    if (!motion || !from) return
-    const to = this.bounds.get(motion.paneId)
-    if (!to || sameRect(from, to)) return
-    this.startMotion(motion.paneId, motion.kind, from, to)
+
+    if (workspaceSwitch && workspaceDirection) {
+      for (const paneId of leavingPanes) {
+        const from = beforeRects.get(paneId)
+        if (!from) {
+          this.retiringHosts.delete(paneId)
+          this.sync()
+          continue
+        }
+        this.startMotion(paneId, `leaving-${workspaceDirection}`, from, from)
+      }
+      for (const paneId of this.hosts.keys()) {
+        if (!this.isActiveHost(paneId)) continue
+        const to = this.bounds.get(paneId)
+        if (!to) continue
+        const from = beforeRects.get(paneId)
+        if (!from) {
+          // A host arriving in this workspace, or a newly attached pane.
+          this.startMotion(paneId, `entering-${workspaceDirection}`, to, to)
+          continue
+        }
+        // A window moved into a newly created/activated workspace stays in
+        // the same host and glides from its old slot to the new bounds.
+        if (!sameRect(from, to) && fullscreenMotion?.paneId !== paneId) {
+          this.startMotion(paneId, 'moving', from, to)
+        }
+      }
+      return
+    }
+
+    if (fullscreenMotion) {
+      const from = beforeRects.get(fullscreenMotion.paneId) ?? null
+      const to = this.bounds.get(fullscreenMotion.paneId)
+      if (from && to && !sameRect(from, to)) {
+        this.startMotion(fullscreenMotion.paneId, fullscreenMotion.kind, from, to)
+      }
+    }
+    if (!reflowMotion) return
+    for (const paneId of this.hosts.keys()) {
+      if (!this.isActiveHost(paneId)) continue
+      if (fullscreenMotion?.paneId === paneId) continue
+      const to = this.bounds.get(paneId)
+      if (!to) continue
+      const from = beforeRects.get(paneId)
+      if (!from) {
+        // Newly inserted or newly active in the same workspace.
+        this.startMotion(paneId, 'entering', to, to)
+      } else if (!sameRect(from, to)) {
+        this.startMotion(paneId, 'moving', from, to)
+      }
+    }
   }
 
-  /** True while this pane owns the single full-screen enter/exit transition. */
+  /** True while this pane has any active full-screen, move or workspace motion. */
   isAnimatingPane(paneId: string): boolean {
-    return this.activeMotion?.paneId === paneId
+    return this.activeMotions.has(paneId)
+  }
+
+  private isActiveHost(paneId: string): boolean {
+    return this.placements.get(paneId) === this.activePageId
+      && this.anchors.has(paneId)
+      && this.hosts.has(paneId)
   }
 
   private detectFullscreenMotion(
@@ -140,50 +253,107 @@ export class PaneHostRegistry {
 
   private startMotion(
     paneId: string,
-    kind: PaneFullscreenMotion,
+    kind: PaneMotionKind,
     from: PaneRect,
     to: PaneRect,
   ): void {
     const host = this.hosts.get(paneId)
     const layer = this.layer
     if (!host || !layer) return
+    const previous = this.activeMotions.get(paneId)
+    if (previous) this.cancelMotion(paneId)
     const token = ++this.motionToken
-    this.activeMotion = { token, paneId, kind, handle: null }
-    host.setAttribute('data-pane-motion-host', 'true')
-    layer.setAttribute('data-pane-fullscreen-motion', kind)
+    const motion: ActiveMotion = { token, paneId, kind, handle: null }
+    this.activeMotions.set(paneId, motion)
+    if (isWorkspaceMotion(kind)) {
+      host.setAttribute('data-pane-workspace-motion', kind)
+    } else {
+      host.setAttribute('data-pane-motion-host', 'true')
+      host.setAttribute('data-pane-motion-kind', kind)
+    }
+    this.updateLayerMotionAttributes()
     const handle = this.motionDriver(host, from, to, kind, () => this.finishMotion(token))
     if (!handle) {
-      if (this.activeMotion?.token === token) {
-        this.activeMotion = null
-        host.removeAttribute('data-pane-motion-host')
-        layer.removeAttribute('data-pane-fullscreen-motion')
+      if (this.activeMotions.get(paneId)?.token === token) {
+        this.activeMotions.delete(paneId)
+        this.retiringHosts.delete(paneId)
+        this.clearHostMotionAttributes(host)
+        this.updateLayerMotionAttributes()
+        if (isLeavingMotion(kind)) hideHost(host)
+        else this.sync()
       }
       return
     }
-    if (this.activeMotion?.token === token) this.activeMotion.handle = handle
+    if (this.activeMotions.get(paneId)?.token === token) motion.handle = handle
     else handle.cancel()
   }
 
   private finishMotion(token: number): void {
-    const motion = this.activeMotion
-    if (!motion || motion.token !== token) return
-    this.activeMotion = null
-    motion.handle?.cancel()
-    this.hosts.get(motion.paneId)?.removeAttribute('data-pane-motion-host')
-    this.layer?.removeAttribute('data-pane-fullscreen-motion')
+    let finished: ActiveMotion | null = null
+    for (const motion of this.activeMotions.values()) {
+      if (motion.token === token) {
+        finished = motion
+        break
+      }
+    }
+    if (!finished) return
+    this.activeMotions.delete(finished.paneId)
+    if (isLeavingMotion(finished.kind)) this.retiringHosts.delete(finished.paneId)
+    finished.handle?.cancel()
+    const host = this.hosts.get(finished.paneId)
+    if (host) this.clearHostMotionAttributes(host)
+    this.updateLayerMotionAttributes()
     // Re-copy the authoritative target in case the layer resized meanwhile.
     this.sync()
   }
 
-  private cancelActiveMotion(): void {
-    const motion = this.activeMotion
+  private cancelMotion(paneId: string): void {
+    const motion = this.activeMotions.get(paneId)
     if (!motion) return
-    // Clear ownership before cancelling: a driver must not report a cancelled
-    // animation as completed.
-    this.activeMotion = null
+    this.activeMotions.delete(paneId)
+    this.retiringHosts.delete(paneId)
     motion.handle?.cancel()
-    this.hosts.get(motion.paneId)?.removeAttribute('data-pane-motion-host')
-    this.layer?.removeAttribute('data-pane-fullscreen-motion')
+    const host = this.hosts.get(paneId)
+    if (host) this.clearHostMotionAttributes(host)
+    this.updateLayerMotionAttributes()
+  }
+
+  private cancelActiveMotions(): void {
+    this.retiringHosts.clear()
+    if (this.activeMotions.size === 0) {
+      this.updateLayerMotionAttributes()
+      return
+    }
+    const motions = [...this.activeMotions.values()]
+    this.activeMotions.clear()
+    for (const motion of motions) {
+      motion.handle?.cancel()
+      const host = this.hosts.get(motion.paneId)
+      if (host) this.clearHostMotionAttributes(host)
+    }
+    this.updateLayerMotionAttributes()
+  }
+
+  private updateLayerMotionAttributes(): void {
+    const layer = this.layer
+    if (!layer) return
+    let fullscreen: PaneFullscreenMotion | null = null
+    let workspaceDirection: PaneWorkspaceDirection | null = null
+    for (const motion of this.activeMotions.values()) {
+      if (isFullscreenMotion(motion.kind)) fullscreen = motion.kind
+      const direction = workspaceDirectionFor(motion.kind)
+      if (direction) workspaceDirection = direction
+    }
+    if (fullscreen) layer.setAttribute('data-pane-fullscreen-motion', fullscreen)
+    else layer.removeAttribute('data-pane-fullscreen-motion')
+    if (workspaceDirection) layer.setAttribute('data-pane-workspace-motion', workspaceDirection)
+    else layer.removeAttribute('data-pane-workspace-motion')
+  }
+
+  private clearHostMotionAttributes(host: HTMLElement): void {
+    host.removeAttribute('data-pane-motion-host')
+    host.removeAttribute('data-pane-motion-kind')
+    host.removeAttribute('data-pane-workspace-motion')
   }
 
   attach(paneId: string, anchor: HTMLElement): void {
@@ -199,8 +369,8 @@ export class PaneHostRegistry {
 
   /** Drop only closed panes' hosts; live WebViews stay in their original layer. */
   retain(paneIds: ReadonlySet<string>): void {
-    if (this.activeMotion && !paneIds.has(this.activeMotion.paneId)) {
-      this.cancelActiveMotion()
+    for (const paneId of [...this.activeMotions.keys()]) {
+      if (!paneIds.has(paneId)) this.cancelMotion(paneId)
     }
     let changed = false
     for (const [paneId, host] of this.hosts) {
@@ -209,6 +379,8 @@ export class PaneHostRegistry {
       if (anchor) this.unobserve(anchor)
       this.anchors.delete(paneId)
       this.placements.delete(paneId)
+      this.retiringHosts.delete(paneId)
+      this.activeMotions.delete(paneId)
       this.hosts.delete(paneId)
       host.remove()
       changed = true
@@ -220,17 +392,30 @@ export class PaneHostRegistry {
   sync(): void {
     const layer = this.layer
     if (!layer) return
-    if (this.activeMotion) {
-      const moving = this.activeMotion.paneId
-      const visible = this.placements.get(moving) === this.activePageId
-        && this.anchors.has(moving)
-      if (!visible) this.cancelActiveMotion()
+    for (const [paneId, motion] of [...this.activeMotions]) {
+      if (isLeavingMotion(motion.kind)) {
+        if (!this.retiringHosts.has(paneId)) this.cancelMotion(paneId)
+        continue
+      }
+      if (!this.isActiveHost(paneId)) this.cancelMotion(paneId)
     }
     const layerRect = layer.getBoundingClientRect()
     const bounds = new Map<string, PaneRect>()
     for (const [paneId, host] of this.hosts) {
       const pageId = this.placements.get(paneId)
       const anchor = this.anchors.get(paneId)
+      if (
+        this.retiringHosts.has(paneId)
+        && pageId !== this.activePageId
+      ) {
+        // Keep a leaving workspace's live window painted at its old box until
+        // its exit tween finishes; finish/cancel makes it hidden on the next sync.
+        if (host.style.visibility !== 'visible') host.style.visibility = 'visible'
+        if (host.style.pointerEvents !== 'none') host.style.pointerEvents = 'none'
+        if (!host.inert) host.inert = true
+        if (!host.hasAttribute('aria-hidden')) host.setAttribute('aria-hidden', 'true')
+        continue
+      }
       if (!pageId || pageId !== this.activePageId || !anchor) {
         hideHost(host)
         continue

@@ -1,6 +1,6 @@
 # 架构 — DSH 中的平铺式工作台
 
-更新：2026-12-31。版本 `0.25.3`（文档更新；运行时代码与 `0.25.2` 相同），DSH Desktop `0.4.0-rc.1`。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见下文，0.18.0 的稳定窗格宿主与浏览位置保持见下文，0.18.1 的拖放命中修复见下文，0.19.0 的稳定工作区编号与窗口来源归属见下文，0.20.0 的新建 Session 侧边栏项目目录列表见下文，0.21.0 的全屏展开/收回窗口动画见下文，0.22.1 的原生侧栏会话导航协调见下文，0.23.0 的休眠/设置中心/快捷键见下文，0.24.0 的 DSH 0.4 兼容迁移见下文，**0.25.2 起的通用终端与终端配色见下一节（0.25.3 运行时不变）**；早期版本保留为历史记录。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代；0.23.0 起「收起/非活动仍全量挂载」「显示编号」的旧描述只代表当时版本；0.25.2 起内嵌 Ghostty 引擎、`.terminal-scrollbar` 等旧终端实现只代表当时版本。
+更新：2026-12-31。已发布版本 `0.25.3`（文档更新；运行时代码与 `0.25.2` 相同），DSH Desktop `0.4.0-rc.1`；当前本地工作树另有**未发布**的果冻视觉与窗口/工作区动效更新，见「未发布：果冻视觉与布局/工作区动效」。0.11.1 已撤回 0.11.0 的独立无头 Edge/远程画面方案，浏览器仍采用下文「0.10.0 内嵌浏览器窗口与 Edge 交接」的 DSH WebView guest；0.12.0 的增量见「浏览器历史、本地密码库与显式填充」，0.13.0 的增量见「原位收起与 Session 选择器分组」，0.14.0 的增量见「自适应网格、空白尾区与固定弹窗」，0.15.0 的订阅隔离/帧合并/轻量动画见下文，0.15.1 的窗口交互修复见下文，0.16.0 的本地 HTML 预览/源码编辑/默认浏览器交接见下文，0.17.0 的 Session 焦点→DSH mainView 镜像与工作区标题状态聚合见下文，0.18.0 的稳定窗格宿主与浏览位置保持见下文，0.18.1 的拖放命中修复见下文，0.19.0 的稳定工作区编号与窗口来源归属见下文，0.20.0 的新建 Session 侧边栏项目目录列表见下文，0.21.0 的全屏展开/收回窗口动画见下文，0.22.1 的原生侧栏会话导航协调见下文，0.23.0 的休眠/设置中心/快捷键见下文，0.24.0 的 DSH 0.4 兼容迁移见下文，**0.25.2 起的通用终端与终端配色见下文（0.25.3 运行时不变）**；早期版本保留为历史记录。下面保留 0.4.0 的工作区/拖动基线与 0.5.0 的窗口上下文；历史 FLIP/150ms 关闭/200ms 网格过渡段落已被 0.15.0 取代；0.23.0 起「收起/非活动仍全量挂载」「显示编号」的旧描述只代表当时版本；0.25.2 起内嵌 Ghostty 引擎、`.terminal-scrollbar` 等旧终端实现只代表当时版本。
 
 ## 总览
 
@@ -35,6 +35,16 @@ DSH Desktop / DSH Web Client
 ```
 
 仍然是单个纯 DSH Host + Client 插件：没有自己的 Electron 壳、第二套认证或另一个 DSH 实例。0.10.0 的浏览器窗口也不自己创建 Electron webview 容器，而是请求 DSH Desktop 主进程已有的、按 lease 审核的隔离 guest。
+
+## 未发布：果冻视觉与布局/工作区动效
+
+- **范围与兼容**：本轮只改 Client 的 UI、动效驱动和静态契约；Host、依赖、持久化 schema 12、版本号均未变。已发布的 `0.25.3` 包仍对应 README 示意图文档版；本地工作树在发布下一版前包含以下界面更新。
+- **视觉语言**：`styles.css` 在 `.aws-root` 增加 `--aws-jelly-amber/blue/mint/purple`、`--aws-ease-jelly`、`--aws-ease-soft` 等装饰 token，用 `light-dark()` 与 DSH 语义 token 混合，正文/按钮前景仍使用 DSH 语义色；侧栏 `.aws-mode-toggle` 位于 `.aws-root` 之外，因此它自己声明所需装饰 token，不能依赖根作用域。顶栏改为带内高光/柔影的圆角胶囊托盘，活动工作区有暖色渐变与琥珀下划线，窗口为 16px 圆角、渐变标题栏、彩色 `pane-icon-badge` 与焦点光晕；拖拽浮签、落点预览、空白工作区、菜单/弹窗/按钮采用轻弹性 `cubic-bezier(0.22, 1.18, 0.36, 1)` 反馈。未引入 `backdrop-filter`、固定深浅色整套调色板或对真实 DSH 正文的全局样式覆盖。
+- **窄窗格标题**：`.pane-slot` 使用具名 inline-size 容器 `aws-pane`；430px 以下隐藏目录副标题，360px 以下收紧标题栏/图标按钮并隐藏拖拽握把，300px 以下进一步收起握把，260px 以下将操作按钮缩至 19×23px。新增 `pane-icon-badge` 时必须保留这些容器查询，否则窄文件窗格中的自动标题会被操作按钮挤成省略号。`prefers-reduced-motion` 下禁用新 CSS 动效与 transform 位移，同时 JS 动效驱动返回 `null` 跳最终态。
+- **多动效注册表**：`paneMotion.ts` 的 `PaneMotionKind` 扩展为 `expanding`/`retracting`（沿用 300/240ms 与原缓动）、`moving`（360ms，`cubic-bezier(0.22,1,0.36,1)`）以及 `entering`/`leaving`（380/210ms，支持无方向与 next/previous）。几何补间仍只写稳定 `.pane-host` 的 `left/top/width/height`；工作区进入/离开只用宿主的 `transform: translate3d(...)` 与 `opacity`，不使用 `scale()`，不重建/重挂/克隆内容。`PaneHostRegistry.activeMotions` 以 paneId+递增 token 管理多个并发动画，`retiringHosts` 保存离开工作区但仍需绘制的窗口；只有当前 token 的自然完成能收尾，取消/关闭/`retain`/`setLayer` 必须清掉 `data-pane-motion-*`/`data-pane-workspace-motion` 属性并恢复最终几何。
+- **触发与抑制**：`WorkbenchPanel` 在 `useLayoutEffect` 中用 `layoutTopology(activePage.layout)`（忽略 ratio）比较上一活动页；仅结构变化传 `animateReflow:true`，切页时按活动页索引变化传 `workspaceDirection`。分隔线拖动、比例调整与收起不改变拓扑，因此不触发宿主几何补间（标题栏仍由 `PaneView` 的 `[collapsed]` FLIP 负责）。`updateLayout` 先读取全部 `beforeRects`（含当前 WAAPI 中间框）再取消旧动画；同页布局迁移中已有窗格按变化盒补间 `moving`，新窗格以 `entering` 淡入。切活动页时旧页可见窗格 `leaving-next/previous`，新页窗格 `entering-*`；跨工作区移动且前后都属于活动页的同一 pane 保持同宿主，按 `moving` 从旧盒滑到新盒。离开窗口在退出补间期间保持旧几何、`visibility:visible`、`pointer-events:none`、`inert` 与 `aria-hidden`，完成/取消后由 `sync()` 隐藏。
+- **指针与层级**：进入/离开期间 layer 标 `data-pane-workspace-motion` 临时禁用窗口指针并提升进入宿主层级，`moving` 宿主 z-index 12；全屏层原有 `data-pane-fullscreen-motion` 规则保留。`sync()` 必须跳过仍在 `retiringHosts` 且不属于活动页的宿主，并在发现其他动画宿主已不在活动页时取消它。`WorkbenchPanel.beginWindowDrag` 复用 `paneHosts.isAnimatingPane` 抑制移动中的拖拽启动，不改变 5px 阈值与未移动点击行为。
+- **验证与边界**：自动测试 **35 文件、342/342 通过**（`paneMotion` +2 项覆盖 moving 与进入/离开关键帧/无 scale；`paneHosts` +2 项覆盖结构迁移、拖动/收起抑制、中断捕获、切工作区离开/进入/跨区移动；`viewContracts` 扩展锁定新 driver 与属性）；typecheck、Client+Host strict、build、`git diff --check` 通过。隔离的全新 `DSH_HOME` + DSH Web 0.4.0-rc.1 + 链接插件实际载入，核对了浅色主题下的胶囊顶栏、圆角窗框/彩色图标、侧栏开关开启态、窄窗格标题由「文…」恢复为完整「文件目录」、新增空工作区与切回原工作区后的稳定布局；也修复并复验了侧栏开关因作用域缺失而不显示开启态的问题。该检查未触碰本机 desktop profile；临时 profile/服务器/Safari 窗口已清理。**未在真实 UI 捕捉到移动或切页动画的中间帧**（CUA 截图返回时已结束），拖拽手势也未在真实界面重新完成，动画时序/起终点/中断仅由注入驱动的自动测试覆盖；未做多窗口并发性能/FPS 量化、未在 DSH Desktop 深浅双主题实拍、未做 Windows/Linux 实机验证。
 
 ## 0.25.2 通用内嵌终端、尺寸拟合与终端配色
 

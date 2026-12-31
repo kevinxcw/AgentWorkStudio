@@ -160,7 +160,7 @@ export const PaneView = memo(function PaneView({
         { transform: `translate(${dx}px, ${dy}px)` },
         { transform: 'translate(0px, 0px)' },
       ],
-      { duration: 180, easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)' },
+      { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
     )
     animation.finished.catch(() => undefined)
   }, [collapsed])
@@ -183,7 +183,7 @@ export const PaneView = memo(function PaneView({
         height: 36,
         minHeight: 36,
         borderColor: 'color-mix(in srgb, var(--aws-border) 72%, var(--aws-border-soft))',
-        boxShadow: '0 1px 2px color-mix(in srgb, var(--aws-text) 3%, transparent)',
+        boxShadow: '0 6px 16px -12px color-mix(in srgb, var(--aws-text) 35%, transparent)',
       }
     : undefined
   const frameStyle: CSSProperties | undefined = expanded
@@ -196,7 +196,7 @@ export const PaneView = memo(function PaneView({
           contentVisibility: 'hidden',
           pointerEvents: collapsed || dormant ? 'none' : undefined,
         }
-      : { animation: 'aws-pane-reveal 160ms cubic-bezier(0.2, 0.75, 0.25, 1)' }
+      : { animation: 'aws-pane-reveal 220ms cubic-bezier(0.22, 1, 0.36, 1)' }
 
   const commitRename = () => {
     finishRenameWindow(paneId, renameDraft)
@@ -306,12 +306,14 @@ export const PaneView = memo(function PaneView({
           ) : (
             <>
               <GripVertical className="pane-drag-grip" size={13} aria-hidden="true" />
-              <Icon
-                className={`pane-icon kind-${app.kind}`}
-                size={14}
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
+              <span className={`pane-icon-badge kind-${app.kind}`} aria-hidden="true">
+                <Icon
+                  className={`pane-icon kind-${app.kind}`}
+                  size={13}
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+              </span>
               <span className="pane-title-group">
                 <span className="pane-title-text">{title}</span>
                 {directory && (

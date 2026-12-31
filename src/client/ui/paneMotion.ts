@@ -1,13 +1,25 @@
 /**
- * Full-screen window expansion/retraction motion.
+ * Window motion for full-screen changes, layout reflow and workspace switches.
  *
  * Only the outer host's box is animated. The live pane stays mounted inside
  * that host, so Session/browser/terminal content reflows and paints in place
- * instead of being cloned, scaled or recreated. Interrupted motions capture
- * the host's current visual box and begin the reverse motion from there.
+ * instead of being cloned or recreated. Interrupted geometry motions capture
+ * the host's current visual box and begin the next motion from there.
  */
 
 export type PaneFullscreenMotion = 'expanding' | 'retracting'
+export type PaneWorkspaceDirection = 'next' | 'previous'
+export type PaneWorkspaceMotionKind =
+  | 'entering'
+  | 'leaving'
+  | 'entering-next'
+  | 'entering-previous'
+  | 'leaving-next'
+  | 'leaving-previous'
+export type PaneMotionKind =
+  | PaneFullscreenMotion
+  | 'moving'
+  | PaneWorkspaceMotionKind
 
 export interface PaneRect {
   left: number
@@ -32,6 +44,21 @@ export const PANE_FULLSCREEN_MOTION: Readonly<Record<PaneFullscreenMotion, PaneM
   },
 }
 
+export const PANE_LAYOUT_MOTION: Readonly<Record<'moving' | 'entering' | 'leaving', PaneMotionTiming>> = {
+  moving: {
+    duration: 360,
+    easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+  },
+  entering: {
+    duration: 380,
+    easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+  },
+  leaving: {
+    duration: 210,
+    easing: 'cubic-bezier(0.4, 0, 0.9, 0.45)',
+  },
+}
+
 export interface PaneMotionHandle {
   cancel(): void
 }
@@ -40,7 +67,7 @@ export type PaneMotionDriver = (
   host: HTMLElement,
   from: PaneRect,
   to: PaneRect,
-  kind: PaneFullscreenMotion,
+  kind: PaneMotionKind,
   onFinish: () => void,
 ) => PaneMotionHandle | null
 
@@ -60,11 +87,43 @@ function rectFrames(from: PaneRect, to: PaneRect): Keyframe[] {
   return [box(from), box(to)]
 }
 
+function workspaceMotionFrames(kind: PaneWorkspaceMotionKind): Keyframe[] {
+  const leaving = kind.startsWith('leaving')
+  const direction = kind.endsWith('previous') ? -1 : 1
+  const horizontal = kind === 'entering' || kind === 'leaving' ? 0 : direction * 28
+  if (leaving) {
+    return [
+      { opacity: 1, transform: 'translate3d(0px, 0px, 0)' },
+      {
+        opacity: 0,
+        transform: `translate3d(${-horizontal * 0.72}px, 3px, 0)`,
+      },
+    ]
+  }
+  return [
+    { opacity: 0, transform: `translate3d(${horizontal}px, 8px, 0)` },
+    {
+      opacity: 1,
+      transform: `translate3d(${-horizontal * 0.08}px, -1.5px, 0)`,
+      offset: 0.72,
+    },
+    { opacity: 1, transform: 'translate3d(0px, 0px, 0)' },
+  ]
+}
+
 /** Browser driver: compositor-frame updates through the Web Animations API. */
 export const browserPaneMotion: PaneMotionDriver = (host, from, to, kind, onFinish) => {
   if (prefersReducedPaneMotion() || typeof host.animate !== 'function') return null
-  const timing = PANE_FULLSCREEN_MOTION[kind]
-  const animation = host.animate(rectFrames(from, to), {
+  const geometryKind = kind === 'expanding' || kind === 'retracting' || kind === 'moving'
+  const timing = geometryKind
+    ? kind === 'moving'
+      ? PANE_LAYOUT_MOTION.moving
+      : PANE_FULLSCREEN_MOTION[kind]
+    : PANE_LAYOUT_MOTION[kind.startsWith('entering') ? 'entering' : 'leaving']
+  const frames = geometryKind
+    ? rectFrames(from, to)
+    : workspaceMotionFrames(kind as PaneWorkspaceMotionKind)
+  const animation = host.animate(frames, {
     duration: timing.duration,
     easing: timing.easing,
     fill: 'both',

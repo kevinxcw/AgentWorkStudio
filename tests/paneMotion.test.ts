@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  PANE_LAYOUT_MOTION,
   PANE_FULLSCREEN_MOTION,
   browserPaneMotion,
 } from '../src/client/ui/paneMotion'
@@ -88,6 +89,64 @@ describe('full-screen pane motion driver', () => {
     await Promise.resolve()
     expect(animation.cancelCount).toBe(1)
     expect(onFinish).not.toHaveBeenCalled()
+  })
+
+  it('glides changed host boxes with a soft settle and never transforms workspace content', () => {
+    const movingAnimation = new FakeAnimation()
+    const animate = vi.fn(
+      (_frames: Keyframe[], _options: KeyframeAnimationOptions) =>
+        movingAnimation as unknown as Animation,
+    )
+    const host = { animate } as unknown as HTMLElement
+    const finish = vi.fn()
+    browserPaneMotion(host, from, to, 'moving', finish)
+    expect(animate).toHaveBeenCalledWith(
+      [
+        { left: '20px', top: '80px', width: '300px', height: '200px' },
+        { left: '0px', top: '0px', width: '800px', height: '600px' },
+      ],
+      {
+        duration: PANE_LAYOUT_MOTION.moving.duration,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'both',
+      },
+    )
+    expect(PANE_LAYOUT_MOTION.moving.duration).toBeGreaterThan(
+      PANE_LAYOUT_MOTION.leaving.duration,
+    )
+
+    const enteringAnimation = new FakeAnimation()
+    animate.mockReturnValueOnce(enteringAnimation as unknown as Animation)
+    browserPaneMotion(host, from, to, 'entering-next', finish)
+    expect(animate).toHaveBeenLastCalledWith(
+      [
+        { opacity: 0, transform: 'translate3d(28px, 8px, 0)' },
+        { opacity: 1, transform: 'translate3d(-2.24px, -1.5px, 0)', offset: 0.72 },
+        { opacity: 1, transform: 'translate3d(0px, 0px, 0)' },
+      ],
+      {
+        duration: PANE_LAYOUT_MOTION.entering.duration,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'both',
+      },
+    )
+    const enteringFrames = animate.mock.calls.at(-1)?.[0] ?? []
+    expect(enteringFrames.every((frame) => !String(frame.transform).includes('scale'))).toBe(true)
+
+    const leavingAnimation = new FakeAnimation()
+    animate.mockReturnValueOnce(leavingAnimation as unknown as Animation)
+    browserPaneMotion(host, from, to, 'leaving-previous', finish)
+    expect(animate).toHaveBeenLastCalledWith(
+      [
+        { opacity: 1, transform: 'translate3d(0px, 0px, 0)' },
+        { opacity: 0, transform: 'translate3d(20.16px, 3px, 0)' },
+      ],
+      {
+        duration: PANE_LAYOUT_MOTION.leaving.duration,
+        easing: 'cubic-bezier(0.4, 0, 0.9, 0.45)',
+        fill: 'both',
+      },
+    )
   })
 
   it('returns no motion for reduced-motion users or hosts without the Web Animations API', () => {

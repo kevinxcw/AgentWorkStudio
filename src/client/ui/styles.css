@@ -23,6 +23,14 @@
   --aws-success: var(--dsw-alias-state-success-primary);
   --aws-warn: var(--dsw-alias-state-warn-primary);
   --aws-error: var(--dsw-alias-state-error-primary);
+  /* Decorative jelly accents stay decorative: body text and controls keep
+     using DSH semantic foreground tokens for contrast in both themes. */
+  --aws-jelly-amber: light-dark(#c6781f, #f5b96f);
+  --aws-jelly-blue: light-dark(#477fc9, #8eb6f5);
+  --aws-jelly-mint: light-dark(#16836b, #7ed7bd);
+  --aws-jelly-purple: light-dark(#7755b8, #c8a6f7);
+  --aws-ease-jelly: cubic-bezier(0.22, 1.18, 0.36, 1);
+  --aws-ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
   --aws-selection: var(--dsw-alias-bg-document-selection, var(--aws-accent-soft));
   --aws-font: var(--dsw-font-family, var(--dsh-font-family-text, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif));
   --aws-mono: var(--ds-font-family-code, var(--dsh-font-family-code, "SFMono-Regular", Menlo, Consolas, monospace));
@@ -101,26 +109,38 @@
 
 /* DSH sidebar footer mode switch */
 .aws-mode-toggle {
+  /* The sidebar switch lives outside `.aws-root`; declare the two local
+     decorative tokens it uses so the enabled track never loses its fill. */
+  --aws-jelly-amber: light-dark(#c6781f, #f5b96f);
+  --aws-ease-jelly: cubic-bezier(0.22, 1.18, 0.36, 1);
   appearance: none;
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 32px;
+  height: 34px;
   padding: 0 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 10px;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 13px;
   text-align: left;
   cursor: pointer;
+  transition:
+    background 180ms ease,
+    color 180ms ease,
+    transform 220ms var(--aws-ease-jelly);
 }
 
 .aws-mode-toggle:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
+}
+
+.aws-mode-toggle:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .aws-mode-toggle:disabled {
@@ -148,31 +168,42 @@
 .aws-mode-toggle-track {
   position: relative;
   flex: none;
-  width: 27px;
-  height: 16px;
+  width: 30px;
+  height: 18px;
   border-radius: 999px;
   background: var(--dsw-alias-border-l2);
-  transition: background 120ms ease;
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent);
+  transition:
+    background 220ms ease,
+    box-shadow 220ms ease;
 }
 
 .aws-mode-toggle-thumb {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: var(--dsw-alias-bg-base);
-  transition: transform 120ms ease;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--dsw-alias-label-primary) 26%, transparent);
+  transition: transform 260ms var(--aws-ease-jelly);
 }
 
 .aws-mode-toggle.is-on .aws-mode-toggle-track {
-  background: var(--dsw-alias-brand-primary);
+  background: linear-gradient(
+    135deg,
+    var(--dsw-alias-brand-primary),
+    color-mix(in srgb, var(--dsw-alias-brand-primary) 76%, var(--aws-jelly-amber))
+  );
+  box-shadow:
+    inset 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
 }
 
 .aws-mode-toggle.is-on .aws-mode-toggle-thumb {
   background: var(--dsw-alias-label-primary-foreground, light-dark(#fff, #222));
-  transform: translateX(11px);
+  transform: translateX(12px);
 }
 
 .aws-mode-toggle.is-narrow {
@@ -205,21 +236,41 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--aws-bg);
+  background:
+    radial-gradient(
+      ellipse 58% 46% at 8% -8%,
+      color-mix(in srgb, var(--aws-accent) 9%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 52% 48% at 100% 104%,
+      color-mix(in srgb, var(--aws-jelly-blue) 7%, transparent),
+      transparent 74%
+    ),
+    var(--aws-bg);
 }
 
 .aws-root .home-pagebar,
 .aws-root .workbench-topbar {
   display: flex;
-  flex: 0 0 44px;
+  flex: 0 0 46px;
   align-items: center;
   gap: 7px;
-  height: 44px;
+  height: 46px;
   min-width: 0;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--aws-border-soft);
-  background: var(--aws-bg);
+  margin: 8px 10px 2px;
+  padding: 0 8px 0 10px;
+  border: 1px solid color-mix(in srgb, var(--aws-border) 70%, transparent);
+  border-radius: 15px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--aws-bg-raised) 88%, var(--aws-bg)),
+    color-mix(in srgb, var(--aws-bg-soft) 84%, var(--aws-bg))
+  );
   color: var(--aws-text-soft);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--aws-text) 7%, transparent),
+    0 14px 30px -24px color-mix(in srgb, var(--aws-text) 44%, transparent);
   user-select: none;
   -webkit-app-region: drag;
 }
@@ -235,25 +286,39 @@
   flex: none;
   align-items: center;
   gap: 6px;
-  margin-right: 3px;
+  margin-right: 1px;
+  padding: 4px 8px 4px 6px;
+  border: 1px solid color-mix(in srgb, var(--aws-accent) 16%, transparent);
+  border-radius: 10px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--aws-accent) 13%, transparent),
+    color-mix(in srgb, var(--aws-accent) 6%, transparent)
+  );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--aws-text) 7%, transparent);
   color: var(--aws-text);
   font-size: 12.5px;
-  font-weight: 650;
+  font-weight: 700;
   letter-spacing: 0.01em;
   white-space: nowrap;
 }
 
 .aws-root .workbench-brand svg {
-  color: var(--aws-text-soft);
+  color: var(--aws-jelly-amber);
 }
 
 .aws-root .page-tabs {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
-  max-width: 46vw;
+  max-width: 42vw;
+  padding: 3px;
   overflow-x: auto;
+  border: 1px solid color-mix(in srgb, var(--aws-border-soft) 82%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--aws-bg-soft) 64%, transparent);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--aws-text) 8%, transparent);
   scrollbar-width: none;
 }
 
@@ -270,13 +335,21 @@
   max-width: 220px;
   min-width: 0;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 9px;
   color: var(--aws-text-soft);
+  transform-origin: 50% 60%;
+  transition:
+    transform 240ms var(--aws-ease-jelly),
+    background 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 200ms ease;
 }
 
 .aws-root .page-tab-shell.is-tab-dragging {
   opacity: 0.5;
   background: var(--aws-hover);
+  transform: scale(0.96) rotate(-0.8deg);
 }
 
 .aws-root .page-tab-shell.is-reorder-before::before,
@@ -303,19 +376,61 @@
 .aws-root .page-tab-shell:hover {
   background: var(--aws-hover);
   color: var(--aws-text);
+  transform: translateY(-1px);
+}
+
+.aws-root .page-tab-shell.is-tab-dragging:hover {
+  background: var(--aws-hover);
+  transform: scale(0.96) rotate(-0.8deg);
+}
+
+.aws-root .page-tab-shell:active {
+  transform: translateY(0) scale(0.96);
 }
 
 .aws-root .page-tab-shell.is-active {
-  border-color: var(--aws-border-soft);
-  background: var(--dsw-specific-sidebar-nav-item-active, var(--aws-hover));
+  border-color: color-mix(in srgb, var(--aws-accent) 30%, var(--aws-border-soft));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--aws-accent) 15%, var(--aws-bg-raised)),
+    color-mix(in srgb, var(--aws-accent) 8%, var(--aws-bg-soft))
+  );
   color: var(--aws-text);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--aws-text) 8%, transparent),
+    inset 0 -2px 0 color-mix(in srgb, var(--aws-jelly-amber) 88%, transparent),
+    0 7px 14px -10px color-mix(in srgb, var(--aws-accent) 55%, transparent);
+}
+
+.aws-root .page-tab-shell.is-active:hover {
+  transform: translateY(-1px);
+}
+
+.aws-root .page-tab-shell.is-active .page-tab {
+  font-weight: 650;
+  animation: aws-tab-jelly 320ms var(--aws-ease-jelly);
+}
+
+@keyframes aws-tab-jelly {
+  0% {
+    transform: scale(0.95);
+  }
+  58% {
+    transform: scale(1.018);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 
 .aws-root .page-tab-shell.is-drop-pending {
   border-color: color-mix(in srgb, var(--aws-accent) 72%, transparent);
   background: var(--aws-accent-soft);
   color: var(--aws-text);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aws-accent) 36%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--aws-accent) 36%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--aws-accent) 10%, transparent);
+  transform: translateY(-1px) scale(1.015);
 }
 
 .aws-root .page-tab {
@@ -526,10 +641,15 @@
   margin-right: 2px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: 7px;
   background: transparent;
   color: var(--aws-muted);
   opacity: 0.62;
+  transition:
+    background 160ms ease,
+    color 160ms ease,
+    opacity 160ms ease,
+    transform 220ms var(--aws-ease-jelly);
 }
 
 .aws-root .page-tab-shell:hover .page-tab-close,
@@ -541,6 +661,11 @@
   background: color-mix(in srgb, var(--aws-error) 14%, transparent);
   color: var(--aws-error);
   opacity: 1;
+  transform: scale(1.08);
+}
+
+.aws-root .page-tab-close:active:not(:disabled) {
+  transform: scale(0.9);
 }
 
 .aws-root .page-tab-close:disabled {
@@ -571,29 +696,51 @@
   flex: none;
   align-items: center;
   gap: 4px;
-  height: 26px;
-  padding: 0 7px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--aws-border-soft) 78%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--aws-bg-soft) 54%, transparent);
   color: var(--aws-muted);
   font-size: 11.5px;
+  font-weight: 550;
   white-space: nowrap;
+  transition:
+    transform 220ms var(--aws-ease-jelly),
+    background 170ms ease,
+    border-color 170ms ease,
+    color 170ms ease,
+    box-shadow 190ms ease;
 }
 
 .aws-root .window-add-button:hover {
-  border-color: var(--aws-border-soft);
+  border-color: var(--aws-border);
   background: var(--aws-hover);
   color: var(--aws-text);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--aws-text) 7%, transparent);
+  transform: translateY(-1px);
+}
+
+.aws-root .window-add-button:active {
+  transform: translateY(0) scale(0.95);
 }
 
 .aws-root .new-window-button {
+  border-color: color-mix(in srgb, var(--aws-accent) 26%, var(--aws-border-soft));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--aws-accent) 15%, var(--aws-bg-soft)),
+    color-mix(in srgb, var(--aws-accent) 8%, var(--aws-bg-soft))
+  );
   color: var(--aws-text-soft);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--aws-text) 8%, transparent),
+    0 6px 12px -10px color-mix(in srgb, var(--aws-accent) 45%, transparent);
 }
 
 .aws-root .new-window-button:hover {
-  border-color: color-mix(in srgb, var(--aws-accent) 34%, var(--aws-border-soft));
-  background: var(--aws-accent-soft);
+  border-color: color-mix(in srgb, var(--aws-accent) 44%, var(--aws-border-soft));
+  background: color-mix(in srgb, var(--aws-accent) 16%, var(--aws-bg-soft));
   color: var(--aws-text);
 }
 
@@ -614,6 +761,9 @@
 
 .aws-root .plugin-save-state {
   flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--aws-bg-soft) 58%, transparent);
   color: var(--aws-faint);
   font-size: 10.5px;
   white-space: nowrap;
@@ -628,20 +778,32 @@
   flex: none;
   align-items: center;
   gap: 5px;
-  height: 27px;
-  padding: 0 8px;
+  height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--aws-border-soft);
-  border-radius: 7px;
-  background: var(--aws-bg);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--aws-bg-soft) 68%, var(--aws-bg));
   color: var(--aws-text-soft);
   font-size: 11.5px;
   white-space: nowrap;
+  transition:
+    transform 220ms var(--aws-ease-jelly),
+    background 170ms ease,
+    border-color 170ms ease,
+    color 170ms ease,
+    box-shadow 190ms ease;
 }
 
 .aws-root .exit-workbench-button:hover {
   border-color: var(--aws-border);
   background: var(--aws-hover);
   color: var(--aws-text);
+  box-shadow: 0 6px 12px -10px color-mix(in srgb, var(--aws-text) 35%, transparent);
+  transform: translateY(-1px);
+}
+
+.aws-root .exit-workbench-button:active {
+  transform: translateY(0) scale(0.95);
 }
 
 .aws-root .home-pages {
@@ -650,7 +812,18 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--aws-bg);
+  background:
+    radial-gradient(
+      ellipse 46% 50% at 4% 8%,
+      color-mix(in srgb, var(--aws-accent) 7%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 44% 52% at 96% 92%,
+      color-mix(in srgb, var(--aws-jelly-purple) 6%, transparent),
+      transparent 72%
+    ),
+    var(--aws-bg);
 }
 
 .aws-root .aws-drag-layer {
@@ -667,23 +840,50 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px solid var(--aws-accent);
-  border-radius: var(--dsw-radius-lg, 10px);
-  background: color-mix(in srgb, var(--aws-accent) 16%, var(--aws-bg));
+  border: 2px solid color-mix(in srgb, var(--aws-accent) 86%, var(--aws-jelly-amber));
+  border-radius: 17px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--aws-accent) 22%, var(--aws-bg)),
+    color-mix(in srgb, var(--aws-accent) 10%, var(--aws-bg))
+  );
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--aws-accent) 38%, transparent),
-    0 12px 36px color-mix(in srgb, var(--aws-accent) 18%, transparent);
+    inset 0 0 0 1px color-mix(in srgb, var(--aws-accent) 36%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--aws-text) 10%, transparent),
+    0 18px 42px -14px color-mix(in srgb, var(--aws-accent) 42%, transparent);
+  transition:
+    left 180ms var(--aws-ease-soft),
+    top 180ms var(--aws-ease-soft),
+    width 180ms var(--aws-ease-soft),
+    height 180ms var(--aws-ease-soft),
+    background 160ms ease,
+    border-color 160ms ease;
 }
 
 .aws-root .aws-snap-preview > span {
-  padding: 5px 11px;
+  padding: 6px 12px;
   border-radius: 999px;
-  background: var(--aws-accent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--aws-accent) 92%, white),
+    var(--aws-accent)
+  );
   color: var(--aws-accent-invert);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 650;
   line-height: 16px;
   white-space: nowrap;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 28%, transparent),
+    0 5px 12px -5px color-mix(in srgb, var(--aws-accent) 60%, transparent);
+  animation: aws-snap-label-in 220ms var(--aws-ease-jelly);
+}
+
+@keyframes aws-snap-label-in {
+  from {
+    opacity: 0.65;
+    transform: scale(0.9);
+  }
 }
 
 .aws-root .aws-drag-ghost {
@@ -693,21 +893,36 @@
   align-items: center;
   gap: 6px;
   max-width: 292px;
-  height: 32px;
-  padding: 0 10px 0 7px;
-  border: 1px solid var(--aws-border);
-  border-radius: 9px;
-  background: var(--aws-bg-overlay);
-  box-shadow: 0 10px 28px color-mix(in srgb, var(--aws-text) 18%, transparent);
+  height: 34px;
+  padding: 0 11px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--aws-accent) 24%, var(--aws-border));
+  border-radius: 12px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--aws-bg-raised) 76%, var(--aws-bg-overlay)),
+    var(--aws-bg-overlay)
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--aws-text) 9%, transparent),
+    0 16px 34px -12px color-mix(in srgb, var(--aws-text) 42%, transparent),
+    0 5px 12px -8px color-mix(in srgb, var(--aws-accent) 40%, transparent);
   color: var(--aws-text);
   font-size: 12px;
   line-height: 18px;
   white-space: nowrap;
+  animation: aws-ghost-in 180ms var(--aws-ease-jelly);
+}
+
+@keyframes aws-ghost-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.94);
+  }
 }
 
 .aws-root .aws-drag-ghost > svg {
   flex: none;
-  color: var(--aws-muted);
+  color: var(--aws-accent);
 }
 
 .aws-root .aws-drag-ghost-title {
@@ -733,22 +948,52 @@
   min-width: 0;
   min-height: 0;
   padding: 24px;
-  border: 1px dashed var(--aws-border);
-  border-radius: var(--dsw-radius-lg, 10px);
-  background: color-mix(in srgb, var(--aws-bg-soft) 44%, var(--aws-bg));
+  border: 1px dashed color-mix(in srgb, var(--aws-border) 84%, var(--aws-accent));
+  border-radius: 18px;
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--aws-bg-soft) 70%, var(--aws-bg)),
+    color-mix(in srgb, var(--aws-bg-soft) 36%, var(--aws-bg))
+  );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--aws-text) 5%, transparent);
   color: var(--aws-muted);
   text-align: center;
+}
+
+.aws-root .page-surface.is-active .workspace-empty {
+  animation: aws-empty-in 360ms var(--aws-ease-jelly);
+}
+
+@keyframes aws-empty-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-1px) scale(1.006);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
 }
 
 .aws-root .workspace-empty-icon {
   display: grid;
   place-items: center;
-  width: 54px;
-  height: 54px;
-  border: 1px solid var(--aws-border-soft);
-  border-radius: 15px;
-  background: var(--aws-bg-soft);
-  color: var(--aws-text-soft);
+  width: 58px;
+  height: 58px;
+  border: 1px solid color-mix(in srgb, var(--aws-accent) 24%, var(--aws-border-soft));
+  border-radius: 19px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--aws-accent) 18%, var(--aws-bg-soft)),
+    color-mix(in srgb, var(--aws-jelly-blue) 12%, var(--aws-bg-soft))
+  );
+  color: var(--aws-jelly-amber);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--aws-text) 12%, transparent),
+    0 12px 24px -14px color-mix(in srgb, var(--aws-accent) 42%, transparent);
 }
 
 .aws-root .workspace-empty h2 {
@@ -799,7 +1044,7 @@
   display: flex;
   min-width: 0;
   min-height: 0;
-  padding: 8px;
+  padding: 10px 10px 11px;
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
@@ -907,6 +1152,22 @@
   content-visibility: visible !important;
 }
 
+.aws-root .pane-layer[data-pane-workspace-motion] .pane-host {
+  pointer-events: none !important;
+}
+
+.aws-root .pane-layer[data-pane-workspace-motion] .pane-host[data-pane-workspace-motion^='entering'] {
+  z-index: 2;
+}
+
+.aws-root .pane-layer[data-pane-workspace-motion] .pane-host[data-pane-workspace-motion^='leaving'] {
+  z-index: 1;
+}
+
+.aws-root .pane-host[data-pane-motion-kind='moving'] {
+  z-index: 12;
+}
+
 .aws-root .split-handle {
   position: relative;
   z-index: 2;
@@ -964,11 +1225,75 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
+  container: aws-pane / inline-size;
   overflow: hidden;
-  border: 1px solid var(--aws-border-soft);
-  border-radius: var(--dsw-radius-lg, 10px);
-  background: var(--aws-bg);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--aws-text) 4%, transparent);
+  border: 1px solid color-mix(in srgb, var(--aws-border) 74%, var(--aws-border-soft));
+  border-radius: 16px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--aws-bg-soft) 54%, var(--aws-bg)),
+    var(--aws-bg) 34%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--aws-text) 7%, transparent),
+    0 16px 34px -26px color-mix(in srgb, var(--aws-text) 55%, transparent),
+    0 2px 6px color-mix(in srgb, var(--aws-text) 5%, transparent);
+  transition:
+    border-color 180ms ease,
+    box-shadow 220ms ease;
+}
+
+@container aws-pane (max-width: 430px) {
+  .aws-root .pane-directory {
+    display: none;
+  }
+}
+
+@container aws-pane (max-width: 360px) {
+  .aws-root .pane-header {
+    gap: 4px;
+    padding: 0 4px 0 6px;
+  }
+
+  .aws-root .pane-drag-handle {
+    gap: 5px;
+  }
+
+  .aws-root .pane-actions {
+    gap: 0;
+  }
+
+  .aws-root .pane-actions .icon-button {
+    width: 22px;
+    height: 24px;
+  }
+
+  .aws-root .pane-icon-badge {
+    width: 21px;
+    height: 21px;
+    border-radius: 7px;
+  }
+}
+
+@container aws-pane (max-width: 300px) {
+  .aws-root .pane-drag-grip {
+    display: none;
+  }
+}
+
+@container aws-pane (max-width: 260px) {
+  .aws-root .pane-actions .icon-button {
+    width: 19px;
+    height: 23px;
+  }
+}
+
+.aws-root .pane-slot[data-focused='true'] {
+  border-color: color-mix(in srgb, var(--aws-accent) 34%, var(--aws-border-soft));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--aws-text) 8%, transparent),
+    0 20px 40px -26px color-mix(in srgb, var(--aws-accent) 38%, transparent),
+    0 2px 7px color-mix(in srgb, var(--aws-text) 7%, transparent);
 }
 
 .aws-root .pane-frame {
@@ -981,6 +1306,7 @@
   height: auto;
   min-width: 0;
   min-height: 0;
+  border-radius: 16px;
 }
 
 /*
@@ -992,18 +1318,25 @@
   position: absolute;
   inset: 0;
   z-index: 31;
-  border: 1px solid color-mix(in srgb, var(--aws-accent) 46%, var(--aws-border));
-  border-radius: var(--dsw-radius-lg, 10px);
+  border: 1px solid color-mix(in srgb, var(--aws-accent) 48%, var(--aws-border));
+  border-radius: 16px;
   pointer-events: none;
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--aws-accent) 15%, transparent),
-    0 2px 7px color-mix(in srgb, var(--aws-text) 6%, transparent);
-  animation: aws-focus-in 140ms cubic-bezier(0.2, 0.75, 0.25, 1);
+    0 0 0 1px color-mix(in srgb, var(--aws-accent) 16%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--aws-accent) 8%, transparent),
+    0 10px 24px -16px color-mix(in srgb, var(--aws-accent) 50%, transparent);
+  animation: aws-focus-in 190ms var(--aws-ease-jelly);
 }
 
 @keyframes aws-focus-in {
-  from { opacity: 0.35; }
-  to { opacity: 1; }
+  from {
+    opacity: 0.35;
+    transform: scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 @keyframes aws-pane-reveal {
@@ -1035,12 +1368,12 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border-radius: var(--dsw-radius-lg, 10px);
+  border-radius: 16px;
   container-type: size;
   user-select: none;
   pointer-events: auto;
   cursor: pointer;
-  animation: aws-tail-in 180ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  animation: aws-tail-in 260ms var(--aws-ease-jelly);
 }
 
 .aws-root .pane-blank-tail:hover {
@@ -1056,7 +1389,7 @@
   padding: 0 11px;
   overflow: hidden;
   border: 1px dashed color-mix(in srgb, var(--aws-border) 88%, transparent);
-  border-radius: 8px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--aws-bg-soft) 72%, transparent);
   color: var(--aws-muted);
   font-size: 11.5px;
@@ -1066,7 +1399,8 @@
     opacity 140ms ease,
     border-color 140ms ease,
     background 140ms ease,
-    color 140ms ease;
+    color 140ms ease,
+    transform 220ms var(--aws-ease-jelly);
 }
 
 /* A zero/short tail must not expose a keyboard stop or visible creation CTA. */
@@ -1089,6 +1423,7 @@
   background: var(--aws-bg-soft);
   color: var(--aws-text);
   opacity: 1;
+  transform: translateY(-1px);
 }
 
 /*
@@ -1104,9 +1439,14 @@
   justify-content: space-between;
   gap: 6px;
   height: 34px;
-  padding: 0 5px 0 10px;
+  padding: 0 6px 0 8px;
   border-bottom: 1px solid var(--aws-border-soft);
-  background: var(--aws-bg);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--aws-bg-raised) 54%, var(--aws-bg-soft)),
+    color-mix(in srgb, var(--aws-bg-soft) 78%, var(--aws-bg))
+  );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--aws-text) 5%, transparent);
   user-select: none;
 }
 
@@ -1115,7 +1455,7 @@
   flex: 1;
   align-items: center;
   align-self: stretch;
-  gap: 5px;
+  gap: 7px;
   min-width: 0;
   color: var(--aws-text-soft);
   cursor: grab;
@@ -1130,16 +1470,19 @@
   flex: none;
   margin-left: -4px;
   color: var(--aws-faint);
-  transition: color 100ms ease;
+  transition:
+    color 140ms ease,
+    transform 220ms var(--aws-ease-jelly);
 }
 
 .aws-root .pane-drag-handle:hover .pane-drag-grip {
   color: var(--aws-accent);
+  transform: scale(1.08);
 }
 
 .aws-root .pane-drag-handle .pane-title-text {
-  font-size: 12px;
-  font-weight: 550;
+  font-size: 12.2px;
+  font-weight: 620;
 }
 
 .aws-root .pane-drag-handle.is-renaming {
@@ -1149,7 +1492,7 @@
 .aws-root .pane-title-group {
   display: flex;
   flex: 1;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
   overflow: hidden;
@@ -1194,23 +1537,78 @@
 
 .aws-root .pane-icon {
   flex: none;
-  color: var(--aws-text-soft);
+  color: inherit;
 }
 
-.aws-root .pane-icon.kind-files {
-  color: var(--aws-text-soft);
+.aws-root .pane-icon-badge {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border: 1px solid color-mix(in srgb, var(--aws-jelly-blue) 24%, transparent);
+  border-radius: 8px;
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--aws-jelly-blue) 20%, transparent),
+    color-mix(in srgb, var(--aws-jelly-blue) 9%, transparent)
+  );
+  color: var(--aws-jelly-blue);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--aws-text) 10%, transparent);
+  transition: transform 220ms var(--aws-ease-jelly);
 }
-.aws-root .pane-icon.kind-editor {
-  color: var(--aws-link);
+
+.aws-root .pane-drag-handle:hover .pane-icon-badge {
+  transform: translateY(-1px) scale(1.06) rotate(-2deg);
 }
-.aws-root .pane-icon.kind-terminal {
-  color: var(--aws-success);
+
+.aws-root .pane-drag-handle:active .pane-icon-badge {
+  transform: translateY(0) scale(0.93);
 }
-.aws-root .pane-icon.kind-session {
-  color: var(--aws-link);
+
+.aws-root .pane-icon-badge.kind-files,
+.aws-root .pane-icon-badge.kind-editor,
+.aws-root .pane-icon-badge.kind-dsh-page {
+  border-color: color-mix(in srgb, var(--aws-jelly-blue) 24%, transparent);
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--aws-jelly-blue) 20%, transparent),
+    color-mix(in srgb, var(--aws-jelly-blue) 9%, transparent)
+  );
+  color: var(--aws-jelly-blue);
 }
-.aws-root .pane-icon.kind-dsh-page {
-  color: var(--aws-text-soft);
+
+.aws-root .pane-icon-badge.kind-session,
+.aws-root .pane-icon-badge.kind-document {
+  border-color: color-mix(in srgb, var(--aws-jelly-amber) 26%, transparent);
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--aws-jelly-amber) 22%, transparent),
+    color-mix(in srgb, var(--aws-jelly-amber) 9%, transparent)
+  );
+  color: var(--aws-jelly-amber);
+}
+
+.aws-root .pane-icon-badge.kind-terminal,
+.aws-root .pane-icon-badge.kind-dsh-terminal {
+  border-color: color-mix(in srgb, var(--aws-jelly-mint) 26%, transparent);
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--aws-jelly-mint) 22%, transparent),
+    color-mix(in srgb, var(--aws-jelly-mint) 9%, transparent)
+  );
+  color: var(--aws-jelly-mint);
+}
+
+.aws-root .pane-icon-badge.kind-browser,
+.aws-root .pane-icon-badge.kind-image {
+  border-color: color-mix(in srgb, var(--aws-jelly-purple) 26%, transparent);
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--aws-jelly-purple) 22%, transparent),
+    color-mix(in srgb, var(--aws-jelly-purple) 9%, transparent)
+  );
+  color: var(--aws-jelly-purple);
 }
 
 .aws-root .pane-dirty-dot {
@@ -1218,14 +1616,15 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--aws-warn);
+  background: var(--aws-jelly-amber);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--aws-jelly-amber) 18%, transparent);
 }
 
 .aws-root .pane-actions {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
 }
 
 .aws-root .icon-button {
@@ -1236,14 +1635,23 @@
   height: 25px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--aws-muted);
+  transition:
+    transform 220ms var(--aws-ease-jelly),
+    background 150ms ease,
+    color 150ms ease;
 }
 
 .aws-root .icon-button:hover:not(:disabled) {
   background: var(--aws-hover);
   color: var(--aws-text);
+  transform: translateY(-1px) scale(1.06);
+}
+
+.aws-root .icon-button:active:not(:disabled) {
+  transform: translateY(0) scale(0.9);
 }
 
 .aws-root .icon-button:disabled {
@@ -1365,15 +1773,28 @@
   height: 28px;
   padding: 0 11px;
   border: 1px solid transparent;
-  border-radius: 7px;
-  background: var(--aws-accent);
+  border-radius: 9px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--aws-accent) 92%, white),
+    var(--aws-accent)
+  );
   color: var(--aws-accent-invert);
   font-size: 11.5px;
-  font-weight: 550;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 26%, transparent),
+    0 6px 14px -8px color-mix(in srgb, var(--aws-accent) 55%, transparent);
+  transition: transform 220ms var(--aws-ease-jelly);
 }
 
 .aws-root .primary-button:hover {
   filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.aws-root .primary-button:active {
+  transform: translateY(0) scale(0.95);
 }
 
 /* Files */
@@ -3664,20 +4085,27 @@
   max-width: min(290px, calc(100vw - 16px));
   padding: 5px;
   border: 1px solid var(--aws-border);
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--dsw-alias-bg-overlay, var(--aws-bg-soft));
   color: var(--aws-text);
   box-shadow:
     0 14px 36px color-mix(in srgb, #000 26%, transparent),
     0 2px 6px color-mix(in srgb, #000 12%, transparent);
   transform-origin: top left;
-  animation: aws-menu-in 110ms ease-out;
+  animation: aws-menu-in 240ms var(--aws-ease-jelly);
 }
 
 @keyframes aws-menu-in {
   from {
     opacity: 0;
-    transform: translateY(-3px) scale(0.985);
+    transform: translateY(-4px) scale(0.95);
+  }
+  68% {
+    opacity: 1;
+    transform: translateY(0) scale(1.012);
+  }
+  100% {
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -3690,18 +4118,23 @@
   min-height: 29px;
   padding: 4px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9px;
   background: transparent;
   color: var(--aws-text-soft);
   font-size: 12px;
   line-height: 19px;
   text-align: left;
+  transition:
+    background 140ms ease,
+    color 140ms ease,
+    transform 200ms var(--aws-ease-jelly);
 }
 
 .aws-root .aws-context-menu-item:hover:not(:disabled),
 .aws-root .aws-context-menu-item:focus-visible:not(:disabled) {
   background: var(--aws-hover);
   color: var(--aws-text);
+  transform: translateX(1px);
 }
 
 .aws-root .aws-context-menu-item:disabled {
@@ -3767,19 +4200,26 @@
   max-height: min(720px, calc(100vh - 48px));
   overflow: hidden;
   border: 1px solid var(--aws-border);
-  border-radius: 14px;
+  border-radius: 18px;
   background: var(--aws-bg);
   color: var(--aws-text);
   box-shadow:
     0 28px 80px color-mix(in srgb, #000 36%, transparent),
     0 4px 16px color-mix(in srgb, #000 18%, transparent);
-  animation: aws-dialog-in 170ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  animation: aws-dialog-in 300ms var(--aws-ease-jelly);
 }
 
 @keyframes aws-dialog-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.98);
+    transform: translateY(10px) scale(0.965);
+  }
+  68% {
+    opacity: 1;
+    transform: translateY(-1px) scale(1.004);
+  }
+  100% {
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -3853,28 +4293,48 @@
   height: 30px;
   padding: 0 12px;
   border: 1px solid var(--aws-border);
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--aws-bg-soft);
   color: var(--aws-text-soft);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
+  transition:
+    transform 220ms var(--aws-ease-jelly),
+    background 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 180ms ease;
 }
 
 .aws-root .aws-secondary-button:hover:not(:disabled) {
   background: var(--aws-hover);
   color: var(--aws-text);
+  transform: translateY(-1px);
 }
 
 .aws-root .aws-primary-button {
-  border-color: color-mix(in srgb, var(--aws-accent) 75%, #000);
-  background: var(--aws-accent);
+  border-color: color-mix(in srgb, var(--aws-accent) 68%, var(--aws-border));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--aws-accent) 92%, white),
+    var(--aws-accent)
+  );
   color: var(--aws-accent-invert);
   font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 28%, transparent),
+    0 7px 15px -8px color-mix(in srgb, var(--aws-accent) 58%, transparent);
 }
 
 .aws-root .aws-primary-button:hover:not(:disabled) {
   filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.aws-root .aws-primary-button:active:not(:disabled),
+.aws-root .aws-secondary-button:active:not(:disabled) {
+  transform: translateY(0) scale(0.95);
 }
 
 .aws-root .aws-primary-button:disabled,
@@ -4673,12 +5133,50 @@ body.is-reordering-page * {
 @media (prefers-reduced-motion: reduce) {
   .aws-root .aws-context-menu,
   .aws-root .aws-dialog,
-  .aws-root .aws-dialog-layer {
+  .aws-root .aws-dialog-layer,
+  .aws-root .aws-snap-preview > span,
+  .aws-root .aws-drag-ghost,
+  .aws-root .workspace-empty,
+  .aws-root .page-tab-shell.is-active .page-tab {
     animation: none;
   }
 
-  .aws-root .pane-slot {
+  .aws-root .pane-slot,
+  .aws-root .page-tab-shell,
+  .aws-root .page-tab-close,
+  .aws-root .window-add-button,
+  .aws-root .exit-workbench-button,
+  .aws-root .icon-button,
+  .aws-root .pane-drag-grip,
+  .aws-root .pane-icon-badge,
+  .aws-root .aws-snap-preview,
+  .aws-root .pane-blank-tail-action,
+  .aws-root .primary-button,
+  .aws-root .aws-primary-button,
+  .aws-root .aws-secondary-button {
     transition: none;
+  }
+
+  .aws-root .page-tab-shell:hover,
+  .aws-root .page-tab-shell:active,
+  .aws-root .page-tab-shell.is-drop-pending,
+  .aws-root .window-add-button:hover,
+  .aws-root .window-add-button:active,
+  .aws-root .exit-workbench-button:hover,
+  .aws-root .exit-workbench-button:active,
+  .aws-root .icon-button:hover:not(:disabled),
+  .aws-root .icon-button:active:not(:disabled),
+  .aws-root .pane-drag-handle:hover .pane-icon-badge,
+  .aws-root .pane-drag-handle:active .pane-icon-badge,
+  .aws-root .pane-blank-tail:hover .pane-blank-tail-action,
+  .aws-root .pane-blank-tail-action:hover,
+  .aws-root .primary-button:hover,
+  .aws-root .primary-button:active,
+  .aws-root .aws-primary-button:hover:not(:disabled),
+  .aws-root .aws-primary-button:active:not(:disabled),
+  .aws-root .aws-secondary-button:hover:not(:disabled),
+  .aws-root .aws-secondary-button:active:not(:disabled) {
+    transform: none;
   }
 
   .aws-root .aws-session-group-list {
@@ -5176,20 +5674,27 @@ body.is-reordering-page * {
   max-height: calc(100vh - 24px);
   overflow: hidden;
   border: 1px solid var(--aws-border);
-  border-radius: 13px;
+  border-radius: 18px;
   outline: none;
   background: var(--aws-bg-raised);
   box-shadow: 0 22px 64px color-mix(in srgb, #000 38%, transparent);
   color: var(--aws-text);
   font-family: var(--aws-font);
   font-size: 12px;
-  animation: aws-settings-in 160ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  animation: aws-settings-in 300ms var(--aws-ease-jelly);
 }
 
 @keyframes aws-settings-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.992);
+    transform: translateY(9px) scale(0.97);
+  }
+  68% {
+    opacity: 1;
+    transform: translateY(-1px) scale(1.003);
+  }
+  100% {
+    transform: translateY(0) scale(1);
   }
 }
 

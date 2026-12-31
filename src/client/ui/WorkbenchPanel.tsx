@@ -23,7 +23,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import type { BlankTailTarget, SnapZone, WorkbenchState } from '../../shared/types'
+import type { BlankTailTarget, LayoutNode, SnapZone, WorkbenchState } from '../../shared/types'
 import { SESSION_SLOT } from '../constants'
 import type { WorkbenchController } from '../workbenchController'
 import { workbenchApi } from '../api'
@@ -76,6 +76,12 @@ interface WorkspaceDragState {
 interface PageTabDragState {
   pageId: string
   insertionIndex: number
+}
+
+function layoutTopology(node: LayoutNode | null | undefined): string {
+  if (!node) return ''
+  if (node.type === 'pane') return `pane:${node.paneId}`
+  return `${node.direction}(${layoutTopology(node.first)},${layoutTopology(node.second)})`
 }
 
 function isTypingShortcutTarget(target: EventTarget | null): boolean {
@@ -150,6 +156,11 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
   const rootRef = useRef<HTMLDivElement>(null)
   const [paneHosts] = useState(() => new PaneHostRegistry())
+  const layoutMotionRef = useRef<{
+    pageId: string | null
+    topology: string
+    index: number
+  }>({ pageId: null, topology: '', index: -1 })
   const bindPaneLayer = useCallback(
     (node: HTMLDivElement | null) => paneHosts.setLayer(node),
     [paneHosts],
@@ -205,18 +216,35 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
     }),
     [state?.pages],
   )
+  const activePageId = state?.activePageId ?? null
+  const activePageForMotion = state?.pages.find((page) => page.id === activePageId) ?? state?.pages[0]
+  const activePageIndex = activePageForMotion ? (state?.pages.indexOf(activePageForMotion) ?? -1) : -1
+  const activeTopology = layoutTopology(activePageForMotion?.layout)
 
   useEffect(() => {
     paneHosts.retain(paneIds)
   }, [paneHosts, paneIds])
 
   useLayoutEffect(() => {
+    const previous = layoutMotionRef.current
+    const direction = activePageId !== null && previous.pageId !== null && previous.pageId !== activePageId
+      ? (activePageIndex >= previous.index ? 'next' as const : 'previous' as const)
+      : undefined
+    const animateReflow = previous.pageId === activePageId
+      && previous.pageId !== null
+      && previous.topology !== activeTopology
     paneHosts.updateLayout(
       renderedPanes,
-      state?.activePageId ?? null,
+      activePageId,
       state?.expandedPaneId ?? null,
+      { workspaceDirection: direction, animateReflow },
     )
-  }, [paneHosts, renderedPanes, state?.activePageId, state?.expandedPaneId])
+    layoutMotionRef.current = {
+      pageId: activePageId,
+      topology: activeTopology,
+      index: activePageIndex,
+    }
+  }, [paneHosts, renderedPanes, activePageId, activeTopology, activePageIndex, state?.expandedPaneId])
 
   useEffect(
     () => () => {

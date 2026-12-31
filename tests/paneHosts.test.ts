@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { PaneHostRegistry } from '../src/client/ui/paneHosts'
 import type {
-  PaneFullscreenMotion,
   PaneMotionDriver,
+  PaneMotionKind,
   PaneRect,
 } from '../src/client/ui/paneMotion'
 
@@ -76,7 +76,7 @@ interface RecordedMotion {
   hostName: string
   from: PaneRect
   to: PaneRect
-  kind: PaneFullscreenMotion
+  kind: PaneMotionKind
   finish: () => void
   cancelCount: number
 }
@@ -309,5 +309,162 @@ describe('stable pane hosts', () => {
     expect(cancelLayer.hasAttribute('data-pane-fullscreen-motion')).toBe(false)
     expect(closingHost.hasAttribute('data-pane-motion-host')).toBe(false)
     expect(closingHost.parentNode).toBeNull()
+  })
+
+  it('glides changed window boxes during structural reflow and skips split-drag updates', () => {
+    const { motions, driver } = recordingMotionDriver()
+    const { registry, element } = fakeRegistry(driver)
+    const layer = element('layer', { left: 100, top: 50, width: 800, height: 600 })
+    registry.setLayer(layer)
+    const first = registry.hostFor('first') as unknown as FakeElement
+    const second = registry.hostFor('second') as unknown as FakeElement
+    const placements = [
+      { paneId: 'first', pageId: 'page-one' },
+      { paneId: 'second', pageId: 'page-one' },
+    ]
+    const firstAnchor = element(
+      'first-anchor',
+      { left: 120, top: 70, width: 390, height: 500 },
+    ) as unknown as FakeElement
+    const secondAnchor = element(
+      'second-anchor',
+      { left: 520, top: 70, width: 380, height: 500 },
+    ) as unknown as FakeElement
+    registry.updateLayout(placements, 'page-one', null)
+    registry.attach('first', firstAnchor as unknown as HTMLElement)
+    registry.attach('second', secondAnchor as unknown as HTMLElement)
+    registry.sync()
+    first.rect = { left: 120, top: 70, width: 390, height: 500 }
+    second.rect = { left: 520, top: 70, width: 380, height: 500 }
+
+    firstAnchor.rect = { left: 120, top: 70, width: 300, height: 500 }
+    secondAnchor.rect = { left: 430, top: 70, width: 470, height: 500 }
+    registry.updateLayout(placements, 'page-one', null)
+    // Split-drag/collapse geometry changes stay immediate.
+    expect(motions).toHaveLength(0)
+    registry.updateLayout(placements, 'page-one', null, { animateReflow: true })
+    expect(motions).toHaveLength(2)
+    expect(motions.find((motion) => motion.hostName === 'host:first')).toMatchObject({
+      kind: 'moving',
+      from: { left: 20, top: 20, width: 390, height: 500 },
+      to: { left: 20, top: 20, width: 300, height: 500 },
+    })
+    expect(motions.find((motion) => motion.hostName === 'host:second')).toMatchObject({
+      kind: 'moving',
+      from: { left: 420, top: 20, width: 380, height: 500 },
+      to: { left: 330, top: 20, width: 470, height: 500 },
+    })
+    expect(first.attributes.get('data-pane-motion-kind')).toBe('moving')
+    expect((layer as unknown as FakeElement).hasAttribute('data-pane-fullscreen-motion')).toBe(false)
+    expect(registry.isAnimatingPane('first')).toBe(true)
+    expect(registry.isAnimatingPane('second')).toBe(true)
+
+    // An interrupted move captures the current visual box before retargeting.
+    first.rect = { left: 115, top: 68, width: 340, height: 500 }
+    firstAnchor.rect = { left: 120, top: 70, width: 350, height: 500 }
+    secondAnchor.rect = { left: 480, top: 70, width: 420, height: 500 }
+    registry.updateLayout(placements, 'page-one', null, { animateReflow: true })
+    expect(motions).toHaveLength(4)
+    expect(motions[0].cancelCount).toBe(1)
+    expect(motions[1].cancelCount).toBe(1)
+    expect(motions[2]).toMatchObject({
+      kind: 'moving',
+      from: { left: 15, top: 18, width: 340, height: 500 },
+      to: { left: 20, top: 20, width: 350, height: 500 },
+    })
+
+    for (const motion of motions.slice(2)) motion.finish()
+    expect(registry.isAnimatingPane('first')).toBe(false)
+    expect(registry.isAnimatingPane('second')).toBe(false)
+    expect(first.hasAttribute('data-pane-motion-host')).toBe(false)
+    expect(first.hasAttribute('data-pane-motion-kind')).toBe(false)
+  })
+
+  it('slides a leaving workspace out, enters a new workspace and carries a moved pane between them', () => {
+    const { motions, driver } = recordingMotionDriver()
+    const { registry, element } = fakeRegistry(driver)
+    const layer = element('layer', { left: 0, top: 0, width: 800, height: 600 })
+    registry.setLayer(layer)
+    const oldLeft = registry.hostFor('old-left') as unknown as FakeElement
+    const moved = registry.hostFor('moved') as unknown as FakeElement
+    const incoming = registry.hostFor('incoming') as unknown as FakeElement
+    registry.updateLayout([
+      { paneId: 'old-left', pageId: 'old' },
+      { paneId: 'moved', pageId: 'old' },
+      { paneId: 'incoming', pageId: 'next' },
+    ], 'old', null)
+    registry.attach('old-left', element('old-left-anchor', { left: 10, top: 10, width: 380, height: 580 }))
+    registry.attach('moved', element('moved-anchor', { left: 410, top: 10, width: 380, height: 580 }))
+    registry.attach('incoming', element('incoming-anchor', { left: 10, top: 10, width: 300, height: 240 }))
+    registry.sync()
+    oldLeft.rect = { left: 10, top: 10, width: 380, height: 580 }
+    moved.rect = { left: 410, top: 10, width: 380, height: 580 }
+    expect(incoming.style.visibility).toBe('hidden')
+
+    // The moved pane leaves the old page and joins the newly active page in
+    // the same host; the untouched sibling leaves, the new arrival enters.
+    const oldLeftAnchor = element(
+      'old-left-anchor',
+      { left: 10, top: 10, width: 380, height: 580 },
+    ) as unknown as FakeElement
+    const movedAnchor = element(
+      'moved-anchor',
+      { left: 10, top: 10, width: 780, height: 580 },
+    ) as unknown as FakeElement
+    const incomingAnchor = element(
+      'incoming-anchor',
+      { left: 10, top: 10, width: 300, height: 240 },
+    ) as unknown as FakeElement
+    registry.attach('old-left', oldLeftAnchor as unknown as HTMLElement)
+    registry.attach('moved', movedAnchor as unknown as HTMLElement)
+    registry.attach('incoming', incomingAnchor as unknown as HTMLElement)
+    registry.updateLayout([
+      { paneId: 'old-left', pageId: 'old' },
+      { paneId: 'moved', pageId: 'next' },
+      { paneId: 'incoming', pageId: 'next' },
+    ], 'next', null, { workspaceDirection: 'next' })
+
+    expect(motions).toHaveLength(3)
+    expect((layer as unknown as FakeElement).attributes.get('data-pane-workspace-motion')).toBe('next')
+    expect(motions.find((motion) => motion.hostName === 'host:old-left')).toMatchObject({
+      kind: 'leaving-next',
+    })
+    expect(motions.find((motion) => motion.hostName === 'host:moved')).toMatchObject({
+      kind: 'moving',
+      from: { left: 410, top: 10, width: 380, height: 580 },
+      to: { left: 10, top: 10, width: 780, height: 580 },
+    })
+    expect(motions.find((motion) => motion.hostName === 'host:incoming')).toMatchObject({
+      kind: 'entering-next',
+    })
+    // The leaving window stays painted at its old box and becomes inert.
+    expect(oldLeft.style).toMatchObject({
+      visibility: 'visible',
+      left: '10px',
+      top: '10px',
+      width: '380px',
+      height: '580px',
+    })
+    expect(oldLeft.inert).toBe(true)
+    expect(oldLeft.attributes.get('data-pane-workspace-motion')).toBe('leaving-next')
+    expect(moved.attributes.get('data-pane-motion-kind')).toBe('moving')
+    expect(incoming.style.visibility).toBe('visible')
+    expect(incoming.attributes.get('data-pane-workspace-motion')).toBe('entering-next')
+
+    const leaving = motions.find((motion) => motion.hostName === 'host:old-left')!
+    const entering = motions.find((motion) => motion.hostName === 'host:incoming')!
+    const moving = motions.find((motion) => motion.hostName === 'host:moved')!
+    leaving.finish()
+    expect(oldLeft.style.visibility).toBe('hidden')
+    expect(oldLeft.inert).toBe(true)
+    expect(oldLeft.hasAttribute('data-pane-workspace-motion')).toBe(false)
+    expect((layer as unknown as FakeElement).attributes.get('data-pane-workspace-motion')).toBe('next')
+    entering.finish()
+    moving.finish()
+    expect(layer.hasAttribute('data-pane-workspace-motion')).toBe(false)
+    expect(registry.isAnimatingPane('old-left')).toBe(false)
+    expect(registry.isAnimatingPane('moved')).toBe(false)
+    expect(registry.isAnimatingPane('incoming')).toBe(false)
+    expect(moved.style).toMatchObject({ left: '10px', top: '10px', width: '780px', height: '580px' })
   })
 })

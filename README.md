@@ -2,7 +2,7 @@
 
 Agent Work Studio 给 DSH 加上平铺式工作台，让你在同一个主区域里并排使用真实会话、文件、编辑器、终端和网页，不必在多个窗口间来回切换。
 
-> 当前版本 `0.25.3`（本次为文档更新，运行时代码与 `0.25.2` 相同），已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证，并已发布到 [npm](https://www.npmjs.com/package/dsh-agent-work-studio)。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)、[STATUS.md](docs/STATUS.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
+> 当前发布版本 `0.25.3`（文档更新，运行时代码与 `0.25.2` 相同），已在 macOS + DSH Desktop `0.4.0-rc.1` 实测，采用 [MIT](LICENSE) 许可证，并已发布到 [npm](https://www.npmjs.com/package/dsh-agent-work-studio)。本地工作树另有尚未发布的界面与动效优化，详见 [STATUS.md](docs/STATUS.md)。详细实现与验证边界见 [ARCHITECTURE.md](docs/ARCHITECTURE.md) 和 [HANDOFF.md](docs/HANDOFF.md)。
 
 ![Agent Work Studio 工作台功能示意图：DSH 左侧栏开启工作台模式后，右侧并排显示真实 Session、文件与编辑器、内嵌终端和浏览器与文档预览窗口](https://raw.githubusercontent.com/kevinxcw/AgentWorkStudio/main/docs/assets/workbench-overview.png)
 
