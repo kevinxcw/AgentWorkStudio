@@ -9,6 +9,7 @@ import {
   useWorkbenchTheme,
 } from '../components/WorkbenchContext'
 import { terminalFontFamilyValue } from '../../../shared/workbenchSettings'
+import { usePaneEditFocus } from '../runtime/usePaneEditFocus'
 import {
   loadSystemTerminalTheme,
   mergeTerminalTheme,
@@ -375,6 +376,14 @@ function DshTerminalContent({
     else if (phase === 'disconnected' && info) view.connect()
     else void view.refresh().catch((error: unknown) => setTerminalError(messageOf(error)))
   }
+
+  usePaneEditFocus(paneId, () => {
+    const terminal = terminalRef.current
+    const host = hostRef.current
+    if (!terminal || !host) return false
+    terminal.focus()
+    return host.contains(document.activeElement)
+  })
 
   return (
     <div

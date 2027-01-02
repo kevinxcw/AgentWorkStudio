@@ -1,6 +1,7 @@
-import { memo, useSyncExternalStore } from 'react'
+import { memo, useRef, useSyncExternalStore } from 'react'
 import { LoaderCircle, TriangleAlert } from 'lucide-react'
 import type { AppInstance } from '../../../shared/types'
+import { usePaneEditFocus } from '../runtime/usePaneEditFocus'
 import { useWorkbench } from './WorkbenchContext'
 
 /**
@@ -8,22 +9,33 @@ import { useWorkbench } from './WorkbenchContext'
  * composer, streaming state, approvals and tools all come from DSH's public
  * `conversation.content` factory, the same way its own sidebar chat tab does.
  */
-function sameSessionWindow(left: { app: AppInstance }, right: { app: AppInstance }): boolean {
+function sameSessionWindow(
+  left: { app: AppInstance; paneId: string },
+  right: { app: AppInstance; paneId: string },
+): boolean {
   return (
-    left.app.id === right.app.id
+    left.paneId === right.paneId
+    && left.app.id === right.app.id
     && left.app.sessionId === right.app.sessionId
     && left.app.sessionParentId === right.app.sessionParentId
     && left.app.sessionMode === right.app.sessionMode
   )
 }
 
-export const SessionWindow = memo(function SessionWindow({ app }: { app: AppInstance }) {
+export const SessionWindow = memo(function SessionWindow({ app, paneId }: { app: AppInstance; paneId: string }) {
   const { controller, renderSession, SessionProvider } = useWorkbench()
+  const rootRef = useRef<HTMLDivElement>(null)
   const reference = useSyncExternalStore(
     controller.subscribeSessionReference,
     () => controller.getSessionReference(app.id),
     () => controller.getSessionReference(app.id),
   )
+  usePaneEditFocus(paneId, () => {
+    const input = rootRef.current?.querySelector<HTMLElement>('[data-composer-input]')
+    if (!input || !input.isConnected) return false
+    input.focus({ preventScroll: true })
+    return document.activeElement === input
+  })
 
   if (!SessionProvider || !renderSession) {
     return (
@@ -49,6 +61,7 @@ export const SessionWindow = memo(function SessionWindow({ app }: { app: AppInst
   return (
     <Provider session={reference}>
       <div
+        ref={rootRef}
         className="aws-session-window"
         data-testid="workbench-session-window"
         data-session-id={app.sessionId}

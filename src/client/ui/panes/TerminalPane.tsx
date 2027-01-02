@@ -15,6 +15,7 @@ import {
   decodeTerminalChunk,
   getLocalTerminalRuntime,
 } from '../runtime/localTerminalRuntime'
+import { usePaneEditFocus } from '../runtime/usePaneEditFocus'
 import type { TerminalTab } from '../../../shared/types'
 import {
   loadSystemTerminalTheme,
@@ -386,6 +387,13 @@ export const TerminalPane = memo(function TerminalPane({
 
   const displayError = renderError ?? error
   const displayStatus = renderError && status !== 'running' ? 'failed' : status
+  usePaneEditFocus(paneId, () => {
+    const terminal = terminalRef.current
+    const host = hostRef.current
+    if (!terminal || !host) return false
+    terminal.focus()
+    return host.contains(document.activeElement)
+  })
   const statusText =
     displayStatus === 'running'
       ? '运行中'

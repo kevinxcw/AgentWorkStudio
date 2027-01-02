@@ -247,6 +247,16 @@ export function matchShortcutAction(
   return null
 }
 
+/**
+ * `+`/`-` are ordinary text inside editors, inputs and terminals. Window
+ * switching (`focus.*`) and workspace switching (`workspace.*`) instead
+ * intercept typing surfaces so a keyboard switch is never swallowed by the
+ * currently focused input; this depends on the action, not on its binding.
+ */
+export function shortcutYieldsToTypingSurface(action: ShortcutActionId): boolean {
+  return action === 'pane.fullscreen' || action === 'pane.collapse'
+}
+
 export function clearShortcutOverride(
   overrides: ShortcutOverrides,
   actionId: ShortcutActionId,

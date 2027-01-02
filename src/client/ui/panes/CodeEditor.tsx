@@ -15,6 +15,7 @@ import type { MarkdownViewMode } from '../../../shared/types'
 import type { EditorSettings } from '../../../shared/editorSettings'
 import { markdownLivePreview } from './markdownLivePreview'
 import { findHeadingOffset } from '../../markdown/headings'
+import { usePaneEditFocus } from '../runtime/usePaneEditFocus'
 import { parkEditorState, restoreParkedEditorState } from '../runtime/editorPark'
 
 function languageExtension(path: string): Extension[] {
@@ -177,6 +178,8 @@ export function CodeEditor({
   const previewCompartmentRef = useRef<Compartment | null>(null)
   const wrapCompartmentRef = useRef<Compartment | null>(null)
   const tabCompartmentRef = useRef<Compartment | null>(null)
+  const modeRef = useRef(mode)
+  modeRef.current = mode
   if (!editableCompartmentRef.current) editableCompartmentRef.current = new Compartment()
   if (!previewCompartmentRef.current) previewCompartmentRef.current = new Compartment()
   if (!wrapCompartmentRef.current) wrapCompartmentRef.current = new Compartment()
@@ -374,6 +377,14 @@ export function CodeEditor({
       applyingExternalRef.current = false
     }
   }, [value])
+
+  usePaneEditFocus(paneId, () => {
+    const view = viewRef.current
+    if (!view) return false
+    if (modeRef.current === 'read') return false
+    view.focus()
+    return document.activeElement === view.contentDOM
+  })
 
   return <div ref={hostRef} className="editor-code" data-testid="code-editor" />
 }

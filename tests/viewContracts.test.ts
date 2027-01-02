@@ -701,4 +701,44 @@ describe('view interaction contracts', () => {
     expect(css).toContain('.aws-root .file-operation-dialog {')
     expect(css).toContain('.aws-root .file-destination-dialog {')
   })
+
+  it('intercepts window/workspace switching on typing surfaces and hands focus to the target text pane', () => {
+    const panel = read('src/client/ui/WorkbenchPanel.tsx')
+    // Capture phase lets the global switch run before editor, terminal and
+    // Session composer key handlers consume the chord.
+    expect(panel).toContain("window.addEventListener('keydown', onShortcut, true)")
+    expect(panel).toContain("window.removeEventListener('keydown', onShortcut, true)")
+    expect(panel).toContain('cancelPaneEditFocus()')
+    expect(panel).toContain('shortcutYieldsToTypingSurface(action)')
+    expect(panel).not.toContain('const windowOrFocus =')
+    expect(panel).toContain("from './state/paneEditFocus'")
+    expect(panel).toContain('preferredShortcutPane(next)')
+    expect(panel).toContain('requestPaneEditFocus(focusTicket.paneId)')
+    expect(panel).toContain("window.addEventListener('pointerdown', cancel, true)")
+    expect(panel).toContain("controller.dispatch({ type: 'setMarkdownViewMode', paneId: focusTicket.paneId, mode: 'edit' })")
+    expect(panel).toContain('data-pane-frame')
+
+    const editor = read('src/client/ui/panes/CodeEditor.tsx')
+    expect(editor).toContain('usePaneEditFocus(paneId, () => {')
+    expect(editor).toContain('view.focus()')
+    expect(editor).toContain("modeRef.current === 'read'")
+
+    for (const path of [
+      'src/client/ui/panes/TerminalPane.tsx',
+      'src/client/ui/panes/DshTerminalPane.tsx',
+    ]) {
+      const terminal = read(path)
+      expect(terminal).toContain('usePaneEditFocus(paneId, () => {')
+      expect(terminal).toContain('terminal.focus()')
+      expect(terminal).toContain('host.contains(document.activeElement)')
+    }
+
+    const session = read('src/client/ui/components/SessionWindow.tsx')
+    expect(session).toContain('usePaneEditFocus(paneId, () => {')
+    expect(session).toContain("querySelector<HTMLElement>('[data-composer-input]')")
+    expect(session).toContain("input.focus({ preventScroll: true })")
+    expect(read('src/client/ui/components/PaneView.tsx'))
+      .toContain('<SessionWindow app={app} paneId={paneId} />')
+    expect(read('src/client/ui/runtime/usePaneEditFocus.ts')).toContain('RETRY_WINDOW_MS = 5_000')
+  })
 })

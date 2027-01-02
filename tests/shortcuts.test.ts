@@ -9,6 +9,7 @@ import {
   formatShortcutBinding,
   isValidShortcutOverrides,
   matchShortcutAction,
+  shortcutYieldsToTypingSurface,
   shortcutOverridesEqual,
   shortcutSignature,
   type KeyChord,
@@ -197,5 +198,22 @@ describe('recording, toggles, validation and conflicts', () => {
     expect(shortcutOverridesEqual(left, right)).toBe(true)
     expect(shortcutOverridesEqual(left, { 'workspace.1': { enabled: false } })).toBe(false)
     expect(shortcutSignature(chord('K', { meta: true }))).not.toBe(shortcutSignature(chord('k', { meta: true })))
+  })
+
+  it('yields typing surfaces only to the + and - commands, never to switching', () => {
+    expect(shortcutYieldsToTypingSurface('pane.fullscreen')).toBe(true)
+    expect(shortcutYieldsToTypingSurface('pane.collapse')).toBe(true)
+    for (const action of [
+      'focus.up',
+      'focus.down',
+      'focus.left',
+      'focus.right',
+      'workspace.1',
+      'workspace.9',
+      'workspace.previous',
+      'workspace.next',
+    ] as const) {
+      expect(shortcutYieldsToTypingSurface(action)).toBe(false)
+    }
   })
 })

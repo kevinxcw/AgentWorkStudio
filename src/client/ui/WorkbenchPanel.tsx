@@ -34,10 +34,17 @@ import {
 import {
   detectShortcutPlatform,
   matchShortcutAction,
+  shortcutYieldsToTypingSurface,
   type ShortcutActionId,
 } from '../../shared/shortcuts'
 import { directionalFocusPane, type FocusDirection } from './state/focusNavigation'
 import { isDocumentDirty, paneDirectory } from './state/workbench'
+import {
+  cancelPaneEditFocus,
+  isShortcutEditableApp,
+  preferredShortcutPane,
+  requestPaneEditFocus,
+} from './state/paneEditFocus'
 import { automaticPaneTitle, workspaceLabel } from './state/windowPresentation'
 import {
   captureDropGeometry,
@@ -199,6 +206,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   const closeSettings = useCallback(() => setSettingsOpen(false), [])
   const [pageTabDrag, setPageTabDrag] = useState<PageTabDragState | null>(null)
   const pageTabSuppressClickRef = useRef(false)
+  const [focusTicket, setFocusTicket] = useState<{ paneId: string } | null>(null)
   const [renamingPageId, setRenamingPageId] = useState<string | null>(null)
   const [pageRenameDraft, setPageRenameDraft] = useState('')
   const pageRenameCancelRef = useRef(false)
@@ -325,6 +333,7 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
   useEffect(() => {
     const platform = detectShortcutPlatform()
     const onShortcut = (event: KeyboardEvent) => {
+      cancelPaneEditFocus()
       if (event.defaultPrevented || event.isComposing || event.repeat) return
       if (document.querySelector(
         '.aws-settings-layer, .aws-dialog-layer, .aws-menu-layer, .editor-settings-layer',
@@ -336,18 +345,11 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       const action = matchShortcutAction(event, live.settings.shortcuts, platform)
       if (!action) return
       const typing = isTypingShortcutTarget(event.target)
-      const windowOrFocus = action === 'pane.fullscreen'
-        || action === 'pane.collapse'
-        || action.startsWith('focus.')
-      if (typing && windowOrFocus) return
-      if (
-        typing
-        && action.startsWith('workspace.')
-        && !event.metaKey
-        && !event.ctrlKey
-      ) {
-        return
-      }
+      // `+`/`-` stay ordinary text while typing. Window switching and
+      // workspace switching intercept typing surfaces, including recorded
+      // bindings without modifiers, so a keyboard switch never gets swallowed
+      // by the editor, terminal or Session composer that currently has focus.
+      if (typing && shortcutYieldsToTypingSurface(action)) return
       event.preventDefault()
       event.stopPropagation()
       const focused = live.focusedPaneId && live.panes[live.focusedPaneId]
@@ -356,19 +358,30 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       const activePage = live.pages.find((page) => page.id === live.activePageId)
 
       if (action.startsWith('workspace.')) {
+        let target: (typeof live.pages)[number] | undefined
         if (action === 'workspace.previous' || action === 'workspace.next') {
           const index = live.pages.findIndex((page) => page.id === live.activePageId)
           if (index < 0) return
           const targetIndex = index + (action === 'workspace.next' ? 1 : -1)
-          const target = live.pages[targetIndex]
-          if (target) controller.dispatch({ type: 'setActivePage', pageId: target.id })
-          return
+          target = live.pages[targetIndex]
+        } else {
+          const direct = Number(action.slice('workspace.'.length))
+          if (Number.isInteger(direct) && direct >= 1 && direct <= 9) {
+            target = live.pages[direct - 1]
+          }
         }
-        const direct = Number(action.slice('workspace.'.length))
-        if (Number.isInteger(direct) && direct >= 1 && direct <= 9) {
-          const target = live.pages[direct - 1]
-          if (target) controller.dispatch({ type: 'setActivePage', pageId: target.id })
+        if (!target) return
+        if (target.id !== live.activePageId) {
+          controller.dispatch({ type: 'setActivePage', pageId: target.id })
         }
+        const next = controller.getSnapshot().state
+        if (!next || next.activePageId !== target.id) return
+        const paneId = preferredShortcutPane(next)
+        if (!paneId) return
+        if (next.focusedPaneId !== paneId) {
+          controller.dispatch({ type: 'focusPane', paneId })
+        }
+        setFocusTicket({ paneId })
         return
       }
       if (action === 'pane.fullscreen') {
@@ -398,11 +411,54 @@ export function WorkbenchPanel({ controller, dsh }: WorkbenchPanelProps) {
       )
       if (next && next !== focused) {
         controller.dispatch({ type: 'focusPane', paneId: next, clearExpanded: true })
+        setFocusTicket({ paneId: next })
       }
     }
-    window.addEventListener('keydown', onShortcut)
-    return () => window.removeEventListener('keydown', onShortcut)
+    window.addEventListener('keydown', onShortcut, true)
+    return () => window.removeEventListener('keydown', onShortcut, true)
   }, [controller])
+
+  useEffect(() => {
+    if (!focusTicket) return
+    const live = controller.getSnapshot().state
+    if (!live || live.focusedPaneId !== focusTicket.paneId) return
+    const pane = live.panes[focusTicket.paneId]
+    const app = pane ? live.apps[pane.appId] : undefined
+    const active = document.activeElement
+    const activeInsideTarget = active instanceof Element
+      && active.closest('[data-pane-frame]')?.getAttribute('data-pane-frame') === focusTicket.paneId
+    if (
+      !isShortcutEditableApp(app)
+      || live.collapsedPaneIds.includes(focusTicket.paneId)
+    ) {
+      // Unsupported or rolled-up windows still move the focus ring, but the
+      // previous text caret must not keep receiving keystrokes meant for them.
+      if (!activeInsideTarget && active instanceof HTMLElement && active !== document.body) {
+        active.blur()
+      }
+      return
+    }
+    if (app?.kind === 'editor' && app.markdownViewMode === 'read') {
+      // Keyboard switching enters editing: a Markdown window parked in read
+      // mode returns to its inline-edit surface before taking focus.
+      controller.dispatch({ type: 'setMarkdownViewMode', paneId: focusTicket.paneId, mode: 'edit' })
+    }
+    // Blur the previous pane first so a slow editor load cannot swallow typed
+    // characters before the new target actually takes focus.
+    if (!activeInsideTarget && active instanceof HTMLElement && active !== document.body) {
+      active.blur()
+    }
+    requestPaneEditFocus(focusTicket.paneId)
+  }, [focusTicket, controller])
+
+  useEffect(() => {
+    // A pending pane-focus handoff is for the last keyboard switch only. Once
+    // the user clicks anywhere, a slow-loading editor/terminal must not steal
+    // focus back later.
+    const cancel = () => cancelPaneEditFocus()
+    window.addEventListener('pointerdown', cancel, true)
+    return () => window.removeEventListener('pointerdown', cancel, true)
+  }, [])
 
   const beginWindowDrag = useCallback(
     (paneId: string, event: ReactPointerEvent<HTMLElement>) => {

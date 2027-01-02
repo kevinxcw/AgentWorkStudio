@@ -435,7 +435,7 @@ export const PaneView = memo(function PaneView({
               </PaneErrorBoundary>
             )}
             {app.kind === 'browser' && <BrowserPane appId={app.id} paneId={paneId} pageId={pageId} />}
-            {app.kind === 'session' && <SessionWindow app={app} />}
+            {app.kind === 'session' && <SessionWindow app={app} paneId={paneId} />}
             {app.kind === 'dsh-page' && <NativePageWindow app={app} />}
             {(app.kind === 'terminal' || app.kind === 'dsh-terminal') && activeTerminalTab && (
               <div className="terminal-window-shell" data-terminal-window={paneId}>
