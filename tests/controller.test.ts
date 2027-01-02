@@ -4,6 +4,10 @@ import { workbenchApi } from '../src/client/api'
 import { WorkbenchController } from '../src/client/workbenchController'
 import { createInitialState, toPersistedState } from '../src/client/ui/state/workbench'
 import { collectPaneIds } from '../src/client/ui/state/layout'
+import {
+  clearLocalTerminalRuntimes,
+  getLocalTerminalRuntime,
+} from '../src/client/ui/runtime/localTerminalRuntime'
 
 function makeHarness(
   activePanelId: string | null = null,
@@ -525,6 +529,56 @@ describe('WorkbenchController', () => {
 })
 
 describe('WorkbenchController terminal page lifecycle', () => {
+  it('closes an exited local terminal page even when inactive and removes the window with its last page', async () => {
+    const booted = await bootedController(null, true)
+    const { controller } = booted
+    const kill = vi.spyOn(workbenchApi, 'ptyKill').mockResolvedValue({})
+    vi.spyOn(workbenchApi, 'ptyStart').mockImplementation(async (request) => ({
+      id: request.key,
+      shell: '/bin/zsh',
+      cwd: request.cwd ?? '/tmp/home',
+    }))
+    vi.spyOn(workbenchApi, 'ptyRead').mockResolvedValue({
+      chunks: [],
+      next: 0,
+      exited: true,
+      code: 0,
+      cwd: '/tmp/home',
+    })
+
+    let state = controller.getSnapshot().state!
+    const paneId = Object.keys(state.panes).find(
+      (id) => state.apps[state.panes[id].appId]?.kind === 'terminal',
+    )!
+    const appId = state.panes[paneId].appId
+    controller.dispatch({ type: 'newTerminalTab', paneId })
+    state = controller.getSnapshot().state!
+    const [first, second] = state.apps[appId].terminalTabs!
+    try {
+      // The first page is inactive; its runtime must still close it without
+      // touching the active page in the same window.
+      getLocalTerminalRuntime(first.id, first.directory).ensureStarted()
+      await vi.waitFor(() => {
+        const next = controller.getSnapshot().state!
+        expect(next.panes[paneId]).toBeDefined()
+        expect(next.apps[appId]?.terminalTabs?.map((tab) => tab.id)).toEqual([second.id])
+      })
+      expect(kill).toHaveBeenCalledWith(first.id)
+      expect(kill).not.toHaveBeenCalledWith(second.id)
+
+      getLocalTerminalRuntime(second.id, second.directory).ensureStarted()
+      await vi.waitFor(() => {
+        const next = controller.getSnapshot().state!
+        expect(next.panes[paneId]).toBeUndefined()
+        expect(next.apps[appId]).toBeUndefined()
+      })
+      expect(kill).toHaveBeenCalledWith(second.id)
+    } finally {
+      clearLocalTerminalRuntimes()
+      controller.dispose()
+    }
+  })
+
   it('keeps terminal backends alive across page moves and splits, and closes only removed pages', async () => {
     const booted = await bootedController(null, true)
     const { controller } = booted

@@ -97,9 +97,11 @@ function terminalViewKey(generation: number): string {
 export const TerminalPane = memo(function TerminalPane({
   tab,
   pageId,
+  paneId,
 }: {
   tab: TerminalTab
   pageId: string
+  paneId: string
 }) {
   const { dispatch } = useWorkbench()
   const pageActive = useWorkbenchState((state) => state.activePageId === pageId)
@@ -148,6 +150,11 @@ export const TerminalPane = memo(function TerminalPane({
     if (!cwd || tab.kind !== 'terminal') return
     dispatch({ type: 'setTerminalCwd', tabId: tab.id, cwd })
   }, [cwd, dispatch, tab.id, tab.kind])
+
+  useEffect(() => {
+    if (status !== 'exited') return
+    dispatch({ type: 'closeTerminalTab', paneId, tabId: tab.id })
+  }, [dispatch, paneId, status, tab.id])
 
   useEffect(() => {
     const host = hostRef.current

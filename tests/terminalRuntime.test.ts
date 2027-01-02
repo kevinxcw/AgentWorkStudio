@@ -3,6 +3,8 @@ import type { PtyReadResult, PtyStartRequest, PtyStartResult } from '../src/shar
 import {
   LocalTerminalRuntime,
   decodeTerminalChunk,
+  subscribeLocalTerminalExit,
+  type LocalTerminalExitEvent,
   type LocalTerminalRuntimeApi,
 } from '../src/client/ui/runtime/localTerminalRuntime'
 
@@ -166,6 +168,28 @@ describe('local terminal client runtime', () => {
     await timers.runNext()
     expect(runtime.getChunks()).toHaveLength(1)
     expect(new TextDecoder().decode(decodeTerminalChunk(runtime.getChunks()[0]))).toBe('fresh')
+  })
+
+  it('publishes one exit event with the stable page id for auto-close listeners', async () => {
+    const { runtime, api, timers } = createRuntime()
+    const events: LocalTerminalExitEvent[] = []
+    const unsubscribe = subscribeLocalTerminalExit((event) => events.push(event))
+    try {
+      runtime.ensureStarted()
+      await flush()
+      await timers.runNext()
+      expect(events).toEqual([])
+
+      api.exited = true
+      api.code = 23
+      await timers.runNext()
+      expect(events).toEqual([
+        { tabId: 'pane-terminal-test', exitCode: 23, generation: 0 },
+      ])
+      expect(timers.size).toBe(0)
+    } finally {
+      unsubscribe()
+    }
   })
 
   it('cancels timers when its pane is actually retired', async () => {

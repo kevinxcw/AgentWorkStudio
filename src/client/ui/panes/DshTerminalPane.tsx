@@ -68,9 +68,15 @@ function messageOf(error: unknown): string {
  * the same Host process and bounded screen as the native Sidebar terminal,
  * using the workbench's bundled xterm.js renderer.
  * Closing this window follows the DSH terminal close handler (the process is
- * ended); an exited process keeps the window visible, like the native tab.
+ * ended); when its process exits, its workbench page closes automatically.
  */
-export const DshTerminalPane = memo(function DshTerminalPane({ tab }: { tab: TerminalTab }) {
+export const DshTerminalPane = memo(function DshTerminalPane({
+  tab,
+  paneId,
+}: {
+  tab: TerminalTab
+  paneId: string
+}) {
   const { controller } = useWorkbench()
   if (tab.kind !== 'dsh-terminal' || !tab.sessionId) {
     return (
@@ -89,17 +95,19 @@ export const DshTerminalPane = memo(function DshTerminalPane({ tab }: { tab: Ter
       </div>
     )
   }
-  return <DshTerminalContent view={view} tab={tab} />
+  return <DshTerminalContent view={view} tab={tab} paneId={paneId} />
 })
 
 function DshTerminalContent({
   view,
   tab,
+  paneId,
 }: {
   view: DshTerminalViewLike
   tab: TerminalTab
+  paneId: string
 }) {
-  const { controller } = useWorkbench()
+  const { controller, dispatch } = useWorkbench()
   const theme = useWorkbenchTheme()
   const terminalSettings = useWorkbenchState((state) => state.settings.terminal)
   const hostRef = useRef<HTMLDivElement>(null)
@@ -117,6 +125,11 @@ function DshTerminalContent({
   )
   const stateRef = useRef(state)
   stateRef.current = state
+
+  useEffect(() => {
+    if (state.info?.state !== 'exited' && state.phase !== 'closed') return
+    dispatch({ type: 'closeTerminalTab', paneId, tabId: tab.id })
+  }, [dispatch, paneId, state.info?.state, state.phase, tab.id])
 
   useEffect(() => {
     controller.refreshSidebarBridge()

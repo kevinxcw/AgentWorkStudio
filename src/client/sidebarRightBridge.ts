@@ -10,7 +10,7 @@
  */
 import { normalizeAbsolutePath } from '../shared/paths'
 import { listTerminalTabs } from '../shared/terminalTabs'
-import type { WindowPlacement } from '../shared/types'
+import type { TerminalTab, WindowPlacement } from '../shared/types'
 import { isHtmlPath, isImagePath, isReadonlyDocumentPath } from '../shared/fileKinds'
 import { safeBrowserUrl } from '../shared/browserAddress'
 import { requestHeadingReveal } from './markdown/navigation'
@@ -616,6 +616,11 @@ class SidebarRightBridge {
       ),
     )
     const listed = new Set(list.map((info) => String(info.id)))
+    const exited = new Set(
+      list
+        .filter((info) => info.state === 'exited')
+        .map((info) => String(info.id)),
+    )
     const previousControlled = this.agentControlled.get(sessionId) ?? new Set<string>()
     const ended = [...previousControlled].filter((id) => !listed.has(id))
     const controlled = new Set(
@@ -637,23 +642,36 @@ class SidebarRightBridge {
       }
     }
 
-    // DSH's terminal plugin closes a tab only when an Agent-controlled
-    // terminal leaves the roster. A user-controlled process keeps its tab
-    // (and therefore its workbench window). An exited one that stays listed
-    // also keeps it, with its final screen and exit status.
-    if (ended.length > 0) {
+    // Unlike DSH's native sidebar, workbench terminal pages close themselves
+    // when their process ends. Match both restored tabs (saved terminal id)
+    // and new tabs whose terminal id is only known through their content
+    // binding. Agent terminals that leave the roster while still controlled
+    // keep DSH's existing close semantics too.
+    const endedIds = new Set([...ended, ...exited])
+    if (endedIds.size > 0) {
       const state = this.controller.getSnapshot().state
       if (!state) return
       for (const { paneId, tab } of listTerminalTabs(state)) {
-        if (
-          tab.kind === 'dsh-terminal'
-          && tab.sessionId === sessionId
-          && tab.dshTerminalId
-          && ended.includes(tab.dshTerminalId)
-        ) {
+        if (tab.kind !== 'dsh-terminal' || tab.sessionId !== sessionId) continue
+        const terminalId = this.dshTerminalIdOf(tab)
+        if (terminalId && endedIds.has(terminalId)) {
           this.controller.dispatch({ type: 'closeTerminalTab', paneId, tabId: tab.id })
         }
       }
+    }
+  }
+
+  private dshTerminalIdOf(tab: TerminalTab): string | undefined {
+    if (tab.dshTerminalId) return tab.dshTerminalId
+    if (!tab.sessionId || typeof this.terminals?.boundTerminal !== 'function') return undefined
+    try {
+      const terminalId = this.terminals.boundTerminal(
+        tab.sessionId,
+        terminalContentId(tab.id),
+      )
+      return typeof terminalId === 'string' && terminalId ? terminalId : undefined
+    } catch {
+      return undefined
     }
   }
 

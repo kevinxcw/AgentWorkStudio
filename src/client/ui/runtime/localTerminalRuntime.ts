@@ -4,6 +4,13 @@ import { registerPaneRuntimeCleanup } from './paneRuntimeRegistry'
 
 export type LocalTerminalStatus = 'starting' | 'running' | 'exited' | 'failed'
 
+export interface LocalTerminalExitEvent {
+  /** Stable terminal page id, independent of the containing window. */
+  tabId: string
+  exitCode: number | null
+  generation: number
+}
+
 export interface LocalTerminalRuntimeSnapshot {
   status: LocalTerminalStatus
   exitCode: number | null
@@ -30,6 +37,16 @@ export interface LocalTerminalRuntimeDependencies {
 const DEFAULT_POLL_INTERVAL_MS = 80
 const DEFAULT_START_RETRY_LIMIT = 8
 const DEFAULT_SCROLLBACK_CACHE_CHARS = 8 * 1024 * 1024
+
+const exitListeners = new Set<(event: LocalTerminalExitEvent) => void>()
+
+/** Observe process exits independently of which terminal page is mounted. */
+export function subscribeLocalTerminalExit(
+  listener: (event: LocalTerminalExitEvent) => void,
+): () => void {
+  exitListeners.add(listener)
+  return () => exitListeners.delete(listener)
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -87,7 +104,7 @@ export class LocalTerminalRuntime {
   }
 
   constructor(
-    private readonly paneId: string,
+    private readonly tabId: string,
     startDirectory?: string,
     dependencies: Partial<LocalTerminalRuntimeDependencies> = {},
   ) {
@@ -142,7 +159,7 @@ export class LocalTerminalRuntime {
       if (this.disposed || token !== this.token) return
       try {
         const started = await this.api.ptyStart({
-          key: this.paneId,
+          key: this.tabId,
           cols: this.cols,
           rows: this.rows,
           ...(this.startDirectory ? { cwd: this.startDirectory } : {}),
@@ -188,7 +205,7 @@ export class LocalTerminalRuntime {
   private async poll(token: number): Promise<void> {
     if (this.disposed || token !== this.token) return
     try {
-      const result = await this.api.ptyRead(this.paneId, this.cursor)
+      const result = await this.api.ptyRead(this.tabId, this.cursor)
       if (this.disposed || token !== this.token) return
       this.cursor = result.next
       if (result.cwd && result.cwd !== this.snapshot.cwd) this.update({ cwd: result.cwd })
@@ -197,6 +214,7 @@ export class LocalTerminalRuntime {
         const exitText = result.code ?? '未知'
         this.appendChunk(encodeTerminalText(`\r\n\x1b[38;5;244m[进程已退出，退出码 ${exitText}]\x1b[0m\r\n`))
         this.update({ status: 'exited', exitCode: result.code, error: result.error ?? null })
+        this.publishExit()
         return
       }
       this.schedulePoll(token)
@@ -208,7 +226,7 @@ export class LocalTerminalRuntime {
 
   async write(data: string): Promise<void> {
     if (this.disposed || this.snapshot.status !== 'running') return
-    await this.api.ptyWrite(this.paneId, data)
+    await this.api.ptyWrite(this.tabId, data)
   }
 
   /** Keep user keystrokes and terminal query replies ordered in one stream. */
@@ -261,7 +279,22 @@ export class LocalTerminalRuntime {
     this.cols = safeCols
     this.rows = safeRows
     if (this.disposed || !this.started) return
-    void this.api.ptyResize(this.paneId, safeCols, safeRows).catch(() => undefined)
+    void this.api.ptyResize(this.tabId, safeCols, safeRows).catch(() => undefined)
+  }
+
+  private publishExit(): void {
+    const event: LocalTerminalExitEvent = {
+      tabId: this.tabId,
+      exitCode: this.snapshot.exitCode,
+      generation: this.snapshot.generation,
+    }
+    for (const listener of [...exitListeners]) {
+      try {
+        listener(event)
+      } catch (error) {
+        console.warn('[agent-work-studio] terminal exit handler failed:', messageOf(error))
+      }
+    }
   }
 
   /** Retry after a failed/exited process using the existing stable pane key. */

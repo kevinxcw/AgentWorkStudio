@@ -399,4 +399,99 @@ describe('DSH sidebar-right bridge routing', () => {
     )
     dispose()
   })
+
+  it('closes exited DSH terminal pages, including tabs bound only by content id', () => {
+    const { dispatched, controller, sidebar } = fixture()
+    const state: any = {
+      pages: [{
+        id: 'page-a',
+        workspaceNo: 1,
+        name: 'Session workspace',
+        layout: { type: 'pane', paneId: 'terminal-pane' },
+      }],
+      activePageId: 'page-a',
+      focusedPaneId: 'terminal-pane',
+      panes: { 'terminal-pane': { id: 'terminal-pane', appId: 'terminal-app' } },
+      apps: {
+        'terminal-app': {
+          id: 'terminal-app',
+          kind: 'dsh-terminal',
+          sessionId: 'session-a',
+          title: 'Agent shell',
+          activeTerminalTabId: 'tab-one',
+          terminalTabs: [
+            {
+              id: 'tab-one',
+              kind: 'dsh-terminal',
+              sessionId: 'session-a',
+              dshTerminalId: 'terminal-one',
+              title: 'First',
+            },
+            {
+              id: 'tab-bound',
+              kind: 'dsh-terminal',
+              sessionId: 'session-a',
+              title: 'Bound later',
+            },
+            {
+              id: 'tab-two',
+              kind: 'dsh-terminal',
+              sessionId: 'session-b',
+              dshTerminalId: 'terminal-two',
+              title: 'Other session',
+            },
+          ],
+        },
+      },
+    }
+    controller.getSnapshot = () => ({ state })
+    const watchers = new Map<string, (roster: readonly any[]) => void>()
+    const stop = vi.fn()
+    const boundTerminal = vi.fn((sessionId: string, contentId: string) =>
+      sessionId === 'session-a' && contentId === 'aws-dsh-terminal:tab-bound'
+        ? 'terminal-bound'
+        : undefined,
+    )
+    const terminals = {
+      retainTabs: vi.fn(),
+      watch: vi.fn((sessionId: string, listener: (roster: readonly any[]) => void) => {
+        watchers.set(sessionId, listener)
+        return stop
+      }),
+      boundTerminal,
+    }
+    const ctx: any = {
+      get: (name: string) => {
+        if (name === 'sidebarRight') return sidebar
+        if (name === 'webTerminals') return terminals
+        return undefined
+      },
+      sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
+    }
+    const dispose = installSidebarRightBridge(ctx, controller)
+
+    watchers.get('session-a')!([
+      { id: 'terminal-one', origin: 'user', state: 'running', control: 'user', title: 'First' },
+      { id: 'terminal-bound', origin: 'user', state: 'running', control: 'user', title: 'Bound later' },
+    ])
+    expect(dispatched).toEqual([])
+
+    watchers.get('session-a')!([
+      { id: 'terminal-one', origin: 'user', state: 'exited', control: 'user', title: 'First' },
+      { id: 'terminal-bound', origin: 'user', state: 'exited', control: 'user', title: 'Bound later' },
+    ])
+    expect(dispatched).toContainEqual({
+      type: 'closeTerminalTab',
+      paneId: 'terminal-pane',
+      tabId: 'tab-one',
+    })
+    expect(dispatched).toContainEqual({
+      type: 'closeTerminalTab',
+      paneId: 'terminal-pane',
+      tabId: 'tab-bound',
+    })
+    expect(dispatched).toHaveLength(2)
+    expect(boundTerminal).toHaveBeenCalledWith('session-a', 'aws-dsh-terminal:tab-bound')
+    dispose()
+  })
 })

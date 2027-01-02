@@ -6,7 +6,8 @@ import { normalizeAbsolutePath } from '../shared/paths'
 import { collectPaneIds, largestPaneId } from './ui/state/layout'
 import type { LayoutViewportSize } from './ui/state/layout'
 import { disposeAllPaneRuntimes, disposePaneRuntimes } from './ui/runtime/paneRuntimeRegistry'
-import { listTerminalTabs } from '../shared/terminalTabs'
+import { subscribeLocalTerminalExit } from './ui/runtime/localTerminalRuntime'
+import { findTerminalTab, listTerminalTabs } from '../shared/terminalTabs'
 import {
   createInitialState,
   fromPersistedState,
@@ -99,6 +100,7 @@ export class WorkbenchController {
   private pendingNativeTimer: ReturnType<typeof setTimeout> | undefined
   private sidebarBridge: WorkbenchSidebarBridge | undefined
   private unsubscribeSessionList: (() => void) | undefined
+  private unsubscribeLocalTerminalExit: (() => void) | undefined
   private readonly sessionRetainWarnings = new Set<string>()
   private sessionSyncScheduled = false
   private viewedSessionSyncScheduled = false
@@ -129,6 +131,9 @@ export class WorkbenchController {
   start(): void {
     if (this.started || this.disposed) return
     this.started = true
+    this.unsubscribeLocalTerminalExit = subscribeLocalTerminalExit(({ tabId }) => {
+      this.closeExitedTerminalTab(tabId)
+    })
     this.unsubscribeSessionList = this.ctx.sessions?.list?.subscribe?.(() => {
       this.rememberCurrentViewedSession()
       this.scheduleSessionSync()
@@ -612,6 +617,8 @@ export class WorkbenchController {
     this.disposed = true
     this.unsubscribeSessionList?.()
     this.unsubscribeSessionList = undefined
+    this.unsubscribeLocalTerminalExit?.()
+    this.unsubscribeLocalTerminalExit = undefined
     this.sessionRetainWarnings.clear()
     this.sessionSyncScheduled = false
     this.viewedSessionSyncScheduled = false
@@ -636,6 +643,20 @@ export class WorkbenchController {
   private patch(patch: Partial<Omit<ControllerSnapshot, 'revision'>>): void {
     this.snapshot = { ...this.snapshot, ...patch, revision: this.snapshot.revision + 1 }
     for (const listener of [...this.listeners]) listener()
+  }
+
+  /** A local shell ended on its own: close its page wherever that page now lives. */
+  private closeExitedTerminalTab(tabId: string): void {
+    if (this.disposed) return
+    const state = this.snapshot.state
+    if (!state) return
+    const location = findTerminalTab(state, tabId)
+    if (!location) return
+    this.dispatch({
+      type: 'closeTerminalTab',
+      paneId: location.paneId,
+      tabId: location.tab.id,
+    })
   }
 
   private async boot(): Promise<void> {

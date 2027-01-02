@@ -442,10 +442,19 @@ export const PaneView = memo(function PaneView({
                 <TerminalTabBar paneId={paneId} app={app} />
                 <div className="terminal-window-content">
                   {activeTerminalTab.kind === 'terminal' && (
-                    <TerminalPane key={activeTerminalTab.id} tab={activeTerminalTab} pageId={pageId} />
+                    <TerminalPane
+                      key={activeTerminalTab.id}
+                      tab={activeTerminalTab}
+                      pageId={pageId}
+                      paneId={paneId}
+                    />
                   )}
                   {activeTerminalTab.kind === 'dsh-terminal' && (
-                    <DshTerminalPane key={activeTerminalTab.id} tab={activeTerminalTab} />
+                    <DshTerminalPane
+                      key={activeTerminalTab.id}
+                      tab={activeTerminalTab}
+                      paneId={paneId}
+                    />
                   )}
                 </div>
               </div>
